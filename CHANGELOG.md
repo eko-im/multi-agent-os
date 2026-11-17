@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `panoptes` v3.0.0: multi-harness coordination laws (alias `sota-multi-harness-orchestrator`)
+
+- `skills/panoptes/` (new): eight checkable laws for a root agent that
+  coordinates several sessions, harnesses or subagents: a state beacon at the
+  top of every output, an anti-entropy gate (context < 60%, `context_notes`
+  < 14 KB, a missing metric counts as unknown), a strict connector matrix with
+  no pre-allocated IDs, verifiable self-multipliers, Executor ≠ Reviewer pinned
+  to the SHA-256 of the reviewed bytes with a dual scoreboard, exact staging
+  (`git add -- <files>`), latent delta compression, and selective recursive
+  propagation within current bounds. Written in pt-BR. Written discipline only:
+  it does not launch, authenticate or integrate harnesses.
+- Extends an agent-generated user-scope v2.1.0 (seven laws, not in this repo);
+  name decided by the Anima rite, runner-up `sota-multi-harness-orchestrator`.
+- `skills/sota-multi-harness-orchestrator/` (new): compatibility alias that
+  points to `panoptes`.
+- `skills/README.md`: inventory 103 → 105.
+
 ### Added — `cloud-iac-engineer` agent
 
 - New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
