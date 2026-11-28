@@ -39,6 +39,7 @@ One JSON object per message. The client fills the content fields; the server fil
 | `correlation_id`, `causation_id` | client (server fills `correlation_id` if absent) | Group a request with its replies; a reply names its cause. |
 | `thread_id` | client | ACP `re`. |
 | `task_id` | client | The lease key for CLAIM / YIELD / DONE. |
+| `lease_gen` | client, checked | Required on YIELD and DONE: the caller's current lease `gen`. A transport field, so ACP payload keys stay unchanged. |
 | `from` | client, checked | ACP `@from`; equals the token's agent id. |
 | `to` | client, checked | ACP `@to`; one recipient, `@all`, or the reserved operator address. |
 | `kind` | client | `request`, `result`, `event`, ... |
@@ -90,21 +91,23 @@ A rule error returns an error result with a stable code (`{"error": "<code>", ..
 | Max TTL | 60 min; above that `bad_ttl` |
 | Renew | The owner calls `renew` with the current `gen` at least every TTL/3. |
 | Steal | Only when `now > expires_at + 2 min` grace; before that `not_expired`. A steal adds 1 to `gen` and sends INFO to the old owner. |
-| Fencing | `renew`, `yield` and DONE carry the current `gen`. A wrong `gen` gives `stale_gen` and nothing is written. |
+| Fencing | The `renew` and `yield` tool calls carry the current `gen`; YIELD and DONE messages carry it in `lease_gen`. A wrong `gen` gives `stale_gen` and nothing is written. |
 | Tie-break | Writes are serialized; the first committed claim on a key wins, the other gets `owned` with the owner. No clock comparison between agents. |
 | Owner only | Only the current owner may `yield` or send DONE (`not_owner`). |
 | Silence | Silence is not abandonment: no steal before `expires_at`. |
 
 CLAIM, YIELD and DONE messages and their lease change commit in one transaction: if the lease
-refuses, no message row is left. After `yield` or DONE the lease row keeps its `gen` with an
-empty owner, so the next claim keeps counting up and an old holder can never match.
+refuses, no message row is left. A directed YIELD (ACP `to=`) hands the lease to that agent
+only: the recipient must be a known agent (`unknown_recipient`), becomes the owner with a fresh
+TTL, and `gen` goes up by 1. After an undirected YIELD or DONE the lease row keeps its `gen` with
+an empty owner, so the next claim keeps counting up and an old holder can never match.
 
 ## Replay and expiry guard
 
 - A resend with the same `(from, idempotency_key)` stores nothing new and returns the first
   `msg_id`, marked `duplicate`.
 - An expired message (`now > created_at + ttl_seconds`) is not delivered.
-- Housekeeping runs inside the server: drop messages some days after expiry with their acks,
+- Housekeeping runs inside the server: drop messages a configured number of days after expiry with their acks,
   free leases a day after `expires_at` (keeping the `gen`), compact the store weekly. The audit
   table keeps only time, agent, action and code, never payload.
 - Per-message signatures are deferred; inside one trust boundary the per-agent token covers
@@ -112,7 +115,7 @@ empty owner, so the next claim keeps counting up and an old holder can never mat
 
 ## Idle self-shutdown
 
-The mailbox carries a retirement rule. A fixed number of days after it goes live, count real
+The mailbox carries a retirement rule. A number of days after it goes live (set per deployment and stated in its config; this note sets no default), count real
 (non-test) messages between two live sessions. If the count is zero, stop the service, delete
 the store, and mark the deployment retired. A channel nobody uses is removed, not kept.
 
