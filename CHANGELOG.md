@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — ACP: claim before touching a pull request
+
+- `protocols/agent-comm-protocol.md` § Claim before touching a pull request: before pushing to, closing or commenting on a PR you did not open, read its comments and skip it when another agent claimed it less than 2 h ago; else post a claim (who, what, until when), act, then post the result to release it. Older claim wins; the other agent reports to its conductor. Pointer added to `AGENTS.md` § Commit & PR Guidelines.
+
 ### Fixed — `on-call-shift` 0.3.2: legacy deadline validated like `open_shift` (#622)
 
 - `migrate()` now validates a promoted legacy `until` with the same `_deadline` check `open_shift` uses (finite, non-negative epoch seconds, below the millisecond bound); a pre-1970 `until` (e.g. `1900-01-01`, deadline -2208988800) is no longer promoted and `legacy_budget_not_promoted` logs the `BAD_BUDGET: deadline` reason. A valid `until` is still promoted.
