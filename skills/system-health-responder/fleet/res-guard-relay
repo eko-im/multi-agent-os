@@ -15,7 +15,11 @@ PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.loca
 MODE=dry-run
 case "${1:-}" in --send) MODE=send ;; --dry-run|"") ;; *) echo "unknown arg: $1" >&2; exit 2 ;; esac
 CFG="$HOME/.config/res-guard-relay/env"
-[ -r "$CFG" ] && eval "$(grep -E '^[A-Z_]+=[A-Za-z0-9@._*:/ -]*$' "$CFG")"
+if [ -r "$CFG" ]; then  # known keys only, value taken literally (no eval)
+  while IFS='=' read -r k v; do
+    case "$k" in AWS_PROFILE_FLEET|AWS_REGION_FLEET|FLEET_TAG_GLOB|SSH_HOSTS|RELAY_TO) export "$k=$v" ;; esac
+  done < "$CFG"
+fi
 AWS_PROFILE_FLEET=${AWS_PROFILE_FLEET:-vek-aws-agi-admin}; AWS_REGION_FLEET=${AWS_REGION_FLEET:-us-east-1}
 FLEET_TAG_GLOB=${FLEET_TAG_GLOB:-vek-ai-aws-*}; SSH_HOSTS=${SSH_HOSTS:-vek-mac-004}
 STATE="$HOME/.local/state/res-guard-relay"; mkdir -p "$STATE"
