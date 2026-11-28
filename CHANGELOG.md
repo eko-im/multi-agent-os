@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `artifact-pdca` (dogfood candidate)
+
+- Added `artifact-pdca` 1.0.3, an editorial review cycle that ties objections to specific passages and verifies new media independently. The [training contrasts](skills/artifact-pdca/references/training.md) distinguish human approval, CLI/provider prompts, editorial convergence and promotion; they are not a release certification.
+
 ### Added — `cloud-iac-engineer` agent
 
 - New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
