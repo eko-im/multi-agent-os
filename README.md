@@ -280,6 +280,7 @@ The plugin automatically hooks into Claude Code lifecycle:
 | [Agent Delegation](protocols/agent-delegation.md) | Delegation chain & Forge bootstrap |
 | [RBAD](protocols/rbad.md) | Role-Based Agent Design taxonomy |
 | [Action Priority](protocols/action-priority.md) | Eisenhower Matrix for prioritization |
+| [Agent Mailbox](protocols/agent-mailbox-protocol.md) | Addressed agent messages over MCP: envelope, poll/push, fenced leases |
 
 ## Self-Referential Usage
 
