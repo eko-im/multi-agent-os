@@ -70,7 +70,7 @@ A rule error returns an error result with a stable code (`{"error": "<code>", ..
    The operator address is accepted only with the NEEDS-OPERATOR verb.
 4. Risk tier allowed.
 5. Envelope schema valid; no secret-shaped value.
-6. No personal data in `payload`, `thread_id` or `trace` (`pii_rejected`). The error names the
+6. No personal data in `payload`, `thread_id` or any other client text field (`pii_rejected`). The error names the
    data type, never the value.
 
 ## Receive modes
