@@ -152,7 +152,7 @@ regex = '''(?:^|[^A-Za-z0-9])["']?((?i:(?:[A-Za-z0-9]+[._-])*(?:password|passwd|
 keywords = ["password", "passwd", "pwd", "secret"]
 secretGroup = 2
 
-[rules.allowlist]
+[[rules.allowlists]]
 description = "app-password-assignment masks, placeholders, reference URIs, code constants"
 regexTarget = "secret"
 regexes = [
@@ -184,6 +184,8 @@ regexes = [
     '''^os\.environ(?:\.get)?\[?$''',
     '''^process\.env\.[A-Za-z_][A-Za-z0-9_]*$''',
     '''^(?:self|request|settings|config)\.[A-Za-z_][A-Za-z0-9_.]*\[?$''',
+    # cwd, pwd = os.getcwd(), ... : a call, not a literal; the '(' ends the value.
+    '''^os\.getcwd$''',
 ]
 # Test fixtures only (G05b, 2026-11-21): these exact test files assert the
 # secret guards against credential-shaped literals, so this rule fires on them
@@ -197,6 +199,20 @@ paths = [
     '''(^|/)tests/test-session-catalog\.sh$''',
     '''(^|/)bin/secret-hygiene/tests/test_secret_guard\.py$''',
     '''(^|/)bin/tests/harness-mcp-sync\.test\.sh$''',
+]
+
+[[rules.allowlists]]
+# Policy and flag enums, not credentials (measured 2026-11-28, PR #520): the
+# decision-engine policy key leaked_secret takes the enum values escalate or
+# deny-rotation, and the session-wrapup flag raw_secret maps to the floor name
+# raw-secret. Exact key AND exact value on the MATCH, so the same key with any
+# other value, or any other key with these values, still fires. Match target is
+# safe here: the match ends where the value capture ends, and the capture is
+# greedy up to a quote, space or '(', so a glued suffix breaks the '$' anchor.
+description = "app-password-assignment exact policy/flag enum pairs"
+regexTarget = "match"
+regexes = [
+    '''^[^A-Za-z0-9]?["']?(?:leaked_secret|raw_secret)["']?\s*(?:=[ \t]*|:[ \t]+)["']?(?:escalate|deny-rotation|raw-secret)$''',
 ]
 
 [[rules]]
@@ -213,7 +229,7 @@ regex = '''\$\{((?i:(?:[A-Za-z0-9]+[._-])*(?:password|passwd|pwd|secret|key|toke
 keywords = ["password", "passwd", "pwd", "secret", "key", "token"]
 secretGroup = 2
 
-[rules.allowlist]
+[[rules.allowlists]]
 description = "app-env-default-secret masks and placeholders (value, not path)"
 regexTarget = "secret"
 regexes = [
@@ -221,6 +237,17 @@ regexes = [
     '''^\*+$''',
     '''^<[^>\s]*>$''',
     '''^\$\{[^}]+\}$''',
+]
+
+[[rules.allowlists]]
+# MAOS_SECRET_SCANNER names the scanner binary (bin/close-out-manifest.sh,
+# measured 2026-11-28, PR #520); its default is the command name gitleaks, not
+# a credential. Exact variable AND exact default on the match: any other
+# default for this variable, or this default under another variable, fires.
+description = "app-env-default-secret exact scanner-binary default"
+regexTarget = "match"
+regexes = [
+    '''^\$\{MAOS_SECRET_SCANNER:-gitleaks\}$''',
 ]
 
 [allowlist]

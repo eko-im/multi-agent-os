@@ -299,6 +299,12 @@ neg="$(printf '%s\n' \
   'password = self.config.password' \
   'password = request.form["password"]' \
   'APP_SECRET=$APP_SECRET_VALUE' \
+  'cwd, pwd = os.getcwd(), os.environ.get("PWD", "")' \
+  '    "leaked_secret": "deny-rotation",' \
+  '`{"leaked_secret": "escalate"}`. Invalid policy exits 2' \
+  'recommendation_basis="policy:leaked_secret=deny-rotation",' \
+  '    "raw_secret": "raw-secret",' \
+  '  SCANNER="${MAOS_SECRET_SCANNER:-gitleaks}"' \
   "secret:${p_asg}" \
   "export ABSECRET=${p_asg}" \
   'quarkus.datasource.password=${APP_DB_PASSWORD:***}' \
@@ -326,6 +332,22 @@ if [ "$asg_n" -eq 0 ]; then ok "ASSIGN negative: masks, placeholders, constants 
 else bad "ASSIGN negative: $asg_n mask/placeholder finding(s)"; fi
 if [ "$env_n" -eq 0 ]; then ok "ENV negative: masks, empty, and non-credential VAR suppressed"
 else bad "ENV negative: $env_n mask/placeholder finding(s)"; fi
+
+# ANTI-BYPASS for the exact enum/scanner exemptions (PR #520): the same key
+# with any other value, a glued suffix, or the enum value under another key,
+# and another default for MAOS_SECRET_SCANNER, must all still fire.
+r_enum="$(scan "$(printf '%s\n' \
+  "\"leaked_secret\": \"${p_asg}\"," \
+  'leaked_secret=deny-rotationX9' \
+  'db_password=deny-rotation' \
+  'raw_secret = os.getcwdXabc' \
+  "SCANNER=\"\${MAOS_SECRET_SCANNER:-${p_asg}}\"")")"
+if [ "$(nrule "$r_enum" app-password-assignment)" -ge 4 ] \
+   && [ "$(nrule "$r_enum" app-env-default-secret)" -ge 1 ]; then
+  ok "ENUM ANTI-BYPASS: exact enum/scanner exemptions do not widen"
+else
+  bad "ENUM ANTI-BYPASS: exemption widened (assign $(nrule "$r_enum" app-password-assignment)/4, env $(nrule "$r_enum" app-env-default-secret)/1)"
+fi
 
 # Angle-bracket placeholder (the form used to redact a db password). It must
 # not fire vek-db-password or any other rule.

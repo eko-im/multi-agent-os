@@ -287,3 +287,17 @@ d130391e3569f664d04fcddad07dc5d0944584a5:skills/session-wrapup/bin/scoreboard.py
 34f6dfbb1ad85c645670dc32693da02433687d1a:bin/tests/harness-mcp-sync.test.sh:app-uri-userinfo-password:412
 34f6dfbb1ad85c645670dc32693da02433687d1a:bin/tests/harness-mcp-sync.test.sh:generic-api-key:2152
 34f6dfbb1ad85c645670dc32693da02433687d1a:bin/tests/harness-mcp-sync.test.sh:generic-api-key:780
+
+# 2026-11-28: aws-access-token, AWS key ID AKIA...RTSQ (a deploy IAM user) in
+# mcp-tools/maos-mcp-hub/step1012_fly_deploy_logs.txt and step1010_logs.txt (deploy
+# log captures, history only; absent from the current tree). rotated: inactive in
+# IAM, measured 2026-11-28 (aws iam list-access-keys); the active key is another.
+c4fb586635a446cbe00cee35c14c9da808cc4823:mcp-tools/maos-mcp-hub/step1010_logs.txt:aws-access-token:219
+c4fb586635a446cbe00cee35c14c9da808cc4823:mcp-tools/maos-mcp-hub/step1010_logs.txt:aws-access-token:523
+c4fb586635a446cbe00cee35c14c9da808cc4823:mcp-tools/maos-mcp-hub/step1012_fly_deploy_logs.txt:aws-access-token:6
+e0d5dd181936f8346c4bbd368cda87b13aec3489:mcp-tools/maos-mcp-hub/step1012_fly_deploy_logs.txt:aws-access-token:6
+fa7a1230c3b098ef718bfcbaf522be79d2309745:mcp-tools/maos-mcp-hub/step1010_logs.txt:aws-access-token:141
+fa7a1230c3b098ef718bfcbaf522be79d2309745:mcp-tools/maos-mcp-hub/step1010_logs.txt:aws-access-token:219
+fa7a1230c3b098ef718bfcbaf522be79d2309745:mcp-tools/maos-mcp-hub/step1010_logs.txt:aws-access-token:444
+fa7a1230c3b098ef718bfcbaf522be79d2309745:mcp-tools/maos-mcp-hub/step1010_logs.txt:aws-access-token:523
+fa7a1230c3b098ef718bfcbaf522be79d2309745:mcp-tools/maos-mcp-hub/step1012_fly_deploy_logs.txt:aws-access-token:6
