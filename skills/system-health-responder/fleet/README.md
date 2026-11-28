@@ -19,6 +19,8 @@ on macOS). On Linux there was nothing before this.
 | `res-guard-relay` + `com.eko.res-guard-relay.plist` | hub only | every 30 min: collect alerts (local, ssh, SSM) and e-mail a digest |
 | `deploy-ssm.sh` | operator machine | install / upgrade / uninstall on EC2 through SSM |
 | `test-res-guard.sh` | anywhere | dry-run smoke, alert path, debounce, `--alerts-since` |
+| `pair-sync.sh` + `.service` + `.timer` + `pair-sync-alert.service` | emilson-01 `/usr/local/lib/pair-sync/`, `/etc/systemd/system/` | every 30 min: two-way, newest-wins, backed-up sync of the emilson pair; failure -> `res-guard --raise` |
+| `PAIR-RUNBOOK.md` | read it | work on -02 when -01 is down, and back; shared kiro-cli login recovery |
 
 ## Allowlist (Linux) - nothing else is ever touched
 
