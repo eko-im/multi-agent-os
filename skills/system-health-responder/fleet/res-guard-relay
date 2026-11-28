@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# res-guard-relay: runs on the admin hub. Collects new alerts from every
+# res-guard in the fleet and sends ONE digest e-mail to the operator.
+# Guardians hold no credentials: only the hub sends (gam sendemail).
+#
+# Usage: res-guard-relay [--dry-run (default) | --send]
+#   --dry-run  collect and print the digest; cursors are NOT advanced.
+#   --send     e-mail the digest, then advance cursors (only after gam succeeds).
+# Config (env or ~/.config/res-guard-relay/env, KEY=VALUE, no secrets):
+#   AWS_PROFILE_FLEET   default vek-aws-agi-admin     AWS_REGION_FLEET default us-east-1
+#   FLEET_TAG_GLOB      default vek-ai-aws-*          SSH_HOSTS        default "vek-mac-004"
+#   RELAY_TO            default: <WORK_EMAIL> read from ~/.kiro/steering/email-identities.local.md
+set -u
+PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.local/bin:$PATH"
+MODE=dry-run
+case "${1:-}" in --send) MODE=send ;; --dry-run|"") ;; *) echo "unknown arg: $1" >&2; exit 2 ;; esac
+CFG="$HOME/.config/res-guard-relay/env"
+[ -r "$CFG" ] && eval "$(grep -E '^[A-Z_]+=[A-Za-z0-9@._*:/ -]*$' "$CFG")"
+AWS_PROFILE_FLEET=${AWS_PROFILE_FLEET:-vek-aws-agi-admin}; AWS_REGION_FLEET=${AWS_REGION_FLEET:-us-east-1}
+FLEET_TAG_GLOB=${FLEET_TAG_GLOB:-vek-ai-aws-*}; SSH_HOSTS=${SSH_HOSTS:-vek-mac-004}
+STATE="$HOME/.local/state/res-guard-relay"; mkdir -p "$STATE"
+OUT="$STATE/digest.txt"; : > "$OUT"
+cur() { cat "$STATE/cursor.$1" 2>/dev/null || echo 1970-01-01T00:00:00Z; }
+NEWCUR="$STATE/newcursors"; : > "$NEWCUR"
+add() { # host lines
+  [ -n "$2" ] || return
+  printf '%s\n' "$2" | while IFS= read -r l; do
+    ts=$(printf '%s' "$l" | sed -E 's/.*"ts":"([^"]+)".*/\1/'); sev=$(printf '%s' "$l" | sed -E 's/.*"severity":"([^"]+)".*/\1/')
+    msg=$(printf '%s' "$l" | sed -E 's/.*"msg":"([^"]*)".*/\1/')
+    echo "$1 $ts" >> "$NEWCUR"
+    # synthetic test alerts prove the path in --dry-run; they are never e-mailed
+    [ "$sev" = test ] && [ "$MODE" = send ] && continue
+    echo "[$sev] $1 $ts - $msg" >> "$OUT"
+  done
+}
+
+# local hub
+add "$(hostname -s)" "$("$HOME/.local/bin/res-guard" --alerts-since "$(cur "$(hostname -s)")" 2>/dev/null)"
+# ssh hosts
+for h in $SSH_HOSTS; do
+  add "$h" "$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$h" "\$HOME/.local/bin/res-guard --alerts-since $(cur "$h")" 2>/dev/null)"
+done
+# EC2 via SSM (one send-command for all running instances)
+IDS=$(aws ec2 describe-instances --profile "$AWS_PROFILE_FLEET" --region "$AWS_REGION_FLEET" \
+  --filters "Name=tag:Name,Values=$FLEET_TAG_GLOB" Name=instance-state-name,Values=running \
+  --query 'Reservations[].Instances[].InstanceId' --output text 2>/dev/null)
+if [ -n "$IDS" ]; then
+  # each host prints alerts newer than its own cursor; cursors are passed in as a lookup table
+  TABLE=$(for f in "$STATE"/cursor.*; do [ -e "$f" ] && printf '%s=%s;' "${f##*/cursor.}" "$(cat "$f")"; done)
+  CMD="h=\$(hostname -s); c=\$(echo '$TABLE' | tr ';' '\n' | awk -F= -v h=\"\$h\" '\$1==h{print \$2}'); [ -x /usr/local/bin/res-guard ] && /usr/local/bin/res-guard --alerts-since \"\${c:-1970-01-01T00:00:00Z}\" | sed \"s/^/\$h /\""
+  P=$(python3 -c 'import json,sys;print(json.dumps({"commands":[sys.argv[1]]}))' "$CMD")
+  # shellcheck disable=SC2086
+  CID=$(aws ssm send-command --profile "$AWS_PROFILE_FLEET" --region "$AWS_REGION_FLEET" --document-name AWS-RunShellScript \
+    --instance-ids $IDS --parameters "$P" --comment res-guard-relay --query Command.CommandId --output text 2>/dev/null)
+  if [ -n "$CID" ]; then
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 5
+      pend=$(aws ssm list-command-invocations --profile "$AWS_PROFILE_FLEET" --region "$AWS_REGION_FLEET" --command-id "$CID" \
+        --query 'length(CommandInvocations[?Status==`InProgress`||Status==`Pending`])' --output text 2>/dev/null)
+      [ "$pend" = 0 ] && break; done
+    aws ssm list-command-invocations --profile "$AWS_PROFILE_FLEET" --region "$AWS_REGION_FLEET" --command-id "$CID" --details \
+      --query 'CommandInvocations[].CommandPlugins[0].Output' --output text 2>/dev/null |
+    tr '\t' '\n' | while IFS= read -r line; do line=${line#"${line%%[![:space:]]*}"}; h=${line%% *}; j=${line#* }; case "$j" in \{*) add "$h" "$j" ;; esac; done
+  else echo "relay: ssm send-command failed" >> "$OUT"; fi
+fi
+
+if [ ! -s "$OUT" ]; then echo "res-guard-relay: no new alerts"; exit 0; fi
+N=$(wc -l < "$OUT" | tr -d ' '); SUBJ="[res-guard] $N alerta(s) na frota"
+echo "$SUBJ"; cat "$OUT"
+if [ "$MODE" = send ]; then
+  TO=${RELAY_TO:-$(grep -E 'WORK_EMAIL' "$HOME/.kiro/steering/email-identities.local.md" | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+' | head -1)}
+  [ -n "$TO" ] || { echo "relay: no recipient" >&2; exit 4; }
+  if gam user "$TO" sendemail to "$TO" from "$TO" subject "$SUBJ" file "$OUT" >/dev/null 2>&1; then
+    sort -k2 "$NEWCUR" | awk '{c[$1]=$2} END{for(h in c) print h, c[h]}' | while read -r h ts; do echo "$ts" > "$STATE/cursor.$h"; done
+    echo "sent"
+  else echo "relay: gam sendemail failed; cursors kept, will retry" >&2; exit 5; fi
+else echo "(dry-run: nothing sent, cursors not advanced)"; fi

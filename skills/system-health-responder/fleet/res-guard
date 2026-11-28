@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# res-guard: per-machine resource guardian (cpu, memory, swap, disk, inodes).
+# Measures, runs a CLOSED allowlist of non-destructive housekeeping, and
+# raises debounced alerts. Linux (systemd timer) and macOS (launchd).
+#
+# Usage: res-guard [--dry-run | --apply] [--force] [--test-alert]
+#        res-guard --alerts-since <ISO-ts>   (print alerts newer than ts; read-only)
+#   default mode is --dry-run (nothing is changed).
+#   --force       run cleanup even if the disk trigger is not met.
+#   --test-alert  write one synthetic alert (kind=test) to prove the alert path.
+#
+# State (only place this script writes, besides the allowlisted cleanups):
+#   Linux: /var/lib/res-guard   macOS: ~/.local/state/res-guard
+#   log.jsonl     every measure / plan / done / error / skip, before+after sizes
+#   alerts.jsonl  debounced alerts, read by res-guard-relay on the hub
+#
+# ALLOWLIST (Linux; nothing else is ever touched):
+#   L1 journalctl --vacuum-size=300M          (only when journal > 500M)
+#   L2 apt-get clean | dnf clean packages      (package download cache)
+#   L3 docker builder prune -f --filter until=72h ; docker image prune -f
+#      (build cache + DANGLING images only; never volumes, containers, -a)
+#   L4 top-level entries of /tmp and /var/tmp whose WHOLE tree is older than
+#      7 days, no .git / socket / lock / pid inside, not open by any process,
+#      name not claude-* codex-* kiro* tmux-* systemd-* snap-* ssh-* .X* .ICE*
+#   L5 per user in /home: uv cache prune (skipped while its lock is held),
+#      npm cache verify, pip cache purge
+# macOS: cleanup is delegated to the existing ~/.local/bin/disk-guard --apply
+#   (same allowlist philosophy, its own trigger). res-guard only measures+alerts.
+# DENYLIST (never, by construction - no code path exists):
+#   kill/renice any process, rm outside L4, docker volume/container/system prune,
+#   reboot/shutdown, package install/remove, any config or security change.
+set -u
+PATH="/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+VERSION=1.0.0
+
+MODE=dry-run; FORCE=0; TEST_ALERT=0; SINCE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --apply) MODE=apply ;;
+    --dry-run) MODE=dry-run ;;
+    --force) FORCE=1 ;;
+    --test-alert) TEST_ALERT=1 ;;
+    --alerts-since) SINCE="${2:-1970-01-01T00:00:00Z}"; shift ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac; shift
+done
+
+OS=$(uname -s)
+if [ "$OS" = Linux ]; then STATE=/var/lib/res-guard; else STATE="$HOME/.local/state/res-guard"; fi
+STATE=${RES_GUARD_STATE:-$STATE}   # override for tests only
+LOG="$STATE/log.jsonl"; ALERTS="$STATE/alerts.jsonl"; LOCK="$STATE/lock"
+HOST=$(hostname -s 2>/dev/null || hostname)
+
+# thresholds (override in $STATE/env, KEY=number lines only)
+DISK_CLEAN_PCT=85; DISK_CLEAN_FREE_GB=15; DISK_WARN_PCT=90; DISK_CRIT_PCT=95; INODE_WARN_PCT=90
+DISK_FREE_OK_GB=30; DISK_FREE_CRIT_GB=5
+MEM_AVAIL_WARN_PCT=10; SWAP_WARN_PCT=80; LOAD_PER_CPU_WARN=2.0; LOAD_STREAK=2
+DEBOUNCE_MIN=360; TMP_DAYS=7; LOG_MAX_KB=5120
+[ -r "$STATE/env" ] && eval "$(grep -E '^[A-Z_]+=[0-9.]+$' "$STATE/env")"
+
+# --alerts-since: read-only print, used by the relay
+if [ -n "$SINCE" ]; then
+  [ -r "$ALERTS" ] || exit 0
+  awk -v s="$SINCE" -F'"ts":"' 'NF>1{split($2,a,"\""); if (a[1] > s) print}' "$ALERTS"
+  exit 0
+fi
+
+mkdir -p "$STATE"; chmod 0755 "$STATE" 2>/dev/null
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +120 2>/dev/null)" ]; then rmdir "$LOCK"; mkdir "$LOCK" || exit 3
+  else echo "res-guard: another run holds $LOCK"; exit 3; fi
+fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+# own log rotation: one generation, capped, so the guardian never fills a disk
+for f in "$LOG" "$ALERTS"; do
+  [ -f "$f" ] && [ "$(du -k "$f" | awk '{print $1}')" -gt "$LOG_MAX_KB" ] && mv -f "$f" "$f.1"
+done
+
+if command -v timeout >/dev/null; then TO=timeout; elif command -v gtimeout >/dev/null; then TO=gtimeout; else TO=""; fi
+t() { local s=$1; shift; if [ -n "$TO" ]; then "$TO" "$s" "$@"; else "$@"; fi; }
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"; ERRORS=0
+now() { date -u +%FT%TZ; }
+js() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\n\r\t'; }
+log() { # event action path size_kb [extra-json]
+  printf '{"ts":"%s","run":"%s","host":"%s","mode":"%s","event":"%s","action":"%s","path":"%s","size_kb":%s%s}\n' \
+    "$(now)" "$RUN_ID" "$HOST" "$MODE" "$1" "$2" "$(js "$3")" "${4:-0}" "${5:-}" >> "$LOG"
+}
+sizekb() { t 120 du -skx "$1" 2>/dev/null | awk '{print $1+0}' | tail -1; }
+
+# ---------- measure ----------
+measure() {
+  if [ "$OS" = Linux ]; then
+    # not nproc: newer coreutils reports the systemd CPUQuota (1 cpu), which fakes high load
+    NCPU=$(getconf _NPROCESSORS_ONLN); LOAD1=$(awk '{print $1}' /proc/loadavg)
+    MEM_AVAIL_PCT=$(awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf "%d", a*100/t}' /proc/meminfo)
+    SWAP_PCT=$(awk '/SwapTotal/{t=$2}/SwapFree/{f=$2}END{if(t>0)printf "%d",(t-f)*100/t; else print 0}' /proc/meminfo)
+    DISKS=$(df -P -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | awk 'NR>1 && $6!~/^\/boot/{sub("%","",$5); print $6":"$5":"$4}')
+    INODES=$(df -Pi -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | awk 'NR>1 && $6!~/^\/boot/{sub("%","",$5); if($5!="-")print $6":"$5}')
+    TOPCPU=$(ps -eo comm,%cpu --sort=-%cpu | awk 'NR==2{print $1"="$2"%"}')
+    TOPMEM=$(ps -eo comm,%mem --sort=-%mem | awk 'NR==2{print $1"="$2"%"}')
+  else
+    NCPU=$(sysctl -n hw.ncpu); LOAD1=$(sysctl -n vm.loadavg | awk '{print $2}')
+    MEM_AVAIL_PCT=$(memory_pressure 2>/dev/null | awk -F': ' '/free percentage/{sub("%","",$2); print $2+0}')
+    # macOS grows swap on demand, so "% of swap" is always high: use swap used as % of RAM
+    SWAP_PCT=$(sysctl -n vm.swapusage | awk -v r="$(sysctl -n hw.memsize)" '{gsub("M","");printf "%d",$6*1048576*100/r}')
+    DISKS=$(df -Pk /System/Volumes/Data | awk 'NR==2{sub("%","",$5); print $6":"$5":"$4}')
+    INODES=""
+    # macOS comm can contain spaces ("KiroCrew Helper"): print value first, join name with _
+    TOPCPU=$(ps -Aco %cpu,comm -r | awk 'NR==2{v=$1; $1=""; sub(/^ /,""); gsub(/ /,"_"); print $0"="v"%"}')
+    TOPMEM=$(ps -Aco %mem,comm -m | awk 'NR==2{v=$1; $1=""; sub(/^ /,""); gsub(/ /,"_"); print $0"="v"%"}')
+  fi
+  DISK_MAX=0; DISK_MIN_FREE_GB=999999
+  for d in $DISKS; do p=${d#*:}; f=${p#*:}; p=${p%%:*}; f=$((f/1048576))
+    [ "$p" -gt "$DISK_MAX" ] && DISK_MAX=$p; [ "$f" -lt "$DISK_MIN_FREE_GB" ] && DISK_MIN_FREE_GB=$f; done
+  DISKS_J=$(printf '%s' "$DISKS" | tr '\n' ' ')
+}
+snapshot() { # label
+  log measure "$1" "" 0 ",\"ncpu\":$NCPU,\"load1\":$LOAD1,\"mem_avail_pct\":${MEM_AVAIL_PCT:-0},\"swap_pct\":${SWAP_PCT:-0},\"disk_max_pct\":$DISK_MAX,\"disks\":\"$(js "$DISKS_J")\",\"top_cpu\":\"$(js "$TOPCPU")\",\"top_mem\":\"$(js "$TOPMEM")\""
+  echo "$1: load1=$LOAD1/${NCPU}cpu mem_avail=${MEM_AVAIL_PCT:-?}% swap=${SWAP_PCT:-0}% disk_max=${DISK_MAX}% [$DISKS_J] top_cpu=$TOPCPU top_mem=$TOPMEM"
+}
+
+# ---------- alerts (debounced per key) ----------
+alert() { # key severity message
+  local key=$1 sev=$2 msg=$3 last
+  last=$(grep "\"key\":\"$key\"" "$ALERTS" 2>/dev/null | tail -1 | sed -E 's/.*"epoch":([0-9]+).*/\1/')
+  if [ -n "$last" ] && [ $(( $(date +%s) - last )) -lt $((DEBOUNCE_MIN*60)) ] && [ "$sev" != test ]; then
+    log skip alert-debounced "$key" 0; return; fi
+  printf '{"ts":"%s","epoch":%s,"host":"%s","key":"%s","severity":"%s","msg":"%s"}\n' \
+    "$(now)" "$(date +%s)" "$HOST" "$key" "$sev" "$(js "$msg")" >> "$ALERTS"
+  log alert "$key" "" 0 ",\"severity\":\"$sev\""
+  echo "ALERT [$sev] $key: $msg"
+}
+check_alerts() {
+  for d in $DISKS; do
+    m=${d%%:*}; r=${d#*:}; p=${r%%:*}; f=$(( ${r#*:} / 1048576 ))
+    [ "$f" -ge "$DISK_FREE_OK_GB" ] && continue   # big disk with plenty of GiB left: % alone is noise
+    if [ "$p" -ge "$DISK_CRIT_PCT" ] || [ "$f" -lt "$DISK_FREE_CRIT_GB" ]; then alert "disk:$m" crit "disco $m em ${p}% (livre $f GiB) apos limpeza segura"
+    elif [ "$p" -ge "$DISK_WARN_PCT" ]; then alert "disk:$m" warn "disco $m em ${p}% (livre $f GiB) apos limpeza segura"; fi
+  done
+  for d in $INODES; do m=${d%%:*}; p=${d#*:}
+    [ "$p" -ge "$INODE_WARN_PCT" ] && alert "inode:$m" warn "inodes de $m em ${p}%"; done
+  [ "${MEM_AVAIL_PCT:-100}" -lt "$MEM_AVAIL_WARN_PCT" ] && alert mem warn "memoria livre ${MEM_AVAIL_PCT}% (top: $TOPMEM)"
+  [ "${SWAP_PCT:-0}" -ge "$SWAP_WARN_PCT" ] && alert swap warn "swap em ${SWAP_PCT}% (top mem: $TOPMEM)"
+  # load: needs LOAD_STREAK consecutive high samples (no alert on one spike)
+  local hi streak; hi=$(awk -v l="$LOAD1" -v n="$NCPU" -v w="$LOAD_PER_CPU_WARN" 'BEGIN{print (l/n>=w)?1:0}')
+  streak=$(cat "$STATE/load.streak" 2>/dev/null || echo 0)
+  if [ "$hi" = 1 ]; then streak=$((streak+1)); else streak=0; fi
+  echo "$streak" > "$STATE/load.streak"
+  [ "$streak" -ge "$LOAD_STREAK" ] && alert load warn "load $LOAD1 em ${NCPU} cpus por $streak ciclos (top: $TOPCPU)"
+  if [ "$OS" = Linux ]; then
+    local ooms; ooms=$(t 20 journalctl -k --since "-20min" --no-pager 2>/dev/null | grep -c 'Out of memory: Killed process')
+    [ "${ooms:-0}" -gt 0 ] && alert oom crit "$ooms processo(s) morto(s) por falta de memoria (OOM) nos ultimos 20 min"
+  fi
+  [ "$ERRORS" -gt 0 ] && alert guard-errors warn "$ERRORS acao(oes) de limpeza falharam; ver $LOG"
+}
+
+# ---------- cleanup (allowlist) ----------
+do_cmd() { # action dir cmd...  (dir sized before/after; empty = n/a)
+  local action=$1 dir=$2; shift 2; local kb=0 after=0
+  [ -n "$dir" ] && [ -e "$dir" ] && kb=$(sizekb "$dir")
+  if [ "$MODE" != apply ]; then echo "  would run: $* (${dir:-n/a} ${kb:-0}K)"; log plan "$action" "${dir:-n/a}" "${kb:-0}" ",\"cmd\":\"$(js "$*")\""; return; fi
+  log plan "$action" "${dir:-n/a}" "${kb:-0}" ",\"cmd\":\"$(js "$*")\""
+  if t 900 nice -n 19 "$@" >/dev/null 2>&1; then
+    [ -n "$dir" ] && [ -e "$dir" ] && after=$(sizekb "$dir")
+    log done "$action" "${dir:-n/a}" "${kb:-0}" ",\"after_kb\":${after:-0}"
+  else ERRORS=$((ERRORS+1)); log error "$action" "${dir:-n/a}" "${kb:-0}" ",\"cmd\":\"$(js "$*")\""; fi
+}
+in_use() { # true if open by any process, or if the check fails/times out (fail closed)
+  if command -v lsof >/dev/null; then local out rc; out=$(t 30 lsof -n +D "$1" 2>/dev/null); rc=$?
+    [ $rc -eq 124 ] && return 0; [ -n "$out" ]
+  else return 0; fi
+}
+clean_tmp() {
+  for root in /tmp /var/tmp; do
+    [ -d "$root" ] || continue
+    find "$root" -xdev -mindepth 1 -maxdepth 1 \( -type f -o -type d \) -mtime +"$TMP_DAYS" -print0 2>/dev/null |
+    while IFS= read -r -d '' p; do
+      n=$(basename "$p")
+      case "$n" in claude-*|codex-*|kiro*|tmux-*|systemd-*|snap-*|ssh-*|.X*|.ICE*|.font-unix|.Test-unix|vek-jobs|panoptes*) continue ;; esac
+      [ -S "$p" ] || [ -L "$p" ] && continue
+      [ -n "$(find "$p" -xdev \( -mtime -"$TMP_DAYS" -o -type s -o -name '*.lock' -o -name LOCK -o -name '*.pid' -o -name .git \) -print -quit 2>/dev/null)" ] && continue
+      in_use "$p" && continue
+      kb=$(sizekb "$p")
+      if [ "$MODE" = apply ]; then log plan tmp "$p" "${kb:-0}"
+        if rm -rf -- "$p"; then log done tmp "$p" "${kb:-0}"; else ERRORS=$((ERRORS+1)); log error tmp "$p" "${kb:-0}"; fi
+      else echo "  would remove ${kb:-0}K $p"; log plan tmp "$p" "${kb:-0}"; fi
+    done
+  done
+}
+cleanup_linux() {
+  local jkb; jkb=$(sizekb /var/log/journal); jkb=${jkb:-0}
+  echo "[L1] journal ${jkb}K"
+  [ "$jkb" -gt 512000 ] && do_cmd journal-vacuum /var/log/journal journalctl --vacuum-size=300M
+  if [ "$DISK_MAX" -lt "$DISK_CLEAN_PCT" ] && [ "$DISK_MIN_FREE_GB" -ge "$DISK_CLEAN_FREE_GB" ] && [ "$FORCE" -eq 0 ]; then
+    echo "disk ${DISK_MAX}% < ${DISK_CLEAN_PCT}% and >= ${DISK_CLEAN_FREE_GB} GiB free: L2-L5 skipped"; log skip trigger "" 0; return; fi
+  echo "[L2] package cache"
+  if command -v apt-get >/dev/null; then do_cmd apt-clean /var/cache/apt apt-get clean
+  elif command -v dnf >/dev/null; then do_cmd dnf-clean /var/cache/dnf dnf clean packages; fi
+  echo "[L3] docker (build cache >72h + dangling images)"
+  if command -v docker >/dev/null && t 20 docker info >/dev/null 2>&1; then
+    do_cmd docker-builder-prune "" docker builder prune -f --filter until=72h
+    do_cmd docker-image-prune-dangling "" docker image prune -f
+  else echo "  docker not running: skip"; fi
+  echo "[L4] /tmp /var/tmp (> ${TMP_DAYS}d, not in use)"; clean_tmp
+  echo "[L5] user caches"
+  for h in /home/*; do
+    u=$(basename "$h"); id "$u" >/dev/null 2>&1 || continue
+    if [ -d "$h/.cache/uv" ]; then
+      if command -v lsof >/dev/null && [ -n "$(lsof -t -- "$h/.cache/uv/.lock" 2>/dev/null)" ]; then log skip uv-cache-prune "$h/.cache/uv" 0 ",\"why\":\"lock held\""
+      else uvb=$(sudo -u "$u" -H bash -lc 'command -v uv' 2>/dev/null); [ -n "$uvb" ] && do_cmd uv-cache-prune "$h/.cache/uv" sudo -u "$u" -H "$uvb" cache prune; fi
+    fi
+    [ -d "$h/.npm/_cacache" ] && command -v npm >/dev/null && do_cmd npm-cache-verify "$h/.npm" sudo -u "$u" -H npm cache verify
+    [ -d "$h/.cache/pip" ] && command -v pip3 >/dev/null && do_cmd pip-cache-purge "$h/.cache/pip" sudo -u "$u" -H pip3 cache purge
+  done
+}
+
+# ---------- main ----------
+echo "res-guard $VERSION $MODE host=$HOST run=$RUN_ID"
+measure; snapshot before
+if [ "$OS" = Linux ]; then cleanup_linux
+elif [ -x "$HOME/.local/bin/disk-guard" ]; then
+  if [ "$MODE" = apply ]; then do_cmd disk-guard "" "$HOME/.local/bin/disk-guard" --apply
+  else echo "  would run: disk-guard --apply (its own trigger)"; fi
+fi
+measure; snapshot after
+check_alerts
+[ "$TEST_ALERT" -eq 1 ] && alert test test "teste seco do caminho de alerta (nenhuma acao real)"
+[ "$ERRORS" -eq 0 ]
