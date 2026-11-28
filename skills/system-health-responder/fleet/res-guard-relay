@@ -23,6 +23,11 @@ fi
 AWS_PROFILE_FLEET=${AWS_PROFILE_FLEET:-vek-aws-agi-admin}; AWS_REGION_FLEET=${AWS_REGION_FLEET:-us-east-1}
 FLEET_TAG_GLOB=${FLEET_TAG_GLOB:-vek-ai-aws-*}; SSH_HOSTS=${SSH_HOSTS:-vek-mac-004}
 STATE="$HOME/.local/state/res-guard-relay"; mkdir -p "$STATE"
+# one run at a time (launchd + a manual run raced on 2026-11-28 and mailed twice); stale after 30 min
+if ! mkdir "$STATE/lock" 2>/dev/null; then
+  [ -n "$(find "$STATE/lock" -maxdepth 0 -mmin +30 2>/dev/null)" ] && rmdir "$STATE/lock" && mkdir "$STATE/lock" || { echo "relay: another run is active"; exit 0; }
+fi
+trap 'rmdir "$STATE/lock" 2>/dev/null' EXIT
 OUT="$STATE/digest.txt"; : > "$OUT"
 cur() { cat "$STATE/cursor.$1" 2>/dev/null || echo 1970-01-01T00:00:00Z; }
 NEWCUR="$STATE/newcursors"; : > "$NEWCUR"
