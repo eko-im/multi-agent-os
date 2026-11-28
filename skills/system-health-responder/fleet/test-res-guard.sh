@@ -19,6 +19,13 @@ printf 'DEBOUNCE_MIN=360\nMEM_AVAIL_WARN_PCT=101\n' > "$S/env"
 ./res-guard --dry-run >/dev/null || true
 [ "$(grep -c '"key":"mem"' "$S/alerts.jsonl")" = 1 ] || fail "debounce: mem alert count != 1"
 
+# swap: needs SWAP_STREAK consecutive samples (first run no alert, second run alert)
+printf 'SWAP_WARN_PCT=0\nSWAP_STREAK=2\n' > "$S/env"; rm -f "$S/swap.streak"
+./res-guard --dry-run >/dev/null || true
+grep -q '"key":"swap"' "$S/alerts.jsonl" && fail "swap alerted on first sample"
+./res-guard --dry-run >/dev/null || true
+grep -q '"key":"swap"' "$S/alerts.jsonl" || fail "swap not alerted after streak"
+
 # --alerts-since: future cursor prints nothing, epoch cursor prints all
 [ -z "$(./res-guard --alerts-since 2999-01-01T00:00:00Z)" ] || fail "alerts-since future not empty"
 [ "$(./res-guard --alerts-since 1970-01-01T00:00:00Z | wc -l | tr -d ' ')" = "$(wc -l < "$S/alerts.jsonl" | tr -d ' ')" ] || fail "alerts-since epoch incomplete"

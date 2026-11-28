@@ -16,6 +16,11 @@
 #
 # ALLOWLIST (Linux; nothing else is ever touched):
 #   L1 journalctl --vacuum-size=300M          (only when journal > 500M)
+#   L1b core dumps core.* in /var/lib/systemd/coredump older than 3 days
+#   S1 restart a watched systemd unit ONLY when it is in state 'failed' for
+#      2 cycles in a row (crashed); a unit stopped on purpose ('inactive') is
+#      only alerted, never started. Units: kirocrew tailscaled amazon-ssm-agent
+#      snap.amazon-ssm-agent.amazon-ssm-agent jcagent (those that exist).
 #   L2 apt-get clean | dnf clean packages      (package download cache)
 #   L3 docker builder prune -f --filter until=72h ; docker image prune -f
 #      (build cache + DANGLING images only; never volumes, containers, -a)
@@ -27,11 +32,11 @@
 # macOS: cleanup is delegated to the existing ~/.local/bin/disk-guard --apply
 #   (same allowlist philosophy, its own trigger). res-guard only measures+alerts.
 # DENYLIST (never, by construction - no code path exists):
-#   kill/renice any process, rm outside L4, docker volume/container/system prune,
+#   kill/renice any process, rm outside L1b/L4, docker volume/container/system prune,
 #   reboot/shutdown, package install/remove, any config or security change.
 set -u
 PATH="/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
-VERSION=1.0.0
+VERSION=1.1.0
 
 MODE=dry-run; FORCE=0; TEST_ALERT=0; SINCE=""
 while [ $# -gt 0 ]; do
@@ -55,7 +60,7 @@ HOST=$(hostname -s 2>/dev/null || hostname)
 # thresholds (override in $STATE/env, KEY=number lines only)
 DISK_CLEAN_PCT=85; DISK_CLEAN_FREE_GB=15; DISK_WARN_PCT=90; DISK_CRIT_PCT=95; INODE_WARN_PCT=90
 DISK_FREE_OK_GB=30; DISK_FREE_CRIT_GB=5
-MEM_AVAIL_WARN_PCT=10; SWAP_WARN_PCT=80; LOAD_PER_CPU_WARN=2.0; LOAD_STREAK=2
+MEM_AVAIL_WARN_PCT=10; SWAP_WARN_PCT=90; SWAP_STREAK=2; LOAD_PER_CPU_WARN=2.0; LOAD_STREAK=2; SVC_STREAK=2
 DEBOUNCE_MIN=360; TMP_DAYS=7; LOG_MAX_KB=5120
 [ -r "$STATE/env" ] && eval "$(grep -E '^[A-Z_]+=[0-9.]+$' "$STATE/env")"
 
@@ -142,7 +147,11 @@ check_alerts() {
   for d in $INODES; do m=${d%%:*}; p=${d#*:}
     [ "$p" -ge "$INODE_WARN_PCT" ] && alert "inode:$m" warn "inodes de $m em ${p}%"; done
   [ "${MEM_AVAIL_PCT:-100}" -lt "$MEM_AVAIL_WARN_PCT" ] && alert mem warn "memoria livre ${MEM_AVAIL_PCT}% (top: $TOPMEM)"
-  [ "${SWAP_PCT:-0}" -ge "$SWAP_WARN_PCT" ] && alert swap warn "swap em ${SWAP_PCT}% (top mem: $TOPMEM)"
+  # swap: needs SWAP_STREAK consecutive high samples (sustained, not one spike)
+  local sw; sw=$(cat "$STATE/swap.streak" 2>/dev/null || echo 0)
+  if [ "${SWAP_PCT:-0}" -ge "$SWAP_WARN_PCT" ]; then sw=$((sw+1)); else sw=0; fi
+  echo "$sw" > "$STATE/swap.streak"
+  [ "$sw" -ge "$SWAP_STREAK" ] && alert swap warn "swap em ${SWAP_PCT}% por $sw ciclos (top mem: $TOPMEM)"
   # load: needs LOAD_STREAK consecutive high samples (no alert on one spike)
   local hi streak; hi=$(awk -v l="$LOAD1" -v n="$NCPU" -v w="$LOAD_PER_CPU_WARN" 'BEGIN{print (l/n>=w)?1:0}')
   streak=$(cat "$STATE/load.streak" 2>/dev/null || echo 0)
@@ -153,7 +162,30 @@ check_alerts() {
     local ooms; ooms=$(t 20 journalctl -k --since "-20min" --no-pager 2>/dev/null | grep -c 'Out of memory: Killed process')
     [ "${ooms:-0}" -gt 0 ] && alert oom crit "$ooms processo(s) morto(s) por falta de memoria (OOM) nos ultimos 20 min"
   fi
+  [ "$OS" = Linux ] && check_services
   [ "$ERRORS" -gt 0 ] && alert guard-errors warn "$ERRORS acao(oes) de limpeza falharam; ver $LOG"
+}
+
+# ---------- watched services (S1) ----------
+WATCH_UNITS="kirocrew tailscaled amazon-ssm-agent snap.amazon-ssm-agent.amazon-ssm-agent jcagent"
+check_services() {
+  command -v systemctl >/dev/null || return 0
+  local u st n f
+  for u in $WATCH_UNITS; do
+    systemctl list-unit-files "$u.service" --no-legend 2>/dev/null | grep -q . || continue
+    st=$(systemctl is-active "$u.service" 2>/dev/null); f="$STATE/svc.$u.streak"
+    if [ "$st" = active ] || [ "$st" = activating ] || [ "$st" = reloading ]; then echo 0 > "$f"; continue; fi
+    n=$(( $(cat "$f" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$f"
+    log measure "svc-$st" "$u" 0 ",\"streak\":$n"
+    [ "$n" -lt "$SVC_STREAK" ] && continue
+    if [ "$st" = failed ]; then
+      if [ "$MODE" = apply ] && [ "$n" -eq "$SVC_STREAK" ]; then
+        # one restart per outage; if it fails again it stays failed and is only alerted
+        if t 120 systemctl restart "$u.service"; then log done svc-restart "$u" 0; alert "svc:$u" crit "servico $u falhou por $n ciclos; reiniciado 1 vez"
+        else ERRORS=$((ERRORS+1)); log error svc-restart "$u" 0; alert "svc:$u" crit "servico $u falhou por $n ciclos; restart falhou"; fi
+      else alert "svc:$u" crit "servico $u em failed por $n ciclos"; fi
+    else alert "svc:$u" warn "servico $u parado ($st) por $n ciclos; nao reiniciado (pode ser manutencao)"; fi
+  done
 }
 
 # ---------- cleanup (allowlist) ----------
@@ -193,6 +225,14 @@ cleanup_linux() {
   local jkb; jkb=$(sizekb /var/log/journal); jkb=${jkb:-0}
   echo "[L1] journal ${jkb}K"
   [ "$jkb" -gt 512000 ] && do_cmd journal-vacuum /var/log/journal journalctl --vacuum-size=300M
+  if [ -d /var/lib/systemd/coredump ]; then
+    echo "[L1b] core dumps > 3d"
+    find /var/lib/systemd/coredump -maxdepth 1 -type f -name 'core.*' -mtime +3 -print0 2>/dev/null |
+    while IFS= read -r -d '' c; do kb=$(sizekb "$c")
+      if [ "$MODE" = apply ]; then if rm -f -- "$c"; then log done coredump "$c" "${kb:-0}"; else ERRORS=$((ERRORS+1)); log error coredump "$c" "${kb:-0}"; fi
+      else echo "  would remove ${kb:-0}K $c"; log plan coredump "$c" "${kb:-0}"; fi
+    done
+  fi
   if [ "$DISK_MAX" -lt "$DISK_CLEAN_PCT" ] && [ "$DISK_MIN_FREE_GB" -ge "$DISK_CLEAN_FREE_GB" ] && [ "$FORCE" -eq 0 ]; then
     echo "disk ${DISK_MAX}% < ${DISK_CLEAN_PCT}% and >= ${DISK_CLEAN_FREE_GB} GiB free: L2-L5 skipped"; log skip trigger "" 0; return; fi
   echo "[L2] package cache"
