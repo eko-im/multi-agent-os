@@ -1,7 +1,7 @@
 ---
 name: system-health-responder
 description: End-of-action reflex that reads the system-health contract, engage-locks, Eisenhower-ranks the warnings, does MODERATE non-destructive auto-heal (autonomous reversible renice of a clear cpu runaway + `uv cache prune` producer-hygiene), responds to the new `agentic_tools` branch (`claude doctor` runtime health + cache-producer pressure), reads the reclaim-aware `burn_down` disk forecast (observe-only leading indicator → seed+notify before crisis), and escalate-seeds the HITL residue (security · malware · kill · disk→disk-guardian · no-source-fix offender containment). EKO-90 part-2 — the responder half of the health suite.
-version: 1.8.0
+version: 1.9.0
 allowed-tools: Read, Bash
 ---
 
@@ -310,6 +310,10 @@ bug that `guardian.log` proved firing live (collector **v1.5.0 → v1.6.0**):
 - **engage-lock** — the `shared-git-lock` engaged-check idea (mkdir-mutex + stale-steal), local-state form.
 - **Taxis** (`loose-end-triage-queue`) — the NEEDS-AGENT seed is the durable queue entry (no-silent-drop).
 - **CASC / standing-autonomy** — the `--engage` gate (Moderate scope, `READY` predicate, HITL residue).
+- **`fleet/res-guard`** (v1.9.0) — the Linux + macOS fleet guardian: closed allowlist of non-destructive
+  housekeeping (journal vacuum · package cache · docker build-cache/dangling · old idle tmp · user caches),
+  debounced alerts, systemd timer / launchd, and a hub relay that e-mails one digest. On macOS it reuses
+  `disk-guard` for cleanup. See `fleet/README.md`.
 
 ## Refs
 
