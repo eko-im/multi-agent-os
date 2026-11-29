@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `cloud-iac-engineer` agent
+
+- New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
+- `agents/README.md` and `agents/COWORK-AUTONOMY-POLICY.md` list the agent; the Role Coverage Map row "DevOps (AWS/IaC/Terraform)" points to it, with the external plugin agents kept as optional extras.
+- The `devsecops-engineer` first proposed in the same PR was dropped: the version in main (#504), with `security-incident-responder` and `secops-engineer`, already covers its scope.
+
 ### Added — `protocols/agent-mailbox-protocol.md` (proposed)
 
 - New protocol note: the mechanics of a networked mailbox that carries ACP messages between harnesses in one trust boundary. Covers the envelope fields, addressed send/receive over MCP tools, poll vs push receive, lease claim/renew/steal with a TTL and a fencing generation, refusal of unknown recipients and personal data before write, the replay/expiry guard, and an idle self-shutdown rule. Linked from the README protocol table.
