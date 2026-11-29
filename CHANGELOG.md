@@ -50,6 +50,12 @@ Rodada 4h (bloqueio e ressalvas da revisão da 4g; versão mantida): no item 8 d
 
 Rodada 4i (ressalvas da revisão da 4h; versão mantida): no force-push da Fase 3 e no item 6 do piso, "branch criada pelo próprio agente" passa a exigir a mesma prova do "PR próprio": o marcador `idmp` do ciclo no PR e o registro do run, porque autoria ou login iguais não distinguem o agente do dono quando a conta é compartilhada; na dúvida, branch nova a partir da base ou `STOP-HITL` (command e mecânica também); o comando do `piso_sha256` passa a parar só num cabeçalho de nível igual ou maior que o do "Piso inviolável", e um subcabeçalho dentro do piso não corta mais a cobertura; a mecânica registra o limite dessa prova (evita acidente, não um agente malicioso na mesma conta ou na mesma máquina); no pai, `piso_sha256` divergente gera `STOP-HITL` que só se resolve restaurando o arquivo ou com o dono atualizando o valor declarado, nunca com "seguir assim"; caso D4-32 novo.
 
+### Added — `cloud-iac-engineer` agent
+
+- New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
+- `agents/README.md` and `agents/COWORK-AUTONOMY-POLICY.md` list the agent; the Role Coverage Map row "DevOps (AWS/IaC/Terraform)" points to it, with the external plugin agents kept as optional extras.
+- The `devsecops-engineer` first proposed in the same PR was dropped: the version in main (#504), with `security-incident-responder` and `secops-engineer`, already covers its scope.
+
 ### Added — `protocols/agent-mailbox-protocol.md` (proposed)
 
 - New protocol note: the mechanics of a networked mailbox that carries ACP messages between harnesses in one trust boundary. Covers the envelope fields, addressed send/receive over MCP tools, poll vs push receive, lease claim/renew/steal with a TTL and a fencing generation, refusal of unknown recipients and personal data before write, the replay/expiry guard, and an idle self-shutdown rule. Linked from the README protocol table.
