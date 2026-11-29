@@ -68,6 +68,21 @@ hold no credential at all; the recipient is read at run time from the hub's
 local, unversioned identities file. `--dry-run` prints the digest and does not
 advance cursors; synthetic `test` alerts are never e-mailed.
 
+## Agentic bus events (optional)
+
+When the host has the `bus` CLI (eko-engram `pages/agentic-bus.md`), real runs
+also post to the bus; with no `bus`, or with `BUS_OFF=1`, nothing changes.
+
+- `res-guard`: a `crit` alert -> `bus blocked <key-prefix>`, a `warn` alert ->
+  `bus say <key-prefix>`, as agent `svc-res-guard-<host>`. Same debounce as the
+  e-mail. Only `--apply` and `--raise` post; dry-runs and tests never do.
+  Run as root, it posts as the first of `$BUS_USER`, `ec2-user`, `ubuntu` that
+  has `~/.local/bin/bus`, with that user's own git access (res-guard itself
+  still holds no credential).
+- `pair-sync.sh`: failures already reach the bus through `res-guard --raise
+  pair-sync crit`; the driver posts `bus done pair-sync` once, on the first
+  good run after a failure, as `svc-pair-sync-<host>`.
+
 ## Install / undo
 
 ```sh

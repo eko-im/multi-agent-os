@@ -160,5 +160,10 @@ apply "$SRV/pub/$TOK/b.tgz" "${PEER_LABEL:-peer}"
 ls -1t "$STATE/log/"*.log | tail -n +50 | xargs -r rm -f
 whoami_ok || fail "kiro-cli logout em $(hostname -s)"
 printf '%s\n' "$OUT" | grep -q '^PEER_KIRO=ok' || fail "kiro-cli logout no par $PEER_IID"
+WAS_FAIL=0; [ -e "$STATE/last-fail" ] && WAS_FAIL=1
 rm -f "$STATE/last-fail"
 log "ok both legs"
+# agentic bus: post only the recovery (failures reach it via res-guard --raise, debounced). No-op without `bus`.
+if [ $DRY = 0 ] && [ $WAS_FAIL = 1 ] && [ "${BUS_OFF:-0}" != 1 ] && command -v bus >/dev/null 2>&1; then
+  BUS_AGENT="svc-pair-sync-$(hostname -s | tr 'A-Z' 'a-z')" timeout 60 bus done pair-sync "ok both legs apos falha" >/dev/null 2>&1 || true
+fi
