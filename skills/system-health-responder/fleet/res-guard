@@ -37,7 +37,7 @@
 #   reboot/shutdown, package install/remove, any config or security change.
 set -u
 PATH="/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
-VERSION=1.2.0
+VERSION=1.3.0
 
 MODE=dry-run; FORCE=0; TEST_ALERT=0; SINCE=""; RAISE=""
 while [ $# -gt 0 ]; do
@@ -138,6 +138,26 @@ alert() { # key severity message
     "$(now)" "$(date +%s)" "$HOST" "$key" "$sev" "$(js "$msg")" >> "$ALERTS"
   log alert "$key" "" 0 ",\"severity\":\"$sev\""
   echo "ALERT [$sev] $key: $msg"
+  local subj=${key#ext:}; subj=${subj%%:*}   # ext:pair-sync -> pair-sync, disk:/ -> disk
+  [ "$sev" = crit ] && bus_post blocked "$subj" "$key: $msg"
+  [ "$sev" = warn ] && bus_post say "$subj" "$key: $msg"
+  return 0
+}
+# agentic bus (eko-engram pages/agentic-bus.md): only real runs (--apply/--raise) post, never dry-run/tests.
+# No-op when `bus` is missing or BUS_OFF=1. Root (Linux timer) posts as the first host user that has ~/.local/bin/bus.
+bus_post() { # kind subject detail
+  [ "${BUS_OFF:-0}" = 1 ] && return 0
+  [ "$MODE" = apply ] || [ -n "$RAISE" ] || return 0
+  local b u pre=()
+  b=$(command -v bus 2>/dev/null) || b=""
+  [ -z "$b" ] && [ -x "$HOME/.local/bin/bus" ] && b="$HOME/.local/bin/bus"   # launchd PATH lacks ~/.local/bin
+  if [ -z "$b" ] && [ "$(id -u)" = 0 ]; then
+    for u in ${BUS_USER:-} ec2-user ubuntu; do
+      [ -x "/home/$u/.local/bin/bus" ] && { b="/home/$u/.local/bin/bus"; pre=(sudo -u "$u" -H); break; }; done
+  fi
+  [ -n "$b" ] || return 0
+  t 60 ${pre[@]+"${pre[@]}"} env BUS_AGENT="svc-res-guard-$(printf '%s' "$HOST" | tr 'A-Z' 'a-z')" \
+    "$b" "$1" "$2" "$(printf '%s' "$3" | cut -c1-200)" >/dev/null 2>&1 || true
 }
 check_alerts() {
   for d in $DISKS; do
