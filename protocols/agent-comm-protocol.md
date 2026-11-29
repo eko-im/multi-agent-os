@@ -86,6 +86,23 @@ Rules on verbs:
 - Ownership is decided by the channel's order of messages, never by `re` or by arrival order at
   one receiver.
 
+### Claim before touching a pull request
+
+The same ownership rule applies to a pull request, with the PR's own comment thread as the
+channel. It exists because two agents of one fleet merged `main` into, and closed, the same PRs
+at the same minute without either knowing of the other.
+
+1. **Read first.** Before you push to, close, or comment on a PR you did not open, read its
+   comments. A claim by another agent less than 2 h old (counted from its last comment or push)
+   means: do not touch it.
+2. **Claim, then act.** Otherwise post a claim comment (a `CLAIM` envelope is fine): who you are
+   (instance id, harness), what you will do, and until when. Act only after it is posted.
+3. **Release.** When done, post the result (`DONE` with evidence, or `YIELD`) and so release
+   the claim.
+4. **Two claims.** The older claim wins. The other agent stops and reports to its own conductor.
+
+The author of a PR owns it and needs no claim for their own PR.
+
 ### Authenticity
 
 `@from` is a claim, not proof. The authoritative sender is the platform-attested author of the

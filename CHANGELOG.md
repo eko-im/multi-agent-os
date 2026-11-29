@@ -7,6 +7,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `cloud-iac-engineer` agent
+
+- New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
+- `agents/README.md` and `agents/COWORK-AUTONOMY-POLICY.md` list the agent; the Role Coverage Map row "DevOps (AWS/IaC/Terraform)" points to it, with the external plugin agents kept as optional extras.
+- The `devsecops-engineer` first proposed in the same PR was dropped: the version in main (#504), with `security-incident-responder` and `secops-engineer`, already covers its scope.
+
+### Added — `protocols/agent-mailbox-protocol.md` (proposed)
+
+- New protocol note: the mechanics of a networked mailbox that carries ACP messages between harnesses in one trust boundary. Covers the envelope fields, addressed send/receive over MCP tools, poll vs push receive, lease claim/renew/steal with a TTL and a fencing generation, refusal of unknown recipients and personal data before write, the replay/expiry guard, and an idle self-shutdown rule. Linked from the README protocol table.
+
+### Added — ACP: claim before touching a pull request
+
+- `protocols/agent-comm-protocol.md` § Claim before touching a pull request: before pushing to, closing or commenting on a PR you did not open, read its comments and skip it when another agent claimed it less than 2 h ago; else post a claim (who, what, until when), act, then post the result to release it. Older claim wins; the other agent reports to its conductor. Pointer added to `AGENTS.md` § Commit & PR Guidelines.
+
+### Changed — gitleaks default rules are part of the gate
+
+- `.gitleaks.toml` sets `[extend] useDefault = true`. Built-in rules, including `github-pat` and `aws-access-token`, now run with the `app-*` rules. Downstream copies of this config fail closed on those patterns. Fixtures that the built-in rules flag are synthetic or assembled at runtime; paths are not allowlisted to hide them. The URI and password-assignment rules also have no entropy floor, and the uppercase-constant allowlist is case-sensitive, so a short or lowercase alphanumeric secret is no longer silent.
+- `.gitleaksignore` lists measured commit fingerprints (`commit:file:rule:line`) for historical fixture, example, hash, and other false positives (triage 2026-11-13 added 184, one per finding, never by path). Gitleaks 8.30.1 ignores a `fingerprints` key inside `[allowlist]` without warning, so the lines live in this file. Possible real findings in `step1010_logs.txt`, `step1012_fly_deploy_logs.txt`, and `docs/insights/secret-management-strategy.md` are not ignored.
+- 2026-11-28: the `aws-access-token` hits in `step1010_logs.txt` and `step1012_fly_deploy_logs.txt` are one AWS key ID, measured Inactive in IAM (rotated; the active key is another). Its 9 history fingerprints are now in `.gitleaksignore` with that justification; the value is absent from the current tree.
+- 2026-11-28: exact exemptions for code values that are not credentials: `os.getcwd` (a call, like `os.getenv`), the policy/flag enum pairs `leaked_secret` = `escalate`/`deny-rotation` and `raw_secret` = `raw-secret`, and the scanner default `${MAOS_SECRET_SCANNER:-gitleaks}`. Key and value are both pinned on the match; `tests/test-gitleaks-config.sh` adds negative canaries and an anti-bypass case (another value, a glued suffix, another key).
+
+### Fixed — `on-call-shift` 0.3.2: legacy deadline validated like `open_shift` (#622)
+
+- `migrate()` now validates a promoted legacy `until` with the same `_deadline` check `open_shift` uses (finite, non-negative epoch seconds, below the millisecond bound); a pre-1970 `until` (e.g. `1900-01-01`, deadline -2208988800) is no longer promoted and `legacy_budget_not_promoted` logs the `BAD_BUDGET: deadline` reason. A valid `until` is still promoted.
+- Scenario 126 extended (`tests/test_shift_engine.py`).
+
+### Fixed — `on-call-shift` 0.3.1: legacy deadline migrated; invalid `now` refused (#619)
+
+- `migrate()` (used by `load()` and `load_checked()`) promotes a v0.2.0 (`state@1`) money cap and deadline that were recorded only in the log: from the most recent `usd_ledger_armed` event, `until` (ISO-8601 with an offset) becomes `budget.deadline` in epoch seconds, UTC, and `cap_delta_usd` / `baseline_usd` / `freeze_at_delta_usd` become a USD `budget.money` delta. Each missing field is promoted on its own and an explicit `deadline` or `money` is never overwritten (the log entry lists `promoted` and `kept`); a malformed or naive `until`, or a missing or non-numeric field, promotes nothing and appends `legacy_budget_not_promoted` naming what was skipped; a non-numeric `at` leaves the meter `SPEND_NOT_MEASURED` (fail closed). The incident's own `night-20261125` state file (fixture `tests/fixtures/night-20261125-state-v1.json`) now reaches `close_at_cutoff` and ends `STOPPED` with `stop.kind=cutoff`, instead of `NOT_AT_CUTOFF`.
+- Every public API that takes `now` (engine, `continuity`, `watchdog`) raises `ShiftError("BAD_NOW")` for a boolean, a non-number (an ISO string too), `None`, an integer too large for a float, NaN or ±infinity, before any change; previously an ISO string raised a raw `TypeError` mid-transition.
+- Scenarios 126–127 (`tests/test_shift_engine.py`).
+
+### Fixed — `on-call-shift` 0.3.0: the shift now works (postmortem night-20261125)
+
+- Incident: a v0.2.0 night shift (explicit backlog, US$ 50 cap, 09:00 deadline, OMP host) opened, reported `DEGRADED`, deferred all work to "your next turn" and delivered 0 items in 11 h; its 1 h lease lapsed and the state stayed `ACTIVE`. Root causes, each confirmed against source: no work loop; OMP's real wakeup (a pending background job starts a follow-up turn) not modelled and the recovery text pointed to "the next human turn"; no engine path from a given backlog to in-flight work (`adopt` raised `BACKLOG_GIVEN`); `budget` counted adoptions only; the holder could not close at the cutoff; intake types friction; a per-turn `postflight` would have frozen admission for good.
+- `SKILL.md` gets a mandatory **Work loop** (dispatch in the intake turn; every wake = `apply_tick` → results → `select_next` → dispatch → `may_yield`; never end a turn while eligible work, budget and time remain; idle only with a wakeup armed) and a **Host adapters** table (OMP: background job = wakeup, async `sleep N` with N ≤ half a lease = heartbeat, `SUPPORTED` when bound to the supervisor's session; other hosts unverified → `DEGRADED`).
+- Engine: `start_item` (given list → in flight, same checks as `adopt`); money budget `{currency, amount, freeze_at, baseline}` measured as a delta (`record_spend`, `apply_tick(spend_total=)`) plus `deadline`, with automatic admission freeze (`SPEND_CAP_REACHED`, `DEADLINE_REACHED`, fail-closed `SPEND_NOT_MEASURED` / `SPEND_MEASUREMENT_STALE` / `SPEND_MEASUREMENT_INCONSISTENT`); `arm_heartbeat` and `may_yield` (the loop's only exit); holder `close_at_cutoff` (`STOPPED`, `stop.kind=cutoff`, allowed after the lease lapsed, never before the cutoff); a new tick and arming renew the lease; `open_shift` takes `scope` as a list, refuses an empty `backlog` and takes the budget as the principal's terms. Continuity: `reopen_admission` lifts the holder's own `POSTFLIGHT` freeze (never a cutoff); preflight, handoff and diagnosis show the cutoff and the heartbeat.
+- Compatibility: additive state fields (`budget.money`, `budget.deadline`, `heartbeat`, `stop`) under a new schema id `on-call-shift/state@2`; `load()` and `load_checked()` migrate a `state@1` (v0.2.0) file and refuse any other schema (the incident's own `state.json` validates after migration); `load_checked()` saves the migrated file at once (revision `migrated`), so the hash chain holds. Rollback: a v0.2.0 engine's `load()` refuses a `state@2` file (`SCHEMA_MISMATCH`), but its `load_checked()` checks no schema and resumes it: with a count cap it runs with the money cap and the deadline silently ignored (fail-open, measured); without one, `select_next` raises. So after a revert never resume a `state@2` file: the principal opens a new shift. Copy the `state@1` file before upgrading: `.prev` keeps the legacy bytes only until the next save. Intake change: a money cap now needs a `deadline`, and a count must be a whole number (`1.9` or `True` is `BAD_BUDGET`; v0.2.0 truncated a bare `1.9` to 1); a bad bare budget (text, negative) is `BAD_BUDGET` too, no longer `MISSING_FIELD`. Tests: 98 → 132 (`test_92`–`test_125`, plus the new mutators in `test_31`); each new test fails on the engine it guards against.
+- Review hardening (PR #618 bots): intake numbers and spend readings that are non-numeric, NaN, infinite or negative fail closed; relief and takeover drop the previous holder's heartbeat; team admission respects frozen admission and an unmeasured money cap; `postflight` keeps an earlier freeze reason; preflight routes an overdue wake past the cutoff to `close_at_cutoff`; `apply_tick(spend_total=None)` (the ledger could not be read) blocks new work like `record_spend(None)`, while a wake that does not measure omits `spend_total`.
+- Independent verdict (PR #618 @ced0d710, 8 findings): a spend reading that contradicts the meter (goes down, NaN, negative, not a number) makes it `SPEND_UNMEASURABLE` (`money.inconsistent_at`, sticky); the principal's `rebaseline_spend` trusts the meter again and keeps the spend counted (baseline = reading − spent), and a relieved or taken-over shift re-baselines on the new holder's own ledger; `capabilities` is an intake field and the OMP open call is written out (`NO_HOST_WAKEUP` on OMP → arm the heartbeat, never postflight); `arm_heartbeat` refuses `HEARTBEAT_AFTER_DEADLINE` and one armed past the deadline counts as unarmed; a later safety freeze replaces `POSTFLIGHT`, and relief reopens only `POSTFLIGHT`; `select_next` answers `reopen_admission` for the holder's own `POSTFLIGHT` freeze; overflowing numbers and a non-string currency fail closed and `apply_tick` validates the reading before any change; `deadline` is epoch seconds, UTC (≥ 1e11 refused, echoed as `deadline_utc`).
+- Independent verdict r2 (PR #618 @cb839548): a meter failure no longer stalls the shift. A failed read (`None`) is not a contradiction: `SPEND_NOT_READ` (`money.read_failed_at`) blocks new work until the next good reading and never sticks. While the meter is `SPEND_UNMEASURABLE` or `SPEND_NOT_READ`, `may_yield` keeps a tick-only heartbeat chain (no dispatch), so the lease never lapses, the holder still closes at the deadline and the principal's `rebaseline_spend` resumes the work (before, one unreadable read let the lease lapse about 90 min later). `load_checked` also saves a legacy `.prev` reached by its fallback (`previous_migrated`). The skill says the holder never supplies the principal's name (`rebaseline_spend`, `stop_shift`, `arm_successor` need the principal's explicit order), takes a final `record_spend` before `propose_handoff`, and that `start_item` trusts the list it is handed (caller-trusted, like `adopt`).
+- Independent verdict r3 (PR #618 @5bf239b6): unmetered wakes are bounded. A money cap needs a `deadline` (`MISSING_FIELD`, `budget.deadline`), and a flagged meter's tick-only chain lasts at most two leases from the first flag (`FLAGGED_METER_MAX_LEASES`, measured from `inconsistent_at` / the first `read_failed_at` of a run): then `may_yield` answers `METER_FLAGGED_TOO_LONG` (`report_degraded`, nothing re-armed), so the lease lapses and the next wake is the principal's; an overdue wake past the deadline still closes. Before, with no deadline the chain ran for as long as nobody stopped the shift (1800 wakes measured). Counts (`adoptions`, a bare budget) must be whole numbers: `1.9`, `2.5`, `True` or `"2.7"` is `BAD_BUDGET`, never truncated (graphify thread).
+
+## [1.23.1] - 2026-11-24
+
+### Fixed — `hitl-scorecard` no-code footer is harness-neutral
+
+- A digest without a root session id said `use o AskUserQuestion`, which is wrong on OMP (its native panel is the `ask` tool). It now reads `decida no painel nativo do harness`. Test: `test_no_root_session_means_no_numbered_digest` covers OMP and Claude Code.
+
+## [1.23.0] - 2026-11-24
+
+### Added — `/hitl-digest` scorecard view + selection panel (`synopsis-panel` v0.3.0)
+
+- `skills/synopsis-panel/bin/hitl-scorecard.py` (`render` · `ask` · `parse` · `aggregate` · `lint`) implements `hitl-digest` spec §8 (v2.7.0): BLUF cards with `harness · repo · sessão` origin, AskUserQuestion payload or OMP `ask` HTML form with nothing preselected (timeout, idle auto-resolve, cancel and free text stay pending), multi-session `NEEDS-OPERATOR` aggregation, and spec lint. Reuses the engine's option builder; `/hitl-digest` stays the entry point. Tests: `skills/synopsis-panel/tests/test_hitl_scorecard.py`.
+- Compact card (the one that goes in a reply): up to 5 lines in BLUF order (title · `A ✅ <action> — porque <rationale> (<conf> · <pointer>)` · other options · `⌛ cost · ↩️/🚪` · origin only when it differs from the footer). When the body would pass 15 lines, cards drop to 3 lines from the lowest priority up. Nothing is cut with `…`; the lint warns when `title`, `rationale`, `cost_of_delay` or `effect` exceed their line budget, so they are shortened at the source. New schema field `rationale`, required with a recommendation (lint error).
+- A decision needs 2–4 real options: `render`/`ask` refuse one with a single option and `aggregate` lists it under `rejected`. Before, the engine's `Manter pendente` filler turned a one-option card into a phantom letter B.
+- `aggregate` dedupes by (`origin.repo`, `id`) when the decision carries an `id`, and by (`origin.repo`, normalized ask) only on the legacy path (bare `NEEDS-OPERATOR` lines); the session stands in only when the repo is unknown. Two ids with the same ask in one repo stay two cards; the same ask in two repos is two cards.
+- Reversibility is per option: each option carries `reversible` (↩️/🚪 glyph beside it) and `effect`; `cost_of_delay` stays on the card, and a card-level `reversible` (legacy) is every option's default. Lint error when the recommended option is 🚪 and its confidence is not `alta`.
+- The scorecard contract ships with the plugin as SSOT: `skills/synopsis-panel/references/hitl-scorecard.md` (the personal `hitl-digest-spec` §8 keeps a summary). Its canonical example uses synthetic fixtures only (`org/exemplo`, `exemplo:` pointers).
+
+### Fixed — `synopsis-panel` digest code is UTC (spec §2)
+
+- `synopsis-fuse.py` `_digest_code` computed the code minute in host local time; spec §2 requires UTC since 2.5.4. It is now the only generator (UTC) and `hitl-scorecard.py` imports it; the local time appears only in the header's correlation parenthetical (`_digest_head`). Same instant ⇒ same code in both surfaces under any `TZ` (tests in both suites). `commands/hitl-digest.md` updated.
+
+**Activation after merge** (this entry stays under `[Unreleased]`): the live OMP and Claude Code load `maos@vek-claude-plugins`, whose cache is keyed by `.claude-plugin/plugin.json` `version` (1.22.1). Ship it with a separate `chore(release): maos 1.23.0` PR (only `plugin.json` version + a `## [1.23.0]` CHANGELOG section, per `scripts/check-release-coherence.py`), then `scripts/sync-version.sh` for the derived files, then on each machine `claude plugin marketplace update vek-claude-plugins && claude plugin update maos@vek-claude-plugins` and restart the session.
+
+### Fixed — on-call-shift recovery follow-ups
+
+- `recover_child` now refuses `STALE_CHECKPOINT_IN_FLIGHT` when an item that was in flight at a failed child save is no longer in flight in the new checkpoint and is not recorded as completed in its log. The failed in-flight sets of the same pending entry are unioned for every failed save that advanced the floor (tuple >= the current floor), and an earlier failure never loses items already in the floor, so a reload to an older revision followed by another failed save cannot erase the item. A checkpoint with non-string `in_flight` or logged ids is refused as `CHECKPOINT_UNREADABLE` instead of raising `TypeError`.
+- Tests: `test_85` (counter rolled back by reload), `test_86` (missing `save_seq`), `test_87` (two failures at one cursor), `test_88` (legitimate completion is not refused), `test_89` (second failed save after reload) and `test_90` (malformed ids); suite 91 → 97.
+- Documented in `skills/on-call-shift/references/continuity.md`: the child controls its own checkpoint file (`save_seq`, `in_flight`, `log`), so the check does not cover a completion, gate, delivery or budget reverted by a reload, nor a child that forges its own file. The recovery gate `changelog-required` is not applicable to these paths, so it did not validate this entry.
+
+### Added — `on-call-shift` skill v0.2.0
+
+- New skill `skills/on-call-shift/`: holds an on-call shift with one holder, a persisted lease and cursor, the principal's mantras (defaults when none are given), and relief only on a successor ACK that echoes cursor, in-flight work and gates. When no backlog was given or it is done, it reads every authorized tracker, merges the same intent across trackers and pull requests, keeps RACI/DARCI roles `unknown` when unnamed, and adopts one eligible item or waits with a reason. Tick, notification, wakeup and resume stay distinct; without a bound wakeup transport the shift reports `DEGRADED` and never claims continuous coverage. A result counts as done (UDV) only when the intended recipient received it and is satisfied; blast radius is checked before each effect; a dead holder is replaced only by a successor the principal armed for the current generation; the arming is consumed by that one takeover, so a second expiry without re-arming is DEGRADED, and replay and self-succession are refused. The existing timer only observes; the skill never claims 24/7 coverage. Every mutator requires the current lease and generation; `adopt` re-checks gate, owner, budget and capacity; a handoff ACK must match the live state. Decision-point lens questions, incident preemption keeping the cursor, and route changes only on new evidence; stop or revocation overrides everything. Owner conflicts across sources block adoption; a granted gate unblocks it; a replayed rejection reopens once. Continuity: autosave per transition, handoff derived from the snapshot, preflight/postflight, readable diagnosis, a separate logic-only watchdog (no installed watchdog, no live wakeup), and a conflict resolver that never decides by majority or arbitrates a human authorization. The holder never grants a human gate; every connector gate survives the merge; deliveries dedupe over all sent results. Own team: admission by scope, risk, budget and seats; drain before retire; idempotent retirement; other owners' members untouched. Own tools are admitted through the same roster with a recorded reuse/configure/extend/create/none decision; requests to create or delete shared resources are parked. Child-checkpoint recovery: after a child's save fails, `recover_child` validates the new checkpoint (hash, same child, generation, cause), persists the parent first and reopens admission once; human gates and other freezes stay. A child failure never overwrites an earlier parent freeze; a checkpoint older than the failed save (generation and cursor) is refused. A monotonic save counter refuses an older checkpoint with the same generation and cursor (changes without a tick).
+- Reference engine `bin/shift_engine.py` (stdlib, no network, no model) and 84 acceptance scenarios in `tests/`, run by `.github/workflows/on-call-shift-tests.yml`. Composes `ooda-loop`, `work-drain`, `work-compass` and `spec-backlog-ticket-reconciler`.
+
+### Added — `cmux-concierge` skill + `bin/cmux-concierge` executor
+
+- New skill `skills/cmux-concierge/SKILL.md` (0.1.0) and executor `bin/cmux-concierge`: unattended care for cmux-cloud VMs. `check` diagnoses tunnel, VM state, ssh, DNS, resolver, egress and the login status of kiro-cli, claude, codex and kirocrew (one word each, never the output). `heal` climbs L1 relink resolv.conf to the systemd-resolved stub (backup + `undo`) → L2 restart resolver → L3 restart the local cmux system tunnel → L4 `cmux vm restart` (opt-in `--allow-reboot`). Every rung is GUARD → ACTION → POST-CHECK, idempotent, `--dry-run`. Sign-in, credentials and spend (resume/create VM, pool) return NEEDS-HUMAN (exit 2).
+- Hermetic tests `bin/tests/cmux-concierge.test.sh` (17 checks; mutation-checked). VM unreachable with the system tunnel down, and DNS broken without passwordless sudo, return NEEDS-HUMAN (exit 2), matching §Boundaries. After a real L4 reboot, heal re-runs L1/L2 once.
+
+### Changed — git-cycle-sentinel A4: signing optional
+
+- `git-cycle-sentinel` 0.1.1 → 0.1.2: criterion A4 is now "signing optional" (operator decision D2, 2026-11-21). Try to sign where `commit.gpgsign=true`; on signer failure commit unsigned and continue. Only a remote `required_signatures` ruleset enforces. `--no-verify` stays forbidden.
+
+### Changed — session orientation contracts
+
+- Keep `pulse`, `session-reentry`, and `live-session-continuity-recovery` distinct; the existing `maos-concierge` now selects by current intent and evidence source, not time since a pause.
+- Clarify read-only reconstruction, proposed priority routes, and current persistence opt-in. Session reload hints use natural-language skill requests without assuming host slash discovery; no new wrapper, parser, or execution pipeline.
+
+### Added — `security-incident-responder` agent
+
+- New agent `agents/security-incident-responder.md`: runs a security exposure (leaked secret, credential in
+  history, open data store, unauthenticated surface) through detect → triage → contain → eradicate →
+  recover → learn. It writes the incident record, the ordered containment and rotation runbook for the
+  console-holding human, the prevention pull request and the post-incident review. It never rotates,
+  revokes, rewrites history or touches production; those stay HITL under `COWORK-AUTONOMY-POLICY.md`.
+  Registered in `agents/README.md` (Available Agents + Role Coverage Map row `GAP→NEW`).
+
 ### Changed — `libras-writing-bridge` v0.1.1: PII refusal, opt-in avatar, lexicon sense fixes, round-trip check
 
 - Mode `escrever` always refuses secrets, credentials, access codes and
@@ -584,10 +684,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Carries `§How a rule enters this asset`: a cause measured at source may be written as fact; a cause **inferred from tool output is a `HYPOTHESIS`** and ships labelled. The section names the empirical breach that produced it — a round asserted a ~40k-token fixed overhead that a delegated measurement put at ~18k, and reported a gateway down while it was answering; both were inferences presented as measurements.
 - Forged through `agentic-tool-pipeline` (Stage-0 → bare INTENT → `agentic-tool-forge`; Stage-1 measured no duplicate in the corpus; Stage-2/3 converged **type = skill**, rejecting command/rule/agent); named via `anima` agent-register, rejecting `virtuous-cycle`, `hotl-loop` and `cvp-hotl`. Seven design corrections recorded as D1–D7. `dogfood_status: pending-first-cycle` — zero real cycles; promotion is `dogfood-ledger`'s call.
 - `skills/README.md` lists it (95 tracked skills) and adds it to the **Loops & recovery** family.
-
 ### Added — `/hitl-digest` thin command
 
 - `commands/hitl-digest.md`: thin `/hitl-digest` slash command over the `synopsis-panel` engine (`synopsis-fuse.py --hitl-only`). Renders the HITL DIGEST on demand — only the human-attention gates (credential, spend, irreversible, external-send, business), ⏫ high-severity and 👤 human-domain first. Reimplements nothing: it delegates rendering to `synopsis-fuse.py` and the ledger to the external `punch-list.md` SSOT; read-only. The engine path resolves from `CLAUDE_PLUGIN_ROOT` (with a git-root fallback), and the pure digest short-circuits aggregation with an empty compass so it never blocks on `work-compass`.
+
+### Changed — `ooda-loop` 0.3.1: tree cadence (one cycle per node)
+
+- `skills/ooda-loop/SKILL.md`: new §"Tree cadence" — apply the OODA+PDCA pass once per goal-tree node (forward plans by DoR, backward reconciles by DoD) with four beats that map onto the existing PDCA (execute = plan+do, feedback = check with verifier != generator, introspect = adjust, persist = close gate) and two checkable invariants (manual check, no enforcement yet): persist-before-close (the PR is the durable record where protected-branch pushes are forbidden) and one consolidated human package per cycle. Additive guidance only; no schema or marker change. `dogfood_status` set to a manual cycle-1 record. Dogfood record: `docs/dogfood/2026-10-25-ooda-loop-tree-cadence.md`.
 
 ### Changed — git-cycle-sentinel 0.1.1 (dogfood cycle-1 + cycle-2 real)
 
@@ -1090,6 +1193,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`status: latent`) for every new agent; the completion checklist requires both. The three new
   agents carry the mandatory pt-BR line in their descriptions.
 - `gitops-engineer` 1.0.1: boundary note — hosted CI/CD and PaaS go to `devops-engineer`.
+
+### Added — system-health memory_spine lag (EKO-106)
+
+- `system-health-guardian` collector 1.7.0 emits a top-level advisory `memory_spine` object: how long persisted memory under the memory-home `projects/` tree has been un-shipped (oldest unpushed commit vs `@{u}` or oldest dirty path, after a fresh fetch). Fail-closed: an unmeasurable spine reports `unknown`, never lag 0. Not rolled into `.system.status`; the responder seeds residue on warn/crit/unknown.
 
 ### Changed — ticket-first traceability (#484)
 

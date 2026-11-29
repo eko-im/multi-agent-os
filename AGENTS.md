@@ -62,6 +62,7 @@ Before committing any changes:
 - **Worktree**: Never commit directly to main. Use `git worktree add` (enforced by GaaS hook)
 - **Secret scan**: gitleaks runs on pre-commit (enforced by GaaS hook)
 - **PR review**: Bot reviewers (CodeRabbit, Copilot, Qodo) run automatically
+- **Claim before touching a PR you did not open**: read its comments, skip it if another agent claimed it less than 2 h ago, else post a claim, act, then post the result. Rule: [`protocols/agent-comm-protocol.md` § Claim before touching a pull request](protocols/agent-comm-protocol.md#claim-before-touching-a-pull-request)
 - **CHANGELOG entry**: a PR that changes the *consumable contract* must add an entry under `## [Unreleased]`. "Contract" is not a path pattern — it is decided by `scripts/entry-classifier.sh`, the **same `is_entry()` predicate `tests/validate-plugin.sh` uses**, plus skill `profiles/` (parameterisation a consumer loads). So nested entries count (`agents/consultants/*.md`, `commands/*/*.md`) while ALL-CAPS documents (`agents/README.md`, `agents/COWORK-AUTONOMY-POLICY.md`) and a skill's sub-documents (`examples/`, `EVAL-REPORT-*.md`) do not. Enforced by `changelog-required.yml`, which runs the classifier from a **trusted checkout of `main`** and never checks out head — only the file *list* comes from the API. **Escape**: the `no-changelog` label, logged in the job, never silent. Ships in **WARN** mode (`ENFORCE: '0'`); promotion to BLOCK is an operator decision (see #278)
 
 ## Key Directories
