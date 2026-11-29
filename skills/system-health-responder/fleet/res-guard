@@ -150,6 +150,7 @@ bus_post() { # kind subject detail
   [ "$MODE" = apply ] || [ -n "$RAISE" ] || return 0
   local b u pre=()
   b=$(command -v bus 2>/dev/null) || b=""
+  [ -z "$b" ] && [ -x "$HOME/.local/bin/bus" ] && b="$HOME/.local/bin/bus"   # launchd PATH lacks ~/.local/bin
   if [ -z "$b" ] && [ "$(id -u)" = 0 ]; then
     for u in ${BUS_USER:-} ec2-user ubuntu; do
       [ -x "/home/$u/.local/bin/bus" ] && { b="/home/$u/.local/bin/bus"; pre=(sudo -u "$u" -H); break; }; done
