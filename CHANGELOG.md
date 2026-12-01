@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `harness-session-search` 0.1.0: who still uses this worktree or branch?
+
+- `skills/harness-session-search/scripts/harness_session_search.py` searches the session stores of 13 harness surfaces (omp, Claude Code, Claude Desktop, Codex, prime-agent, VS Code chat, opencode, Kiro, kiro-cli, Grok, Copilot CLI; ChatGPT desktop and omp-web report a stat line only) for literal terms and prints one JSON line per matching session: id, title, cwd, branch, first/last timestamps, match count, redacted context (≤ 160 characters), liveness (`live` from the harness's own registry, `cwd-match`, `not-live`, `unknown`), lifecycle hint and resume command. Read-only (files `rb`, SQLite `mode=ro`), per-harness wall-clock `--timeout`, one coverage stat line per harness on stderr. Exit 0 match · 1 none · 2 usage.
+- omp subagent transcripts copied into resumed sessions collapse to one record (`copies:N` tag); omp change and mutation logs are skipped.
+- Tests: `skills/harness-session-search/tests/test_harness_session_search.py` (synthetic omp, Claude Code and Codex stores, redaction, liveness, exit codes, timeout), run by `.github/workflows/harness-session-search-tests.yml` on Python 3.9 and 3.12.
+
 ### Added — `cloud-iac-engineer` agent
 
 - New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.

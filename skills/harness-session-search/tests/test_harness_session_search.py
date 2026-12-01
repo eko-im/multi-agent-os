@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Tests for scripts/harness_session_search.py: synthetic omp, Claude Code and Codex stores, redaction,
+liveness, exit codes and the per-harness timeout.
+
+Every fixture is generated at runtime under a temporary HOME and only mimics each store's on-disk
+format. Secret-shaped canaries are assembled from fragments, so this file holds no literal a secret
+scanner would match. No real session store is read: every CLI run passes --home and --no-procs.
+Run: python3 -m unittest discover -s skills/harness-session-search/tests -v
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.normpath(os.path.join(HERE, "..", "scripts", "harness_session_search.py"))
+_spec = importlib.util.spec_from_file_location("harness_session_search", SCRIPT)
+hss = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = hss  # dataclasses resolve string annotations through sys.modules
+_spec.loader.exec_module(hss)
+
+TERM = "wt-fixture-term"
+FAKE_GH = "gh" + "p_" + "Fx9" * 12  # github-token shape, assembled at runtime
+
+OMP_SID = "0aaa0001-0000-7000-8000-000000000001"
+OMP_SUB = "0aaa0001-0000-7000-8000-0000000000a1"
+OMP_PENDING = "0aaa0001-0000-7000-8000-000000000003"
+CC_SID = "0bbb0002-0000-4000-8000-000000000001"
+CC_TOOL = "0bbb0002-0000-4000-8000-000000000002"
+CX_SID = "0ccc0003-0000-7000-8000-000000000001"
+CX_ARCH = "0ccc0003-0000-7000-8000-000000000002"
+
+
+def jl(*objs: dict) -> str:
+    """Compact JSON lines, the way the harnesses write them."""
+    return "".join(json.dumps(o, separators=(",", ":")) + "\n" for o in objs)
+
+
+def put(path: str, text: str) -> str:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+def omp_msg(role: str, content, **extra) -> dict:
+    return {"type": "message", "id": role[:2], "parentId": None, "timestamp": "2026-11-01T10:00:01.000Z",
+            "message": dict({"role": role, "content": content}, **extra)}
+
+
+def build_omp(home: str) -> None:
+    root = os.path.join(home, ".omp", "agent", "sessions")
+    parent = put(os.path.join(root, "-work-demo", "2026-11-01T10-00-00-000Z_%s.jsonl" % OMP_SID), jl(
+        {"type": "title", "v": 1, "title": "Fixture omp session", "updatedAt": "2026-11-01T10:00:00.000Z"},
+        {"type": "session", "version": 3, "id": OMP_SID, "timestamp": "2026-11-01T10:00:00.000Z",
+         "cwd": "/work/demo"},
+        omp_msg("user", [{"type": "text", "text": "remove .%s after review; the key is %s" % (TERM, FAKE_GH)}]),
+        omp_msg("assistant", [{"type": "text", "text": "Reviewed."}], stopReason="stop"),
+    ))
+    sub = jl(
+        {"type": "title", "v": 1, "title": "", "updatedAt": "2026-11-01T10:05:00.000Z"},
+        {"type": "session", "version": 3, "id": OMP_SUB, "timestamp": "2026-11-01T10:05:00.000Z",
+         "cwd": "/work/demo", "parentSession": parent},
+        omp_msg("user", [{"type": "text", "text": "inspect %s" % TERM}]),
+        omp_msg("assistant", [{"type": "toolCall", "id": "c1", "name": "bash", "arguments": {}}], stopReason="toolUse"),
+    )
+    sess_dir = os.path.join(root, "-work-demo", "2026-11-01T10-00-00-000Z_%s" % OMP_SID)
+    put(os.path.join(sess_dir, "Scout.jsonl"), sub)
+    # omp copies a subagent transcript into the session that resumes its parent: same id, second path
+    put(os.path.join(root, "-work-demo", "2026-11-02T10-00-00-000Z_0aaa0001-0000-7000-8000-000000000002",
+                     "Scout.jsonl"), sub)
+    # a change log beside the transcripts: mentions the term, has no session header, is not a session
+    put(os.path.join(sess_dir, "changes.jsonl"), jl({"type": "change", "path": "/work/demo/.%s/x" % TERM}))
+    put(os.path.join(root, "-work-other", "2026-11-03T10-00-00-000Z_%s.jsonl" % OMP_PENDING), jl(
+        {"type": "title", "v": 1, "title": "Fixture pending", "updatedAt": "2026-11-03T10:00:00.000Z"},
+        {"type": "session", "version": 3, "id": OMP_PENDING, "timestamp": "2026-11-03T10:00:00.000Z",
+         "cwd": "/work/other"},
+        omp_msg("assistant", [{"type": "text", "text": "Earlier answer."}], stopReason="stop"),
+        omp_msg("user", [{"type": "text", "text": "now delete branch chore/%s" % TERM}]),
+    ))
+
+
+def cc_entry(kind: str, sid: str, content, **extra) -> dict:
+    return dict({"type": kind, "sessionId": sid, "cwd": "/work/cc", "gitBranch": "chore/" + TERM,
+                 "timestamp": "2026-11-02T09:00:00.000Z", "isSidechain": False,
+                 "message": {"role": kind, "content": content}}, **extra)
+
+
+def build_claude_code(home: str) -> None:
+    proj = os.path.join(home, ".claude", "projects", "-work-cc")
+    put(os.path.join(proj, CC_SID + ".jsonl"), jl(
+        cc_entry("user", CC_SID, "check branch chore/%s" % TERM),
+        cc_entry("assistant", CC_SID, [{"type": "text", "text": "Branch checked."}]),
+        {"type": "ai-title", "aiTitle": "Fixture CC title", "sessionId": CC_SID},
+    ))
+    put(os.path.join(proj, CC_TOOL + ".jsonl"), jl(
+        cc_entry("user", CC_TOOL, "list %s" % TERM),
+        cc_entry("assistant", CC_TOOL, [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]),
+    ))
+    put(os.path.join(proj, CC_SID, "subagents", "agent-1.jsonl"), jl(
+        cc_entry("user", CC_SID, "sub task on %s" % TERM, isSidechain=True),
+    ))
+
+
+def build_codex(home: str) -> None:
+    base = os.path.join(home, ".codex")
+
+    def rollout(sid: str, last_event: str) -> str:
+        return jl(
+            {"timestamp": "2026-11-03T08:00:00.000Z", "type": "session_meta",
+             "payload": {"id": sid, "timestamp": "2026-11-03T08:00:00.000Z", "cwd": "/work/codex",
+                         "git": {"branch": "main"}}},
+            {"timestamp": "2026-11-03T08:00:01.000Z", "type": "response_item",
+             "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "inspect " + TERM}]}},
+            {"timestamp": "2026-11-03T08:00:09.000Z", "type": "event_msg", "payload": {"type": last_event}},
+        )
+    put(os.path.join(base, "sessions", "2026", "11", "03", "rollout-2026-11-03T08-00-00-%s.jsonl" % CX_SID),
+        rollout(CX_SID, "task_complete"))
+    put(os.path.join(base, "archived_sessions", "rollout-2026-10-01T08-00-00-%s.jsonl" % CX_ARCH),
+        rollout(CX_ARCH, "turn_aborted"))
+    con = sqlite3.connect(os.path.join(base, "state_5.sqlite"))
+    con.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, git_branch TEXT, "
+                "archived INTEGER, created_at INTEGER, updated_at INTEGER)")
+    con.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 0, 1793606400, 1793606409)",
+                (CX_SID, "Fixture codex thread", "/work/codex", "main"))
+    con.commit()
+    con.close()
+
+
+class Fixture(unittest.TestCase):
+    home = ""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.home = tempfile.mkdtemp(prefix="hss-test-")
+        build_omp(cls.home)
+        build_claude_code(cls.home)
+        build_codex(cls.home)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.home, ignore_errors=True)
+
+    def cli(self, *args: str):
+        p = subprocess.run([sys.executable, SCRIPT, *args, "--home", self.home, "--no-procs"],
+                           capture_output=True, text=True, timeout=120)
+        recs = [json.loads(line) for line in p.stdout.splitlines() if line.strip()]
+        stats = [json.loads(line) for line in p.stderr.splitlines() if line.startswith("{")]
+        return p.returncode, recs, stats, p
+
+    def by_id(self, recs):
+        return {r["session_id"]: r for r in recs}
+
+
+class TestOmp(Fixture):
+    def test_records_lifecycle_and_resume(self):
+        rc, recs, _stats, _p = self.cli(TERM, "--harness", "omp")
+        self.assertEqual(rc, 0)
+        got = self.by_id(recs)
+        self.assertEqual(set(got), {OMP_SID, OMP_SUB, OMP_PENDING})
+        top = got[OMP_SID]
+        self.assertEqual((top["title"], top["cwd"], top["lifecycle"]), ("Fixture omp session", "/work/demo", "complete"))
+        self.assertEqual((top["resume_cmd"], top["resume_cwd"]), ("omp -r " + OMP_SID, "/work/demo"))
+        self.assertEqual(top["first_ts"], "2026-11-01T10:00:00Z")
+        self.assertEqual(top["liveness"], "unknown")  # --no-procs
+        self.assertEqual(got[OMP_PENDING]["lifecycle"], "pending")
+
+    def test_subagent_deduped_and_not_resumable(self):
+        _rc, recs, _stats, _p = self.cli(TERM, "--harness", "omp")
+        sub = self.by_id(recs)[OMP_SUB]
+        self.assertEqual((sub["variant"], sub["parent_session"]), ("subagent", OMP_SID))
+        self.assertEqual(sub["lifecycle"], "interrupted")  # trailing tool call, no result
+        self.assertIsNone(sub["resume_cmd"])
+        self.assertIn("copies:2", sub["tags"])
+        self.assertEqual(sum(1 for r in recs if r["session_id"] == OMP_SUB), 1)
+
+    def test_change_log_is_not_a_session(self):
+        _rc, recs, stats, _p = self.cli(TERM, "--harness", "omp")
+        self.assertFalse([r for r in recs if r["path"].endswith("changes.jsonl")])
+        self.assertTrue(any("without a session header" in n for s in stats for n in s["notes"]))
+
+    def test_breadcrumb_proves_liveness(self):
+        top_path = next(r["path"] for r in self.cli(TERM, "--harness", "omp")[1] if r["session_id"] == OMP_SID)
+        crumbs = os.path.join(self.home, ".omp", "agent", "terminal-sessions")
+        put(os.path.join(crumbs, "ttys042"), "/work/demo\n%s\n" % top_path)
+        try:
+            procs = [hss.Proc(4242, "ttys042", "omp --yolo", frozenset({"omp"}))]
+            ctx = hss.Ctx(self.home, [TERM], False, None, 1 << 30, time.monotonic() + 30, procs, hss.Stat("omp"))
+            rec = next(r for r in hss.adapter_omp(ctx) if r["session_id"] == OMP_SID)
+            hss.resolve_liveness(rec, procs)
+            self.assertEqual((rec["liveness"], rec["live_pids"]), ("live", [4242]))
+        finally:
+            shutil.rmtree(crumbs, ignore_errors=True)
+
+
+class TestClaudeCode(Fixture):
+    def test_records(self):
+        rc, recs, _stats, _p = self.cli("chore/" + TERM, "--harness", "claude-code")
+        self.assertEqual(rc, 0)
+        got = self.by_id(recs)
+        self.assertEqual(set(got), {CC_SID, CC_TOOL, "agent-1"})
+        top = got[CC_SID]
+        self.assertEqual((top["title"], top["cwd"], top["branch"]), ("Fixture CC title", "/work/cc", "chore/" + TERM))
+        self.assertEqual((top["lifecycle"], top["resume_cmd"]), ("complete", "claude -r " + CC_SID))
+        self.assertEqual(got[CC_TOOL]["lifecycle"], "interrupted")
+        sub = got["agent-1"]
+        self.assertEqual((sub["variant"], sub["parent_session"], sub["resume_cmd"]), ("subagent", CC_SID, None))
+
+
+class TestCodex(Fixture):
+    def test_records_title_from_index_and_archive_tag(self):
+        rc, recs, _stats, _p = self.cli(TERM, "--harness", "codex")
+        self.assertEqual(rc, 0)
+        got = self.by_id(recs)
+        self.assertEqual(set(got), {CX_SID, CX_ARCH})
+        live = got[CX_SID]
+        self.assertEqual((live["title"], live["cwd"], live["branch"]), ("Fixture codex thread", "/work/codex", "main"))
+        self.assertEqual((live["lifecycle"], live["resume_cmd"]), ("complete", "codex resume " + CX_SID))
+        self.assertEqual(got[CX_ARCH]["lifecycle"], "aborted")
+        self.assertIn("archived", got[CX_ARCH]["tags"])
+
+
+class TestCliContract(Fixture):
+    def test_output_is_redacted_and_bounded(self):
+        _rc, recs, _stats, p = self.cli(TERM)
+        self.assertNotIn(FAKE_GH, p.stdout)
+        self.assertNotIn(FAKE_GH, p.stderr)
+        ctx = self.by_id(recs)[OMP_SID]["match_context"]
+        self.assertIn("[REDACTED:github-token]", ctx)
+        self.assertIn(TERM, ctx)
+        self.assertTrue(all(len(r["match_context"]) <= hss.CONTEXT_MAX for r in recs))
+
+    def test_one_stat_line_per_harness(self):
+        _rc, _recs, stats, _p = self.cli(TERM)
+        self.assertEqual(sorted(s["harness"] for s in stats), sorted(hss.ADAPTERS))
+        omp = next(s for s in stats if s["harness"] == "omp")
+        self.assertEqual(omp["matches"], 3)
+        self.assertFalse(omp["timed_out"])
+
+    def test_exit_codes(self):
+        self.assertEqual(self.cli("zz-term-that-is-nowhere")[0], 1)
+        self.assertEqual(self.cli("ab")[0], 2)
+        self.assertEqual(self.cli(TERM, "--harness", "no-such-harness")[0], 2)
+
+    def test_timeout_is_reported_per_harness(self):
+        rc, recs, stats, _p = self.cli(TERM, "--harness", "omp", "--timeout", "0.000001")
+        self.assertEqual((rc, recs), (1, []))
+        self.assertTrue(next(s for s in stats if s["harness"] == "omp")["timed_out"])
+
+
+class TestRedaction(unittest.TestCase):
+    def test_known_secret_shapes(self):
+        cases = {
+            "github-token": "token " + FAKE_GH,
+            "aws-key": "id " + "AK" + "IA" + "QWERTYUIOPASDFGH",
+            "api-key": "key " + "sk" + "-ant-" + "Zq7" * 8,
+            "jwt": "eyJ" + "hbGciOiJI" + "." + "eyJzdWIiOiIx" + "." + "c2lnbmF0dXJl",
+            "private-key": "-----" + "BEGIN RSA PRIV" + "ATE KEY-----\nMIIBOg\n-----" + "END RSA PRIV" + "ATE KEY-----",
+            "auth-header": "Author" + "ization: Bearer " + "Tk7" * 6,
+            "assignment": "DB_PASS" + "WORD=" + "hunter" + "2hunter2",
+            "email": "someone" + "@" + "example.org",
+        }
+        for label, text in cases.items():
+            with self.subTest(label=label):
+                out = hss.redact(text)
+                self.assertIn("[REDACTED:%s]" % label, out)
+
+    def test_url_credentials(self):
+        out = hss.redact("https://" + "user:" + "pw" + "Secret1" + "@" + "host.example/x")
+        self.assertEqual(out, "https://" + "[REDACTED:credentials]" + "@host.example/x")
+
+    def test_identifiers_survive(self):
+        for text in (OMP_SID, "a9218249cdb544f251f1b1db8e89e3a2894e3992", "/work/demo/.wt-fixture-term/sub-dir"):
+            with self.subTest(text=text):
+                self.assertEqual(hss.redact(text), text)
+
+    def test_window_drops_a_token_cut_at_its_edge(self):
+        buf = ("Q" * 700 + " neutral words " + TERM + " tail").encode()
+        pos = buf.find(TERM.encode())
+        ctx = hss.context_at(buf, pos, len(TERM), TERM, False)
+        self.assertEqual(ctx, "neutral words %s tail" % TERM)
+
+    def test_context_is_capped(self):
+        buf = ("word " * 200 + TERM + " word" * 200).encode()
+        ctx = hss.context_at(buf, buf.find(TERM.encode()), len(TERM), TERM, False)
+        self.assertLessEqual(len(ctx), hss.CONTEXT_MAX)
+        self.assertIn(TERM, ctx)
+
+    def test_title_is_redacted_and_single_line(self):
+        self.assertEqual(hss.plain("deploy\nwith " + FAKE_GH, hss.TITLE_MAX), "deploy with [REDACTED:github-token]")
+
+
+class TestLiveness(unittest.TestCase):
+    def rec(self) -> dict:
+        return {"harness": "codex", "cwd": "/work/codex", "_live": None}
+
+    def test_cwd_match_is_ambiguous_not_live(self):
+        r = self.rec()
+        hss.resolve_liveness(r, [hss.Proc(7, "ttys001", "codex", frozenset({"codex"}), cwd="/work/codex")])
+        self.assertEqual((r["liveness"], r["live_pids"]), ("cwd-match", [7]))
+
+    def test_no_process_means_not_live(self):
+        r = self.rec()
+        hss.resolve_liveness(r, [])
+        self.assertEqual(r["liveness"], "not-live")
+
+    def test_unknown_without_process_table(self):
+        r = self.rec()
+        hss.resolve_liveness(r, None)
+        self.assertEqual(r["liveness"], "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()
