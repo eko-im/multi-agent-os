@@ -227,6 +227,21 @@ class TestCodex(Fixture):
         self.assertEqual(got[CX_ARCH]["lifecycle"], "aborted")
         self.assertIn("archived", got[CX_ARCH]["tags"])
 
+    def test_term_only_in_index_title_finds_the_session(self):
+        rc, recs, _stats, _p = self.cli("Fixture codex thread", "--harness", "codex")
+        self.assertEqual(rc, 0)
+        got = self.by_id(recs)
+        self.assertEqual(set(got), {CX_SID})
+        self.assertEqual((got[CX_SID]["cwd"], got[CX_SID]["resume_cmd"]), ("/work/codex", "codex resume " + CX_SID))
+
+    def test_latest_turn_context_is_the_cwd(self):
+        buf = (jl({"type": "session_meta", "payload": {"id": CX_SID, "cwd": "/work/a"}},
+                  {"type": "turn_context", "payload": {"cwd": "/work/b"}})).encode()
+        self.assertEqual(hss.meta_codex(buf, "x.jsonl", None)["cwd"], "/work/b")
+        bad = (jl({"type": "session_meta", "payload": {"id": CX_SID, "cwd": "/work/a"}},
+                  {"type": "turn_context", "payload": {"cwd": 42}})).encode()
+        self.assertIsNone(hss.meta_codex(bad, "x.jsonl", None)["cwd"])
+
 
 class TestCliContract(Fixture):
     def test_output_is_redacted_and_bounded(self):
@@ -254,6 +269,105 @@ class TestCliContract(Fixture):
         rc, recs, stats, _p = self.cli(TERM, "--harness", "omp", "--timeout", "0.000001")
         self.assertEqual((rc, recs), (1, []))
         self.assertTrue(next(s for s in stats if s["harness"] == "omp")["timed_out"])
+
+
+def ctx_for(home: str, timeout: float = 30.0, harness: str = "test") -> "hss.Ctx":
+    return hss.Ctx(home, [TERM], False, None, 1 << 30, time.monotonic() + timeout, None, hss.Stat(harness))
+
+
+class TestBounds(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix="hss-bounds-")
+
+    def tearDown(self) -> None:
+        for dirpath, dirnames, _f in os.walk(self.tmp):
+            for d in dirnames:
+                os.chmod(os.path.join(dirpath, d), 0o700)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_threaded_scan_stops_at_the_deadline(self):
+        paths = [put(os.path.join(self.tmp, "f%02d.jsonl" % i), TERM + "\n") for i in range(40)]
+        ctx = ctx_for(self.tmp)
+        ctx.deadline = time.monotonic() - 1
+        self.assertEqual(list(hss.scan_many(ctx, paths, None, workers=8)), [])
+        self.assertTrue(ctx.stat.timed_out)
+
+    def test_deep_json_does_not_crash(self):
+        deep: object = "leaf"
+        for _ in range(5000):
+            deep = [deep]
+        self.assertEqual(list(hss._strings(deep)), [])
+        self.assertEqual(list(hss._strings({"a": ["x", {"b": "y"}]})), ["x", "y"])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can list any directory")
+    def test_unlistable_directory_is_a_coverage_gap(self):
+        locked = os.path.join(self.tmp, "locked")
+        os.makedirs(os.path.join(locked, "inner"))
+        os.chmod(locked, 0)
+        ctx = ctx_for(self.tmp)
+        self.assertEqual(hss.scandir(locked, ctx), [])
+        self.assertEqual(hss.walk_files(locked, 3, lambda f: True, ctx), [])
+        self.assertEqual(ctx.stat.skipped_unreadable, 2)
+
+    def test_absent_optional_file_is_not_unreadable(self):
+        ctx = ctx_for(self.tmp)
+        status = hss.scan_path(os.path.join(self.tmp, "messages.jsonl"), ctx)[0]
+        hss.tally(ctx.stat, status)
+        self.assertEqual((status, ctx.stat.skipped_unreadable, ctx.stat.files_scanned), ("absent", 0, 0))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs FIFOs")
+    def test_fifo_metadata_never_blocks(self):
+        fifo = os.path.join(self.tmp, "omp-web-archived.json")
+        os.mkfifo(fifo)
+        ctx = ctx_for(self.tmp)
+        t0 = time.monotonic()
+        self.assertIsNone(hss.load_json(fifo, ctx=ctx))
+        self.assertEqual(hss.scan_path(fifo, ctx)[0], "unreadable")
+        self.assertLess(time.monotonic() - t0, 2)
+        self.assertEqual(ctx.stat.skipped_unreadable, 1)
+
+    def test_stalled_decompressor_respects_the_deadline(self):
+        fake = put(os.path.join(self.tmp, "bin", "zstd"), "#!/bin/sh\nsleep 30\n")
+        os.chmod(fake, 0o755)
+        ctx = ctx_for(self.tmp, timeout=0.5)
+        real = hss.shutil.which
+        hss.shutil.which = lambda name: fake if name == "zstd" else real(name)
+        try:
+            t0 = time.monotonic()
+            self.assertEqual(hss.zstd_bytes(os.path.join(self.tmp, "x.jsonl.zst"), ctx), (None, "timeout"))
+            self.assertLess(time.monotonic() - t0, 5)
+        finally:
+            hss.shutil.which = real
+        self.assertTrue(ctx.stat.timed_out)
+
+
+class TestRecords(unittest.TestCase):
+    def rec(self, sid: str, parent=None, cmd="omp -r ") -> dict:
+        return {"harness": "claude-code", "session_id": sid, "parent_session": parent, "last_ts": "2026-11-01T00:00:00Z",
+                "tags": [], "_live": None, "resume_cmd": cmd + sid if cmd else None}
+
+    def test_subagents_of_different_parents_stay_separate(self):
+        out = hss.dedupe([self.rec("agent-1", "p1"), self.rec("agent-1", "p2"), self.rec("agent-1", "p1")])
+        self.assertEqual(sorted((r["parent_session"], r["tags"]) for r in out), [("p1", ["copies:2"]), ("p2", [])])
+
+    def test_unsafe_session_id_suppresses_resume(self):
+        for sid in ("demo; echo injected", "-rf", "$(id)", "a" * 200, "gh" + "p_" + "Ab1" * 8):
+            with self.subTest(sid=sid):
+                r = self.rec(sid)
+                hss.guard_resume(r)
+                self.assertIsNone(r["resume_cmd"])
+                self.assertIn("resume-suppressed:unsafe-id", r["tags"])
+        ok = self.rec(OMP_SID)
+        hss.guard_resume(ok)
+        self.assertEqual(ok["resume_cmd"], "omp -r " + OMP_SID)
+
+    def test_claude_lifecycle_and_cwd_tolerate_formatting_and_moves(self):
+        buf = ('{"type": "user", "cwd": "/work/a", "gitBranch": "one", "message": {"content": "hi"}}\n'
+               '{"type": "assistant", "cwd": "/work/b", "gitBranch": "two", "message": {"content": []}}\n').encode()
+        self.assertEqual(hss.cc_lifecycle(buf), "complete")
+        self.assertEqual(hss.cc_context(buf), ("/work/b", "two"))
+        bad = buf + b'{"type": "user", "cwd": "", "message": {"content": "x"}}\n'
+        self.assertEqual(hss.cc_context(bad)[0], None)
 
 
 class TestRedaction(unittest.TestCase):
@@ -296,6 +410,26 @@ class TestRedaction(unittest.TestCase):
 
     def test_title_is_redacted_and_single_line(self):
         self.assertEqual(hss.plain("deploy\nwith " + FAKE_GH, hss.TITLE_MAX), "deploy with [REDACTED:github-token]")
+
+    def test_token_split_across_text_blocks_leaks_no_prefix(self):
+        half = FAKE_GH[:10]
+        line = jl({"type": "message", "content": [{"type": "text", "text": "see %s and the key %s" % (TERM, half)},
+                                                   {"type": "text", "text": FAKE_GH[10:]}]})
+        buf = line.encode()
+        ctx = hss.context_at(buf, buf.find(TERM.encode()), len(TERM), TERM, False)
+        self.assertNotIn(half, ctx)
+        self.assertNotIn("gh" + "p_", ctx)
+
+    def test_json_cookie_and_escaped_password_are_masked(self):
+        cookie = "sess" + "ion=Zz9" + "abc; uid=7"
+        pw = "hun" + "ter\"2tail" + "Secret"
+        line = json.dumps({"headers": {"Cookie": cookie}, "password": pw, "note": TERM}) + "\n"
+        buf = line.encode()
+        ctx = hss.context_at(buf, buf.find(TERM.encode()), len(TERM), TERM, False)
+        self.assertNotIn("Zz9abc", ctx)
+        self.assertNotIn("2tail", ctx)
+        self.assertNotIn("Secret", ctx)
+        self.assertIn(TERM, ctx)
 
 
 class TestLiveness(unittest.TestCase):

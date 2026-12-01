@@ -8,8 +8,10 @@
 #   subprocesses. Nothing is written, moved, signalled or resumed.
 # Bounded: per-harness wall-clock budget (--timeout), max bytes per file (--max-file-mb), max output
 #   records (--max-results), per-term match-count cap, SQLite progress-handler abort.
-# Secrets: match_context and title pass the redactor before output; match_context is cut to 160 chars
-#   AFTER redaction, and a token cut by the read window is dropped, never shown partially.
+# Secrets: match_context and title pass the redactor before output; match_context is redacted on the raw
+#   JSON window (escaped quotes still mark value boundaries) and again after unescaping, then cut to 160
+#   chars; a token cut by the read window is dropped, never shown partially. resume_cmd is emitted only
+#   for a shell-safe session id.
 # Self-heal: never dispatches a self-heal agent (justified deviation from docs/self-heal-relay.md): it
 #   reads transcripts that can hold secrets; an adapter fault is reported in that harness's stat line.
 # Portability: Python >= 3.9 stdlib. Optional `zstd` binary for Codex *.jsonl.zst. Store paths are the
@@ -24,6 +26,7 @@ import json
 import math
 import os
 import re
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -32,6 +35,7 @@ import time
 import urllib.parse
 from collections import Counter
 from dataclasses import dataclass, field
+from stat import S_ISREG
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 VERSION = "0.1.0"
@@ -59,14 +63,18 @@ REDACTIONS: List[Tuple[str, re.Pattern, int]] = [
     ("google-key", re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), 0),
     ("1password-token", re.compile(r"\bops_[A-Za-z0-9]{20,}"), 0),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), 0),
+    # a token prefix left by a split (two text blocks, a window edge) is still secret material
+    ("token-fragment", re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-ant-|sk-proj-|xox[abprs]-|AIza)[A-Za-z0-9_\-]*"), 0),
     ("auth-header", re.compile(r"(?i)\b(authorization|proxy-authorization|x-api-key|api-key|x-auth-token|"
-                               r"cookie|set-cookie)(\s*[:=]\s*)[^\r\n\"']+"), 2),
+                               r"cookie|set-cookie)([\"']?\s*[:=]\s*[\"']?)(?:[^\r\n\"'\\]|\\.)+"), 2),
     ("bearer", re.compile(r"(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=\-]{12,}"), 2),
     ("url-credentials", re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+@"), 0),
     ("url-secret-param", re.compile(r"(?i)([?&](?:" + _KW + r"|sig|signature|code|key|auth|x-amz-signature|"
                                     r"x-amz-credential)=)[^&#\s]+"), 1),
+    # value: a quoted string (escapes kept inside), a string quoted with escaped quotes as it sits inside a
+    # raw JSON line (taken up to the next delimiter, so an embedded \" cannot end it early), or a bare word
     ("assignment", re.compile(r"(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*?(?:" + _KW + r"))([\"']?\s*[:=]\s*)"
-                              r"(\"[^\"\r\n]+\"|'[^'\r\n]+'|[^\s\"',;]+)"), 2),
+                              r"(\"(?:[^\"\\\r\n]|\\.)+\"|'(?:[^'\\\r\n]|\\.)+'|\\[\"'][^\s,;{}\[\]]*|[^\s\"',;\\]+)"), 2),
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), 0),
     ("cpf", re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), 0),
     ("opaque-blob", re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}"), 0),
@@ -149,9 +157,9 @@ def context_at(buf: bytes, pos: int, tlen: int, term: str, ignore_case: bool) ->
     cut_right = nr < 0 and hi < size
     if nr >= 0:
         hi = nr
-    left = _unescape(buf[lo:pos].decode("utf-8", "replace"))
+    left = buf[lo:pos].decode("utf-8", "replace")
     mid = buf[pos:pos + tlen].decode("utf-8", "replace")
-    right = _unescape(buf[pos + tlen:hi].decode("utf-8", "replace"))
+    right = buf[pos + tlen:hi].decode("utf-8", "replace")
     if cut_left:  # the window edge fell inside a token: drop it (it may be the tail of a secret)
         m = _DELIM.search(left)
         left = left[m.end():] if m else ""
@@ -160,7 +168,8 @@ def context_at(buf: bytes, pos: int, tlen: int, term: str, ignore_case: bool) ->
         for last in _DELIM.finditer(right):
             pass
         right = right[:last.start()] if last else ""
-    text = _WS.sub(" ", redact(_CTRL.sub(" ", left + mid + right))).strip()
+    # raw JSON first (an escaped quote cannot end a value early), then the decoded text
+    text = _WS.sub(" ", redact(_CTRL.sub(" ", _unescape(redact(left + mid + right))))).strip()
     return clip(text, term, ignore_case)
 
 
@@ -275,31 +284,68 @@ def last_field(buf: bytes, marker: bytes, key: str) -> Optional[str]:
     return v if isinstance(v, str) else None
 
 
-def load_json(path: str, limit: int = 8 << 20):
+def read_regular(path: str, limit: int, prefix: bool = False) -> Tuple[Optional[bytes], str]:
+    """Bounded read of a regular file that never blocks: the open is O_NONBLOCK and the opened descriptor
+    must be a regular file (a FIFO, socket or device is refused unread).
+    -> (data, "") or (None, "absent" | "unreadable" | "large"); prefix=True returns the first `limit`
+    bytes of a larger file instead of "large"."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
-        with open(path, "rb") as fh:
-            data = fh.read(limit + 1)
+        fd = os.open(path, flags)
+    except (FileNotFoundError, NotADirectoryError):
+        return None, "absent"
     except OSError:
-        return None
+        return None, "unreadable"
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            if not S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None, "unreadable"
+            data = fh.read(limit if prefix else limit + 1)
+    except OSError:
+        return None, "unreadable"
     if len(data) > limit:
+        return None, "large"
+    return data, ""
+
+
+def load_json(path: str, limit: int = 8 << 20, ctx: Optional["Ctx"] = None):
+    """Parsed JSON or None. With ctx, a present but unreadable or non-regular file is a coverage gap."""
+    data, why = read_regular(path, limit)
+    if data is None:
+        if why == "unreadable" and ctx is not None:
+            ctx.stat.skipped_unreadable += 1
+            ctx.stat.note("metadata file unreadable or not a regular file: skipped")
         return None
     try:
         return json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
-def scandir(path: str) -> list:
+def _gap(ctx: "Ctx", exc: OSError) -> None:
+    ctx.stat.skipped_unreadable += 1
+    ctx.stat.note("directory not listable (%s): coverage incomplete" % type(exc).__name__)
+
+
+def scandir(path: str, ctx: Optional["Ctx"] = None) -> list:
+    """Sorted entries of `path`; an absent directory is []. With ctx, a listing failure counts as a
+    coverage gap (skipped_unreadable) and an expired budget stops discovery (timed_out)."""
+    if ctx is not None and ctx.expired():
+        return []
     try:
         with os.scandir(path) as it:
             return sorted(it, key=lambda e: e.name)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as exc:
+        if ctx is not None:
+            _gap(ctx, exc)
         return []
 
 
-def scandir_dirs(path: str) -> list:
+def scandir_dirs(path: str, ctx: Optional["Ctx"] = None) -> list:
     out = []
-    for e in scandir(path):
+    for e in scandir(path, ctx):
         try:
             if e.is_dir(follow_symlinks=False):
                 out.append(e)
@@ -308,14 +354,29 @@ def scandir_dirs(path: str) -> list:
     return out
 
 
-def walk_files(root: str, max_depth: int, pred: Callable[[str], bool]) -> List[str]:
+def walk(root: str, ctx: "Ctx") -> Iterator[Tuple[str, List[str], List[str]]]:
+    """os.walk with sorted subdirs, listing failures counted as coverage gaps, bounded by the deadline."""
+    def onerror(exc: OSError) -> None:
+        if not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            _gap(ctx, exc)
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        if ctx.expired():
+            return
+        dirnames.sort()
+        yield dirpath, dirnames, filenames
+
+
+def walk_files(root: str, max_depth: int, pred: Callable[[str], bool], ctx: "Ctx") -> List[str]:
     out: List[str] = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in walk(root, ctx):
         if dirpath[len(root):].count(os.sep) >= max_depth:
             dirnames[:] = []
-        dirnames.sort()
         out += [os.path.join(dirpath, f) for f in sorted(filenames) if pred(f)]
     return out
+
+
+def abs_path(v) -> Optional[str]:
+    return v if isinstance(v, str) and os.path.isabs(v) else None
 
 
 # ------------------------------------------------------------------------------------------ run context
@@ -420,6 +481,8 @@ def merge(a: Optional[Hit], b: Optional[Hit]) -> Optional[Hit]:
 
 
 def zstd_bytes(path: str, ctx: Ctx) -> Tuple[Optional[bytes], str]:
+    """Decompress within the harness budget: output is drained with select() against the deadline and
+    capped at max_bytes; on either limit the decompressor is killed and reaped."""
     exe = shutil.which("zstd")
     if not exe:
         ctx.stat.note("zstd binary not found: *.zst sessions not scanned")
@@ -428,23 +491,58 @@ def zstd_bytes(path: str, ctx: Ctx) -> Tuple[Optional[bytes], str]:
         proc = subprocess.Popen([exe, "-dcq", "--", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
         return None, "unreadable"
+    chunks: List[bytes] = []
+    size, why, fd = 0, "", proc.stdout.fileno()
     try:
-        data = proc.stdout.read(ctx.max_bytes + 1)
-        if len(data) > ctx.max_bytes:
-            proc.kill()
-            return None, "large"
+        while True:
+            left = ctx.deadline - time.monotonic()
+            if left <= 0:
+                why = "timeout"
+                break
+            if not select.select([fd], [], [], min(left, 0.5))[0]:
+                continue
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > ctx.max_bytes:
+                why = "large"
+                break
+            chunks.append(chunk)
     finally:
+        if why:
+            proc.kill()
         proc.stdout.close()
-        proc.wait()
-    return (data, "") if proc.returncode == 0 else (None, "unreadable")
+        try:
+            proc.wait(timeout=max(0.1, ctx.deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            why = why or "timeout"
+    if why:
+        if why == "timeout":
+            ctx.stat.timed_out = True
+        return None, why
+    return (b"".join(chunks), "") if proc.returncode == 0 else (None, "unreadable")
+
+
+def read_session(path: str, ctx: Ctx) -> Tuple[Optional[bytes], str]:
+    if path.endswith(".zst"):
+        return zstd_bytes(path, ctx)
+    data, why = read_regular(path, ctx.max_bytes)
+    return data, ("unreadable" if why == "absent" else why)  # vanished after stat: a race, not absence
 
 
 def scan_path(path: str, ctx: Ctx, meta_fn=None):
-    """-> (status, hit, meta, stat_result). status: hit|scanned|old|empty|large|unreadable|timeout."""
+    """-> (status, hit, meta, stat_result). status: hit|scanned|old|empty|large|absent|unreadable|timeout."""
     try:
         st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "absent", None, None, None
     except OSError:
         return "unreadable", None, None, None
+    if not S_ISREG(st.st_mode):
+        return "unreadable", None, None, st
     if ctx.old(st.st_mtime):
         return "old", None, None, st
     if st.st_size == 0:
@@ -453,18 +551,9 @@ def scan_path(path: str, ctx: Ctx, meta_fn=None):
         return "large", None, None, st
     if ctx.expired():
         return "timeout", None, None, st
-    if path.endswith(".zst"):
-        buf, why = zstd_bytes(path, ctx)
-        if buf is None:
-            return why, None, None, st
-    else:
-        try:
-            with open(path, "rb") as fh:
-                buf = fh.read(ctx.max_bytes + 1)
-        except OSError:
-            return "unreadable", None, None, st
-        if len(buf) > ctx.max_bytes:
-            return "large", None, None, st
+    buf, why = read_session(path, ctx)
+    if buf is None:
+        return why, None, None, st
     hit = scan_buffer(buf, ctx)
     if hit is None:
         return "scanned", None, None, st
@@ -472,6 +561,7 @@ def scan_path(path: str, ctx: Ctx, meta_fn=None):
 
 
 def tally(stat: Stat, status: str) -> None:
+    """An optional file that does not exist ("absent") is no coverage gap and counts nowhere."""
     if status in ("scanned", "hit"):
         stat.files_scanned += 1
     elif status == "large":
@@ -493,10 +583,18 @@ def scan_many(ctx: Ctx, paths: List[str], meta_fn, workers: int = 1):
                 yield p, hit, meta, st
         return
     with cf.ThreadPoolExecutor(workers) as ex:
-        for p, (status, hit, meta, st) in zip(paths, ex.map(lambda q: scan_path(q, ctx, meta_fn), paths)):
-            tally(ctx.stat, status)
-            if hit:
-                yield p, hit, meta, st
+        futs = [ex.submit(scan_path, q, ctx, meta_fn) for q in paths]
+        try:
+            for p, fut in zip(paths, futs):
+                status, hit, meta, st = fut.result()
+                tally(ctx.stat, status)
+                if status == "timeout":  # same contract as the sequential path: stop at the deadline
+                    return
+                if hit:
+                    yield p, hit, meta, st
+        finally:
+            for fut in futs:  # not started yet: never run; running ones end at the deadline
+                fut.cancel()
 
 
 def sqlite_ro(path: str, ctx: Ctx) -> Optional[sqlite3.Connection]:
@@ -577,7 +675,7 @@ def omp_lifecycle(buf: bytes) -> str:
 def cc_lifecycle(buf: bytes) -> str:
     """Claude Code: last non-meta, non-sidechain user/assistant entry."""
     for line in tail_lines(buf):
-        if b'"type":"user"' not in line and b'"type":"assistant"' not in line:
+        if b'"type"' not in line:  # the parsed `type` below decides; formatting may add whitespace
             continue
         try:
             o = json.loads(line)
@@ -627,21 +725,38 @@ def codex_lifecycle(buf: bytes) -> str:
 
 
 # ------------------------------------------------------------------------------------------ adapters
-def _cc_files(projects: str) -> List[Tuple[str, Optional[str]]]:
+def _cc_files(projects: str, ctx: Ctx) -> List[Tuple[str, Optional[str]]]:
     files: List[Tuple[str, Optional[str]]] = []
-    for proj in scandir_dirs(projects):
-        for e in scandir(proj.path):
+    for proj in scandir_dirs(projects, ctx):
+        for e in scandir(proj.path, ctx):
             if e.name.endswith(".jsonl") and e.is_file():
                 files.append((e.path, None))
             elif e.is_dir(follow_symlinks=False):
-                files += [(f.path, e.name) for f in scandir(os.path.join(e.path, "subagents"))
+                files += [(f.path, e.name) for f in scandir(os.path.join(e.path, "subagents"), ctx)
                           if f.name.endswith(".jsonl")]
     return files
 
 
+def cc_context(buf: bytes) -> Tuple[Optional[str], Optional[str]]:
+    """Latest (cwd, gitBranch) of a Claude transcript: the newest entry that records a cwd wins, and an
+    invalid value there is unknown (None), never an older location. Head values only when the tail has none."""
+    for line in tail_lines(buf):
+        if b'"cwd"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(o, dict) and "cwd" in o:
+            br = o.get("gitBranch")
+            return abs_path(o.get("cwd")), (br if isinstance(br, str) else None)
+    return abs_path(head_str(buf, _CWD_RX)), head_str(buf, _BRANCH_RX)
+
+
 def meta_claude(buf: bytes, path: str, st) -> dict:
     title = last_field(buf, b'"customTitle"', "customTitle") or last_field(buf, b'"aiTitle"', "aiTitle")
-    return {"title": title, "cwd": head_str(buf, _CWD_RX), "branch": head_str(buf, _BRANCH_RX),
+    cwd, branch = cc_context(buf)
+    return {"title": title, "cwd": cwd, "branch": branch,
             "first_ts": head_str(buf, _TS_RX), "lifecycle": cc_lifecycle(buf)}
 
 
@@ -668,11 +783,11 @@ def adapter_claude_code(ctx: Ctx) -> List[dict]:
         return []
     ctx.stat.stores.append(root)
     live: Dict[str, int] = {}
-    for e in scandir(ctx.p(".claude", "sessions")):
-        o = load_json(e.path, 1 << 20) if e.name.endswith(".json") else None
+    for e in scandir(ctx.p(".claude", "sessions"), ctx):
+        o = load_json(e.path, 1 << 20, ctx) if e.name.endswith(".json") else None
         if isinstance(o, dict) and isinstance(o.get("sessionId"), str) and ctx.alive(o.get("pid")):
             live[o["sessionId"]] = o["pid"]
-    return _cc_records(ctx, _cc_files(root), "claude-code", None, live)
+    return _cc_records(ctx, _cc_files(root, ctx), "claude-code", None, live)
 
 
 def meta_desktop(buf: bytes, path: str, st) -> dict:
@@ -698,19 +813,19 @@ def adapter_claude_desktop(ctx: Ctx) -> List[dict]:
     out: List[dict] = []
     if os.path.isdir(meta_dir):
         ctx.stat.stores.append(meta_dir)
-        paths = [e.path for acct in scandir_dirs(meta_dir) for org in scandir_dirs(acct.path)
-                 for e in scandir(org.path) if e.name.startswith("local_") and e.name.endswith(".json")]
+        paths = [e.path for acct in scandir_dirs(meta_dir, ctx) for org in scandir_dirs(acct.path, ctx)
+                 for e in scandir(org.path, ctx) if e.name.startswith("local_") and e.name.endswith(".json")]
         for path, hit, meta, st in scan_many(ctx, paths, meta_desktop):
             sid = meta.pop("session_id", None) or os.path.basename(path)[:-len(".json")]
             out.append(record("claude-desktop", sid, hit, st=st, path=path, variant="code-session", **meta))
     if os.path.isdir(cowork):
         ctx.stat.stores.append(cowork)
         files: List[Tuple[str, Optional[str]]] = []
-        for acct in scandir_dirs(cowork):
-            for org in scandir_dirs(acct.path):
-                for sess in scandir_dirs(org.path):
+        for acct in scandir_dirs(cowork, ctx):
+            for org in scandir_dirs(acct.path, ctx):
+                for sess in scandir_dirs(org.path, ctx):
                     if sess.name.startswith("local_"):
-                        files += _cc_files(os.path.join(sess.path, ".claude", "projects"))
+                        files += _cc_files(os.path.join(sess.path, ".claude", "projects"), ctx)
         out += _cc_records(ctx, files, "claude-desktop", "cowork", {})
     ctx.stat.note("Claude Desktop code sessions keep their transcript in ~/.claude/projects "
                   "(tag cli-session:<id>, searched by the claude-code adapter)")
@@ -719,19 +834,13 @@ def adapter_claude_desktop(ctx: Ctx) -> List[dict]:
 
 def adapter_chatgpt(ctx: Ctx) -> List[dict]:
     base = ctx.p("Library", "Application Support", "com.openai.chat")
-    convs = [d for d in scandir_dirs(base) if d.name.startswith("conversations-v")]
+    convs = [d for d in scandir_dirs(base, ctx) if d.name.startswith("conversations-v")]
     if not convs:
         ctx.stat.readable = "absent"
         return []
-    files = [e.path for d in convs for e in scandir(d.path) if e.name.endswith(".data")]
+    files = [e.path for d in convs for e in scandir(d.path, ctx) if e.name.endswith(".data")]
     ctx.stat.stores += [d.path for d in convs]
-    sample = b""
-    if files:
-        try:
-            with open(files[0], "rb") as fh:
-                sample = fh.read(65536)
-        except OSError:
-            pass
+    sample = (read_regular(files[0], 65536, prefix=True)[0] or b"") if files else b""
     ent = 0.0
     if sample:
         cnt = Counter(sample)
@@ -751,7 +860,19 @@ def meta_codex(buf: bytes, path: str, st) -> dict:
         p = o.get("payload") if o.get("type") == "session_meta" else None
         if isinstance(p, dict):
             git = p.get("git") if isinstance(p.get("git"), dict) else {}
-            meta.update(cwd=p.get("cwd"), first_ts=p.get("timestamp"), branch=git.get("branch"))
+            meta.update(cwd=abs_path(p.get("cwd")), first_ts=p.get("timestamp"), branch=git.get("branch"))
+    # a session can change directory: the newest turn_context is the current cwd (invalid there = unknown)
+    for line in tail_lines(buf):
+        if b'"turn_context"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        p = o.get("payload") if isinstance(o, dict) and o.get("type") == "turn_context" else None
+        if isinstance(p, dict):
+            meta.update(cwd=abs_path(p.get("cwd")), cwd_final=True)
+            break
     return meta
 
 
@@ -763,7 +884,7 @@ def adapter_codex(ctx: Ctx) -> List[dict]:
         return []
     ctx.stat.stores += dirs
     threads: Dict[str, dict] = {}
-    dbs = sorted((e.path for e in scandir(root) if re.fullmatch(r"state_\d+\.sqlite", e.name)),
+    dbs = sorted((e.path for e in scandir(root, ctx) if re.fullmatch(r"state_\d+\.sqlite", e.name)),
                  key=lambda p: int(re.findall(r"\d+", os.path.basename(p))[-1]))
     con = sqlite_ro(dbs[-1], ctx) if dbs else None
     if con is not None:
@@ -773,20 +894,58 @@ def adapter_codex(ctx: Ctx) -> List[dict]:
             if "id" in want:
                 threads = {r[0]: dict(zip(want, r)) for r in con.execute("SELECT %s FROM threads" % ",".join(want))}
                 ctx.stat.stores.append(dbs[-1])
+                ctx.stat.rows_scanned += len(threads)
         except sqlite3.Error:
             ctx.stat.note("codex threads index unreadable")
         finally:
             con.close()
-    paths = [p for d in dirs for p in walk_files(d, 3, lambda f: bool(_CODEX_NAME.match(f)))]
-    out = []
-    for path, hit, meta, st in scan_many(ctx, paths, meta_codex, workers=8):
-        sid = _CODEX_NAME.match(os.path.basename(path)).group(1)
+    # the index's title, cwd and branch are searched too: a term found only there still finds the session
+    idx_hits: Dict[str, Hit] = {}
+    for tid, th in threads.items():
+        text = "\n".join(th[k] for k in ("title", "cwd", "git_branch") if isinstance(th.get(k), str))
+        h = scan_buffer(text.encode("utf-8", "replace"), ctx) if text else None
+        if h:
+            idx_hits[tid] = h
+    paths = [p for d in dirs for p in walk_files(d, 3, lambda f: bool(_CODEX_NAME.match(f)), ctx)]
+    out: List[dict] = []
+
+    def emit(sid: str, hit: Hit, meta: dict, st, path: str) -> None:
         th = threads.get(sid, {})
         tags = ["archived"] if th.get("archived") or os.sep + "archived_sessions" + os.sep in path else []
-        meta["cwd"] = meta.get("cwd") or th.get("cwd")
+        if not meta.pop("cwd_final", False):
+            meta["cwd"] = meta.get("cwd") or abs_path(th.get("cwd"))
         meta["branch"] = meta.get("branch") or th.get("git_branch")
+        if st is None:
+            meta.setdefault("first_ts", th.get("created_at"))
+            meta.setdefault("last_ts", th.get("updated_at"))
         out.append(record("codex", sid, hit, st=st, path=path, title=th.get("title"), tags=tags,
                           resume_cmd="codex resume " + sid, resume_cwd=meta.get("cwd"), **meta))
+
+    seen = set()
+    for path, hit, meta, st in scan_many(ctx, paths, meta_codex, workers=8):
+        sid = _CODEX_NAME.match(os.path.basename(path)).group(1)
+        seen.add(sid)
+        emit(sid, merge(hit, idx_hits.get(sid)), meta, st, path)
+    by_sid: Dict[str, str] = {}
+    for p in paths:
+        by_sid.setdefault(_CODEX_NAME.match(os.path.basename(p)).group(1), p)
+    for sid, hit in idx_hits.items():
+        if sid in seen or ctx.expired():
+            continue
+        path, meta, st = by_sid.get(sid), {"lifecycle": "unknown"}, None
+        if path:
+            try:
+                st = os.stat(path)
+            except OSError:
+                st = None
+            buf = read_session(path, ctx)[0] if st is not None and st.st_size <= ctx.max_bytes else None
+            if buf is not None:
+                meta = meta_codex(buf, path, st)
+        elif dbs:
+            path = dbs[-1] + "#threads/" + sid
+        if ctx.old(st.st_mtime if st is not None else _epoch(iso(threads[sid].get("updated_at")))):
+            continue
+        emit(sid, hit, meta, st, path)
     return out
 
 
@@ -816,28 +975,25 @@ def adapter_omp(ctx: Ctx) -> List[dict]:
         ctx.stat.readable = "absent"
         return []
     ctx.stat.stores.append(root)
-    arch = load_json(ctx.p(".omp", "agent", "omp-web-archived.json"))
+    arch = load_json(ctx.p(".omp", "agent", "omp-web-archived.json"), ctx=ctx)
     archived = set(arch.get("archived") or []) if isinstance(arch, dict) else set()
     # terminal breadcrumb: ~/.omp/agent/terminal-sessions/<tty> = "<cwd>\n<session file>"; linked to a live
     # omp process on that tty it proves which session that process runs.
     crumbs: Dict[str, Tuple[int, str]] = {}
     omp_tty = {p.tty: p.pid for p in ctx.procs or [] if "omp" in p.names and p.tty not in ("", "?", "??")}
-    for e in scandir(ctx.p(".omp", "agent", "terminal-sessions")):
+    for e in scandir(ctx.p(".omp", "agent", "terminal-sessions"), ctx):
         if e.name in omp_tty:
-            try:
-                with open(e.path, encoding="utf-8", errors="replace") as fh:
-                    lines = fh.read(65536).splitlines()
-            except OSError:
-                continue
+            data = read_regular(e.path, 65536, prefix=True)[0]
+            lines = data.decode("utf-8", "replace").splitlines() if data else []
             if len(lines) >= 2 and lines[1].strip():
                 crumbs[os.path.realpath(lines[1].strip())] = (omp_tty[e.name], e.name)
     files: List[Tuple[str, bool]] = []
-    for proj in scandir_dirs(root):
-        for e in scandir(proj.path):
+    for proj in scandir_dirs(root, ctx):
+        for e in scandir(proj.path, ctx):
             if e.name.endswith(".jsonl") and e.is_file():
                 files.append((e.path, False))
             elif e.is_dir(follow_symlinks=False):
-                files += [(p, True) for p in walk_files(e.path, 3, lambda f: f.endswith(".jsonl"))]
+                files += [(p, True) for p in walk_files(e.path, 3, lambda f: f.endswith(".jsonl"), ctx)]
     sub = dict(files)
     out = []
     for path, hit, meta, st in scan_many(ctx, [f for f, _ in files], meta_omp):
@@ -885,7 +1041,7 @@ def adapter_prime_agent(ctx: Ctx) -> List[dict]:
         return []
     ctx.stat.stores.append(root)
     out = []
-    paths = [e.path for e in scandir(root) if e.name.endswith(".jsonl")]
+    paths = [e.path for e in scandir(root, ctx) if e.name.endswith(".jsonl")]
     for path, hit, meta, st in scan_many(ctx, paths, meta_prime):
         sid = meta.pop("session_id", None) or os.path.basename(path)[:-len(".jsonl")]
         out.append(record("prime-agent", sid, hit, st=st, path=path, resume_cmd="prime-agent -r " + sid,
@@ -893,8 +1049,8 @@ def adapter_prime_agent(ctx: Ctx) -> List[dict]:
     return out
 
 
-def _vscode_cwd(ws_json: str) -> Optional[str]:
-    o = load_json(ws_json, 1 << 16)
+def _vscode_cwd(ws_json: str, ctx: Ctx) -> Optional[str]:
+    o = load_json(ws_json, 1 << 16, ctx)
     uri = (o.get("folder") or o.get("workspace")) if isinstance(o, dict) else None
     if not isinstance(uri, str):
         return None
@@ -925,13 +1081,13 @@ def adapter_vscode(ctx: Ctx) -> List[dict]:
             continue
         ws = os.path.join(user, "workspaceStorage")
         ctx.stat.stores.append(ws)
-        for h in scandir_dirs(ws):
+        for h in scandir_dirs(ws, ctx):
             chat = os.path.join(h.path, "chatSessions")
             if os.path.isdir(chat):
-                cwd = _vscode_cwd(os.path.join(h.path, "workspace.json"))
-                files += [(e.path, cwd, variant) for e in scandir(chat) if e.name.endswith((".json", ".jsonl"))]
+                cwd = _vscode_cwd(os.path.join(h.path, "workspace.json"), ctx)
+                files += [(e.path, cwd, variant) for e in scandir(chat, ctx) if e.name.endswith((".json", ".jsonl"))]
         empty = os.path.join(user, "globalStorage", "emptyWindowChatSessions")
-        files += [(e.path, None, variant) for e in scandir(empty) if e.name.endswith((".json", ".jsonl"))]
+        files += [(e.path, None, variant) for e in scandir(empty, ctx) if e.name.endswith((".json", ".jsonl"))]
     if not ctx.stat.stores:
         ctx.stat.readable = "absent"
         return []
@@ -1017,13 +1173,13 @@ def adapter_kiro(ctx: Ctx) -> List[dict]:
     if os.path.isdir(root):
         ctx.stat.stores.append(root)
         leases = {}
-        for e in scandir(ctx.p(".kiro", "session-leases")):
+        for e in scandir(ctx.p(".kiro", "session-leases"), ctx):
             if e.name.endswith(".lease"):
-                o = load_json(e.path, 1 << 16)
+                o = load_json(e.path, 1 << 16, ctx)
                 if isinstance(o, dict) and ctx.alive(o.get("pid")):
                     leases[e.name[:-len(".lease")]] = o["pid"]
-        for h in scandir_dirs(root):
-            for s in scandir_dirs(h.path):
+        for h in scandir_dirs(root, ctx):
+            for s in scandir_dirs(h.path, ctx):
                 if not s.name.startswith("sess_"):
                     continue
                 if ctx.expired():
@@ -1036,7 +1192,7 @@ def adapter_kiro(ctx: Ctx) -> List[dict]:
                     st = st if st is not None and (st1 is None or st.st_mtime >= st1.st_mtime) else (st1 or st)
                 if not hit:
                     continue
-                o = load_json(os.path.join(s.path, "session.json"), 1 << 22)
+                o = load_json(os.path.join(s.path, "session.json"), 1 << 22, ctx)
                 o = o if isinstance(o, dict) else {}
                 ws = o.get("workspacePaths") if isinstance(o.get("workspacePaths"), list) else []
                 status = o.get("status")
@@ -1049,7 +1205,7 @@ def adapter_kiro(ctx: Ctx) -> List[dict]:
                 out.append(rec)
     if os.path.isdir(ide):
         ctx.stat.stores.append(ide)
-        chats = walk_files(ide, 3, lambda f: f.endswith(".chat"))
+        chats = walk_files(ide, 3, lambda f: f.endswith(".chat"), ctx)
 
         def meta_chat(buf: bytes, path: str, st) -> dict:
             try:
@@ -1114,15 +1270,18 @@ def adapter_kiro_cli(ctx: Ctx) -> List[dict]:
     return out
 
 
-def _strings(o) -> Iterator[str]:
+def _strings(o, depth: int = 0) -> Iterator[str]:
+    """String leaves of parsed JSON, at most 64 levels deep (deeper nesting is ignored, never a crash)."""
+    if depth > 64:
+        return
     if isinstance(o, str):
         yield o
     elif isinstance(o, dict):
         for v in o.values():
-            yield from _strings(v)
+            yield from _strings(v, depth + 1)
     elif isinstance(o, list):
         for v in o:
-            yield from _strings(v)
+            yield from _strings(v, depth + 1)
 
 
 def adapter_grok(ctx: Ctx) -> List[dict]:
@@ -1131,12 +1290,11 @@ def adapter_grok(ctx: Ctx) -> List[dict]:
         ctx.stat.readable = "absent"
         return []
     ctx.stat.stores.append(root)
-    active = set(_strings(load_json(ctx.p(".grok", "active_sessions.json"), 1 << 20)))
+    active = set(_strings(load_json(ctx.p(".grok", "active_sessions.json"), 1 << 20, ctx)))
     out = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in walk(root, ctx):
         if dirpath[len(root):].count(os.sep) >= 4:
             dirnames[:] = []
-        dirnames.sort()
         if "summary.json" not in filenames:
             continue
         if ctx.expired():
@@ -1151,7 +1309,7 @@ def adapter_grok(ctx: Ctx) -> List[dict]:
                     st = st1
         if not hit:
             continue
-        s = load_json(os.path.join(dirpath, "summary.json"), 1 << 22)
+        s = load_json(os.path.join(dirpath, "summary.json"), 1 << 22, ctx)
         s = s if isinstance(s, dict) else {}
         info = s.get("info") if isinstance(s.get("info"), dict) else {}
         rel = dirpath[len(root):].strip(os.sep).split(os.sep)
@@ -1177,7 +1335,7 @@ def adapter_copilot_cli(ctx: Ctx) -> List[dict]:
         return []
     ctx.stat.stores.append(root)
     out = []
-    for s in scandir_dirs(root):
+    for s in scandir_dirs(root, ctx):
         if ctx.expired():
             break
         hit, st = None, None
@@ -1190,19 +1348,16 @@ def adapter_copilot_cli(ctx: Ctx) -> List[dict]:
         if not hit:
             continue
         ws: Dict[str, str] = {}
-        try:
-            with open(os.path.join(s.path, "workspace.yaml"), encoding="utf-8", errors="replace") as fh:
-                for line in fh.read(1 << 16).splitlines():
-                    k, sep, v = line.partition(":")
-                    if sep and not line.startswith((" ", "\t", "-")):
-                        ws[k.strip()] = v.strip().strip("'\"")
-        except OSError:
-            pass
+        data = read_regular(os.path.join(s.path, "workspace.yaml"), 1 << 16, prefix=True)[0]
+        for line in (data.decode("utf-8", "replace").splitlines() if data else []):
+            k, sep, v = line.partition(":")
+            if sep and not line.startswith((" ", "\t", "-")):
+                ws[k.strip()] = v.strip().strip("'\"")
         sid = ws.get("id") or s.name
         rec = record("copilot-cli", sid, hit, st=st, path=s.path, title=ws.get("summary"), cwd=ws.get("cwd"),
                      first_ts=ws.get("created_at"), last_ts=ws.get("updated_at"),
                      resume_cmd="copilot --resume " + sid, resume_cwd=ws.get("cwd"))
-        for e in scandir(s.path):
+        for e in scandir(s.path, ctx):
             m = re.fullmatch(r"inuse\.(\d+)\.lock", e.name)
             if m and ctx.alive(int(m.group(1))):
                 rec["_live"] = (int(m.group(1)), "%s/inuse.<pid>.lock" % s.name)
@@ -1366,6 +1521,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for s in stats:
         s.matches = sum(1 for r in results if r["harness"] == s.harness)
     for rec in results:
+        guard_resume(rec)
         resolve_liveness(rec, by_harness.get(rec["harness"]))
     results.sort(key=lambda r: r.get("last_ts") or "", reverse=True)
     try:
@@ -1384,12 +1540,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 def dedupe(recs: List[dict]) -> List[dict]:
-    """One record per (harness, session_id). omp copies a subagent transcript into every session that
-    resumes its parent, so one session can sit at several paths: the newest copy wins, a live link
-    found on any copy is kept, and the tag copies:N says how many paths held it."""
-    groups: Dict[Tuple[str, str], List[dict]] = {}
+    """One record per (harness, parent_session, session_id). omp copies a subagent transcript into every
+    session that resumes its parent, so one session can sit at several paths: the newest copy wins, a live
+    link found on any copy is kept, and the tag copies:N says how many paths held it. The parent is part of
+    the key: Claude names subagent files agent-N.jsonl per parent, so equal ids under different parents
+    are different sessions."""
+    groups: Dict[Tuple[str, Optional[str], str], List[dict]] = {}
     for r in recs:
-        groups.setdefault((r["harness"], r["session_id"]), []).append(r)
+        groups.setdefault((r["harness"], r.get("parent_session"), r["session_id"]), []).append(r)
     out = []
     for group in groups.values():
         keep = max(group, key=lambda r: r.get("last_ts") or "")
@@ -1398,6 +1556,23 @@ def dedupe(recs: List[dict]) -> List[dict]:
             keep["_live"] = keep.get("_live") or next((r["_live"] for r in group if r.get("_live")), None)
         out.append(keep)
     return out
+
+
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def guard_resume(rec: dict) -> None:
+    """resume_cmd embeds a transcript-controlled id: emit it only for a bounded, shell-safe id that does not
+    start with '-' and matches no known secret format; otherwise suppress it and say why. (The generic
+    opaque-blob rule is not applied: harness ids are long mixed-case base62 by design.)"""
+    cmd, sid = rec.get("resume_cmd"), rec.get("session_id")
+    if not cmd:
+        return
+    ok = (isinstance(sid, str) and _SAFE_ID.fullmatch(sid) is not None and cmd.endswith(" " + sid)
+          and not any(rx.search(sid) for label, rx, _k in REDACTIONS if label != "opaque-blob"))
+    if not ok:
+        rec["resume_cmd"] = None
+        rec["tags"] = rec["tags"] + ["resume-suppressed:unsafe-id"]
 
 
 def _epoch(stamp: Optional[str]) -> Optional[float]:
