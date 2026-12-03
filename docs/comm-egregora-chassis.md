@@ -1,10 +1,10 @@
 ---
 id: comm-egregora-chassis
-version: 0.3.0-draft
+version: 0.3.1-draft
 type: design
 owner: operator (ratification pending)
-status: draft (v0.3.0 — corrected governance posture)
-last_updated: 2026-10-14
+status: draft (v0.3.1 — Email seeds aligned with the reuse-vs-gap matrix; credential wording neutral)
+last_updated: 2026-12-03
 related_program: comm-egregoræ (session 2026-09-10 wacli-initiative continuation)
 ---
 
@@ -20,7 +20,7 @@ related_program: comm-egregoræ (session 2026-09-10 wacli-initiative continuatio
 |---|---|---|
 | WhatsApp | `wacli` (pessoal, whatsmeow/linked-devices, sync+search local) · `waba` (Cloud API oficial, 102 ops, tokens no keyring — business) · Hermes `whatsapp_cloud` (adapter agêntico) · openclaw channel `whatsapp` (Baileys, contas `<pessoal>`/`<business>`) | sync/search=wacli · envio oficial/business=waba+Hermes |
 | Email | `spark` CLI (Google pessoal+work via Spark Desktop; access-levels read/triage/send) · `cc-gmail` (wrapper cc-director, a caracterizar) · skill `use-spark` + `mail-triage-loop` v1.0.2 (SSOTs existentes) | triage/bridge já forjado |
-| Discord | openclaw channel `discord` (credencial precisa ir para referência op:// — **gate de credencial**) | transporte pronto, credencial pendente |
+| Discord | openclaw channel `discord` (qualquer credencial de bot deve ser mantida como referência op:// — **gate de credencial**) | transporte pronto, credencial pendente |
 | Slack | — (net-new: nenhuma CLI/MCP/canal) | a definir |
 | Telegram | — (net-new) | a definir |
 
@@ -265,7 +265,7 @@ Applied to the comm-egregoræ program in this turn:
    - `paymog/slack-cli@slack-cli` (3.9K) — strong standalone CLI alternative.
    - `membranedev/application-skills@whatsapp|telegram|discord` — generic
      multi-surface alternatives.
-   - `agent.qq.com@agently-mail` (58.5K) — generic mail-management skill.
+   - `agent.qq.com@agently-mail` (58.5K) — generic mail-management skill; **not pursued** (does not resolve to a GitHub repo, per the reuse-vs-gap matrix item 4).
    - `openclaw/openclaw` itself is the project's existing transport — best
      family alignment.
 2. **AAIF + multi-harness compatibility** — consumable skill, command and agent
@@ -288,7 +288,7 @@ Applied to the comm-egregoræ program in this turn:
 | Channel | Reuse (preferred) | Forge-only-if-no-reuse |
 |---|---|---|
 | WhatsApp | `openclaw/openclaw@whatsapp` + (deep) `wacli-concierge` (multi-agent-os PR #418) | The `whatsapp-messenger` skeleton for surface routing when `openclaw/openclaw@whatsapp` does not cover a needed path |
-| Email | `agent.qq.com@agently-mail` (or `odyssey4me/agent-skills@gmail`) + `use-spark` (already) + `mail-triage-loop` (already) | The `email-messenger` skeleton for spark vs cc-gmail routing |
+| Email | `openclaw/gog` (Gmail) + `himalaya +msgraph` (M365), `odyssey4me/agent-skills@gmail` as fallback, + `use-spark` (already) + `mail-triage-loop` (already) — per the reuse-vs-gap matrix | The `email-messenger` skeleton for spark vs cc-gmail routing |
 | Discord | `letta-ai/skills@discord` (matrix candidate; ratification pending) | `discord-messenger` skeleton blocked until matrix ratification and the credential gate (op:// reference) pass |
 | Slack | `AceDataCloud/Skills@slack` (matrix candidate; ratification pending) | `slack-messenger` skeleton blocked until selection and AAIF evidence are ratified |
 | Telegram | `sanjay3290/ai-skills@telegram` (matrix candidate; ratification pending) | `telegram-messenger` skeleton blocked until selection and AAIF evidence are ratified |
