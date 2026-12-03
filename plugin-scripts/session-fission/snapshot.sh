@@ -104,13 +104,16 @@ if command -v gitleaks >/dev/null 2>&1; then
     GL_RC=0
     trap 'rm -rf "$GL_DIR"' EXIT   # the report may name findings; never leave it behind
     # --redact: only the report's presence is used, so secret values are never written.
-    gitleaks detect --no-git --redact --source "$SNAP" \
+    NO_COLOR=1 gitleaks detect --no-git --redact --source "$SNAP" \
       --report-format json --report-path "$GL_REPORT" >/dev/null 2>"$GL_LOG" || GL_RC=$?
     # gitleaks logs a mid-scan error and keeps going, so a partial scan can still
     # exit 0 (no findings) or 1 with a non-empty report. An ERR/FTL log line means
     # the scan was incomplete: report scan-error, never clean/findings. The log
     # stays in the private dir and is never printed.
-    if grep -Eq '(^|[[:space:]])(ERR|FTL)([[:space:]]|$)|"level":"(error|fatal)"' "$GL_LOG" 2>/dev/null; then
+    # NO_COLOR=1 above; ANSI codes are also stripped, since coloured zerolog output
+    # writes the level as ESC[31mERR ESC[0m with no surrounding whitespace.
+    if sed 's/\x1b\[[0-9;]*m//g' "$GL_LOG" 2>/dev/null \
+        | grep -Eq '(^|[[:space:]])(ERR|FTL)([[:space:]]|$)|"level":"(error|fatal)"'; then
       GL="scan-error"
     elif [ "$GL_RC" -eq 0 ]; then
       GL="clean"

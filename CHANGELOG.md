@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — fail closed in hooks and test fixtures (#399, #495)
+
+- `session-fission/snapshot.sh`: a gitleaks scanner error is no longer reported as
+  `findings`, and a non-zero gitleaks exit no longer aborts before the manifest (#399).
+- `preflight` SessionStart heal never rebases; a diverged branch DEFERs. Rebase is
+  opt-in via `GSS_ALLOW_REBASE=1`. Fast-forward of a clean tree is unchanged.
+- `worktree-gate.sh`: an unexpected fault while gating a git command now blocks
+  (exit 2) instead of letting the command run; the AI-CLI self-heal relay is opt-in
+  (`MAOS_SELFHEAL=1`).
+- Test fixtures: new `tests/lib/fixture-guard.sh` stops allocation, mkdir and
+  directory-entry failures and inherited `GIT_DIR` before any git mutation; applied to
+  the locus, gitleaks-config, preflight-r0 and worktree-gate suites (#495).
+
 ### Added — `cloud-iac-engineer` agent
 
 - New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
@@ -78,19 +91,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `recover_child` now refuses `STALE_CHECKPOINT_IN_FLIGHT` when an item that was in flight at a failed child save is no longer in flight in the new checkpoint and is not recorded as completed in its log. The failed in-flight sets of the same pending entry are unioned for every failed save that advanced the floor (tuple >= the current floor), and an earlier failure never loses items already in the floor, so a reload to an older revision followed by another failed save cannot erase the item. A checkpoint with non-string `in_flight` or logged ids is refused as `CHECKPOINT_UNREADABLE` instead of raising `TypeError`.
 - Tests: `test_85` (counter rolled back by reload), `test_86` (missing `save_seq`), `test_87` (two failures at one cursor), `test_88` (legitimate completion is not refused), `test_89` (second failed save after reload) and `test_90` (malformed ids); suite 91 → 97.
 - Documented in `skills/on-call-shift/references/continuity.md`: the child controls its own checkpoint file (`save_seq`, `in_flight`, `log`), so the check does not cover a completion, gate, delivery or budget reverted by a reload, nor a child that forges its own file. The recovery gate `changelog-required` is not applicable to these paths, so it did not validate this entry.
-
-### Fixed — fail closed in hooks and test fixtures (#399, #495)
-
-- `session-fission/snapshot.sh`: a gitleaks scanner error is no longer reported as
-  `findings`, and a non-zero gitleaks exit no longer aborts before the manifest (#399).
-- `preflight` SessionStart heal never rebases; a diverged branch DEFERs. Rebase is
-  opt-in via `GSS_ALLOW_REBASE=1`. Fast-forward of a clean tree is unchanged.
-- `worktree-gate.sh`: an unexpected fault while gating a git command now blocks
-  (exit 2) instead of letting the command run; the AI-CLI self-heal relay is opt-in
-  (`MAOS_SELFHEAL=1`).
-- Test fixtures: new `tests/lib/fixture-guard.sh` stops allocation, mkdir and
-  directory-entry failures and inherited `GIT_DIR` before any git mutation; applied to
-  the locus, gitleaks-config, preflight-r0 and worktree-gate suites (#495).
 
 ### Added — `on-call-shift` skill v0.2.0
 

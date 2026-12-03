@@ -52,6 +52,7 @@ set -euo pipefail
 # Opt in: MAOS_SELFHEAL=1.  Override harness order: MAOS_AI_HARNESS="claude kiro-cli …".
 # ─────────────────────────────────────────────────────────────────────────────
 MAOS_SELFHEAL="${MAOS_SELFHEAL:-0}"
+_MAOS_DEGRADED=0   # never inherited from the environment; set below only when jq is missing
 # Normalize TMPDIR (strip trailing slash so "$TMPDIR/tmpl" never becomes "dir//tmpl",
 # which some BSD mktemp builds reject). Portable temp: template form, then -t prefix,
 # then a $$ fallback — identical technique to bin/kirocrew-extras.

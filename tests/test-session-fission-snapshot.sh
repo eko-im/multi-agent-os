@@ -27,6 +27,7 @@ case "${GL_STUB_MODE:?}" in
   partial)  [ -n "$report" ] && printf '[{"RuleID":"generic-api-key"}]\n' > "$report"
             echo "8:33PM ERR failed to scan file error=\"permission denied\"" >&2; exit 1 ;;
   errclean) echo "8:33PM ERR failed to scan file error=\"permission denied\"" >&2; exit 0 ;;
+  errcolor) printf '8:33PM \033[31mERR\033[0m failed to scan file\n' >&2; exit 0 ;;
   warnonly) echo "8:33PM WRN partial scan of large file skipped" >&2; exit 0 ;;
 esac
 STUB
@@ -51,6 +52,7 @@ check emptyrep scan-error
 check other    scan-error
 check partial  scan-error
 check errclean scan-error
+check errcolor scan-error
 check warnonly clean
 
 echo "session-fission snapshot: $PASS passed, $FAIL failed"
