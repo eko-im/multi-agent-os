@@ -20,7 +20,7 @@ related_program: comm-egregoræ (session 2026-09-10 wacli-initiative continuatio
 |---|---|---|
 | WhatsApp | `wacli` (pessoal, whatsmeow/linked-devices, sync+search local) · `waba` (Cloud API oficial, 102 ops, tokens no keyring — business) · Hermes `whatsapp_cloud` (adapter agêntico) · openclaw channel `whatsapp` (Baileys, contas `<pessoal>`/`<business>`) | sync/search=wacli · envio oficial/business=waba+Hermes |
 | Email | `spark` CLI (Google pessoal+work via Spark Desktop; access-levels read/triage/send) · `cc-gmail` (wrapper cc-director, a caracterizar) · skill `use-spark` + `mail-triage-loop` v1.0.2 (SSOTs existentes) | triage/bridge já forjado |
-| Discord | openclaw channel `discord` (token exposto no json — **blocker de revogação**) | transporte pronto, credencial suja |
+| Discord | openclaw channel `discord` (credencial precisa ir para referência op:// — **gate de credencial**) | transporte pronto, credencial pendente |
 | Slack | — (net-new: nenhuma CLI/MCP/canal) | a definir |
 | Telegram | — (net-new) | a definir |
 
@@ -138,7 +138,7 @@ protocolo de leases do hub.
 ## 8. Ordem de forge (do TODO)
 
 WhatsApp (multi-tool + personas) → Email (reuso mail-triage-loop) → Discord
-(=blocker token resolvido) → Slack → Telegram → Verification (dogfood
+(=gate de credencial resolvido) → Slack → Telegram → Verification (dogfood
 triple-AAA). Cada forge: Anima (nome) → Forge (skill+command+agente) →
 smoke test real com superfície viva → PR/commit conforme escopo.
 
@@ -289,7 +289,7 @@ Applied to the comm-egregoræ program in this turn:
 |---|---|---|
 | WhatsApp | `openclaw/openclaw@whatsapp` + (deep) `wacli-concierge` (multi-agent-os PR #418) | The `whatsapp-messenger` skeleton for surface routing when `openclaw/openclaw@whatsapp` does not cover a needed path |
 | Email | `agent.qq.com@agently-mail` (or `odyssey4me/agent-skills@gmail`) + `use-spark` (already) + `mail-triage-loop` (already) | The `email-messenger` skeleton for spark vs cc-gmail routing |
-| Discord | `letta-ai/skills@discord` (matrix candidate; ratification pending) | `discord-messenger` skeleton blocked until matrix ratification and token revocation/replacement |
+| Discord | `letta-ai/skills@discord` (matrix candidate; ratification pending) | `discord-messenger` skeleton blocked until matrix ratification and the credential gate (op:// reference) pass |
 | Slack | `AceDataCloud/Skills@slack` (matrix candidate; ratification pending) | `slack-messenger` skeleton blocked until selection and AAIF evidence are ratified |
 | Telegram | `sanjay3290/ai-skills@telegram` (matrix candidate; ratification pending) | `telegram-messenger` skeleton blocked until selection and AAIF evidence are ratified |
 
