@@ -1,0 +1,7 @@
+[Unit]
+Description=pair-sync failed: one debounced alert through res-guard (hub relay e-mails it)
+
+[Service]
+Type=oneshot
+Environment=DRIVER_USER=ec2-user
+ExecStart=/usr/local/lib/pair-sync/pair-sync.sh --raise-alert
