@@ -116,7 +116,17 @@ def _unescape(s: str) -> str:
             except ValueError:
                 return " "
         return {"n": " ", "t": " ", "r": " ", "b": " ", "f": " "}.get(c, c)
-    return _JSON_ESC.sub(rep, s)
+    return pair_surrogates(_JSON_ESC.sub(rep, s))
+
+
+def pair_surrogates(s: str) -> str:
+    """Join escaped UTF-16 surrogate pairs into one character; a lone surrogate becomes U+FFFD (so the
+    text can always be written as UTF-8)."""
+    return s.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def dumps(o) -> str:
+    return pair_surrogates(json.dumps(o, ensure_ascii=False))
 
 
 def plain(s: Optional[str], limit: int) -> Optional[str]:
@@ -418,16 +428,28 @@ class Ctx:
     deadline: float
     procs: Optional[List[Proc]]
     stat: Stat
+    claude_dir: Optional[str] = None  # CLAUDE_CONFIG_DIR, honoured only without an explicit --home
     matchers: list = field(default_factory=list)
+    forms: Dict[str, List[str]] = field(default_factory=dict)  # term -> its literal and JSON-escaped spellings
 
     def __post_init__(self) -> None:
         for t in self.terms:
             tb = t.encode("utf-8")
-            self.matchers.append((t, tb, re.compile(re.escape(tb), re.I) if self.ignore_case else None))
+            # stores are JSON: a quote, backslash, control or non-ASCII character may be stored escaped
+            forms = [tb] + [f for f in dict.fromkeys(json.dumps(t, ensure_ascii=a)[1:-1].encode("utf-8")
+                                                     for a in (False, True)) if f != tb]
+            rx = None
+            if self.ignore_case or len(forms) > 1:
+                rx = re.compile(b"|".join(re.escape(f) for f in forms), re.I if self.ignore_case else 0)
+            self.matchers.append((t, tb, rx))
+            self.forms[t] = [f.decode("utf-8") for f in forms]
         self.pids = {p.pid for p in self.procs} if self.procs is not None else set()
 
     def p(self, *parts: str) -> str:
         return os.path.join(self.home, *parts)
+
+    def claude(self, *parts: str) -> str:
+        return os.path.join(self.claude_dir or os.path.join(self.home, ".claude"), *parts)
 
     def expired(self) -> bool:
         if time.monotonic() > self.deadline:
@@ -582,31 +604,51 @@ def scan_many(ctx: Ctx, paths: List[str], meta_fn, workers: int = 1):
             if hit:
                 yield p, hit, meta, st
         return
-    with cf.ThreadPoolExecutor(workers) as ex:
-        futs = [ex.submit(scan_path, q, ctx, meta_fn) for q in paths]
-        try:
-            for p, fut in zip(paths, futs):
-                status, hit, meta, st = fut.result()
-                tally(ctx.stat, status)
-                if status == "timeout":  # same contract as the sequential path: stop at the deadline
-                    return
-                if hit:
-                    yield p, hit, meta, st
-        finally:
-            for fut in futs:  # not started yet: never run; running ones end at the deadline
-                fut.cancel()
+    ex = cf.ThreadPoolExecutor(workers)
+    futs = [ex.submit(scan_path, q, ctx, meta_fn) for q in paths]
+    try:
+        for p, fut in zip(paths, futs):
+            try:
+                status, hit, meta, st = fut.result(timeout=max(0.0, ctx.deadline - time.monotonic()))
+            except cf.TimeoutError:
+                status, hit = "timeout", None
+            tally(ctx.stat, status)
+            if status == "timeout":  # same contract as the sequential path: stop at the deadline
+                return
+            if hit:
+                yield p, hit, meta, st
+    finally:
+        # never-started tasks are dropped; an in-flight read is bounded by --max-bytes and is not waited for
+        ex.shutdown(wait=False, cancel_futures=True)
+
+
+def _wal_mode(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(20)
+    except OSError:
+        return False
+    return len(head) == 20 and head[:16] == b"SQLite format 3\x00" and head[18] == 2
 
 
 def sqlite_ro(path: str, ctx: Ctx) -> Optional[sqlite3.Connection]:
+    """Read-only open that never creates files next to the store. mode=ro on a WAL database without its
+    -wal/-shm sidecars would create them, so then the store is opened immutable: with no -wal file there is
+    no uncheckpointed data to miss, and a lone -wal (no -shm) is reported as a coverage note."""
     uri = "file:" + urllib.parse.quote(os.path.abspath(path)) + "?mode=ro"
-    for suffix in ("", "&immutable=1"):
+    suffixes: Tuple[str, ...] = ("", "&immutable=1")
+    if _wal_mode(path) and not (os.path.exists(path + "-wal") and os.path.exists(path + "-shm")):
+        suffixes = ("&immutable=1",)
+        if os.path.exists(path + "-wal"):
+            ctx.stat.note("sqlite -wal without -shm: opened immutable, uncheckpointed WAL data not read")
+    for suffix in suffixes:
         try:
             con = sqlite3.connect(uri + suffix, uri=True, timeout=5, check_same_thread=False)
             con.text_factory = lambda b: b.decode("utf-8", "replace")
             con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         except sqlite3.Error:
             continue
-        if suffix:
+        if suffix and len(suffixes) > 1:
             ctx.stat.note("opened with immutable=1: a concurrent writer is not coordinated")
         con.set_progress_handler(lambda: 1 if time.monotonic() > ctx.deadline else 0, 20000)
         return con
@@ -777,13 +819,13 @@ def _cc_records(ctx: Ctx, files, harness: str, variant: Optional[str], live: Dic
 
 
 def adapter_claude_code(ctx: Ctx) -> List[dict]:
-    root = ctx.p(".claude", "projects")
+    root = ctx.claude("projects")
     if not os.path.isdir(root):
         ctx.stat.readable = "absent"
         return []
     ctx.stat.stores.append(root)
     live: Dict[str, int] = {}
-    for e in scandir(ctx.p(".claude", "sessions"), ctx):
+    for e in scandir(ctx.claude("sessions"), ctx):
         o = load_json(e.path, 1 << 20, ctx) if e.name.endswith(".json") else None
         if isinstance(o, dict) and isinstance(o.get("sessionId"), str) and ctx.alive(o.get("pid")):
             live[o["sessionId"]] = o["pid"]
@@ -861,6 +903,13 @@ def meta_codex(buf: bytes, path: str, st) -> dict:
         if isinstance(p, dict):
             git = p.get("git") if isinstance(p.get("git"), dict) else {}
             meta.update(cwd=abs_path(p.get("cwd")), first_ts=p.get("timestamp"), branch=git.get("branch"))
+            src = p.get("source")
+            if isinstance(src, dict) and "subagent" in src:  # a child thread: resume its parent, not it
+                meta["variant"] = "subagent"
+                par = next((v for k, v in _items(src["subagent"]) if k == "parent_thread_id"
+                            and isinstance(v, str) and v), None)
+                if par:
+                    meta["parent"] = par
     # a session can change directory: the newest turn_context is the current cwd (invalid there = unknown)
     for line in tail_lines(buf):
         if b'"turn_context"' not in line:
@@ -874,6 +923,18 @@ def meta_codex(buf: bytes, path: str, st) -> dict:
             meta.update(cwd=abs_path(p.get("cwd")), cwd_final=True)
             break
     return meta
+
+
+def _items(o, depth: int = 0) -> Iterator[Tuple[str, object]]:
+    if depth > 16:
+        return
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield k, v
+            yield from _items(v, depth + 1)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _items(v, depth + 1)
 
 
 def adapter_codex(ctx: Ctx) -> List[dict]:
@@ -918,8 +979,10 @@ def adapter_codex(ctx: Ctx) -> List[dict]:
         if st is None:
             meta.setdefault("first_ts", th.get("created_at"))
             meta.setdefault("last_ts", th.get("updated_at"))
+        child = meta.get("variant") == "subagent"
         out.append(record("codex", sid, hit, st=st, path=path, title=th.get("title"), tags=tags,
-                          resume_cmd="codex resume " + sid, resume_cwd=meta.get("cwd"), **meta))
+                          resume_cmd=None if child else "codex resume " + sid,
+                          resume_cwd=None if child else meta.get("cwd"), **meta))
 
     seen = set()
     for path, hit, meta, st in scan_many(ctx, paths, meta_codex, workers=8):
@@ -1127,8 +1190,10 @@ def adapter_opencode(ctx: Ctx) -> List[dict]:
             ctx.stat.rows_scanned += con.execute("SELECT count(*) FROM %s" % table).fetchone()[0]
             for term, _tb, _rx in ctx.matchers:
                 col = "lower(%s)" % expr if ctx.ignore_case else expr
-                q = "SELECT %s, %s FROM %s WHERE instr(%s, ?) > 0" % (idcol, expr, table, col)
-                for sid, data in con.execute(q, (term.lower() if ctx.ignore_case else term,)):
+                forms = [f.lower() if ctx.ignore_case else f for f in ctx.forms[term]]
+                q = "SELECT %s, %s FROM %s WHERE %s" % (idcol, expr, table,
+                                                       " OR ".join("instr(%s, ?) > 0" % col for _ in forms))
+                for sid, data in con.execute(q, forms):
                     h = scan_buffer((data or "").encode("utf-8", "replace"), ctx)
                     if h:
                         hits[sid] = merge(hits.get(sid), Hit({term: h.counts.get(term, 0)}, h.context))
@@ -1150,8 +1215,9 @@ def adapter_opencode(ctx: Ctx) -> List[dict]:
                         else "complete" if done else "interrupted")
             out.append(record("opencode", sid, hit, path=dbp + "#session/" + sid, title=m.get("title"),
                               cwd=m.get("cwd"), first_ts=m.get("first"), last_ts=m.get("last"),
-                              parent=m.get("parent"), lifecycle=life, resume_cmd="opencode -s " + sid,
-                              resume_cwd=m.get("cwd")))
+                              parent=m.get("parent"), variant="subagent" if m.get("parent") else None,
+                              lifecycle=life, resume_cmd=None if m.get("parent") else "opencode -s " + sid,
+                              resume_cwd=None if m.get("parent") else m.get("cwd")))
     except sqlite3.OperationalError as exc:
         if "interrupt" in str(exc):
             ctx.stat.timed_out = True
@@ -1241,8 +1307,8 @@ def adapter_kiro_cli(ctx: Ctx) -> List[dict]:
             ctx.stat.rows_scanned += con.execute("SELECT count(*) FROM %s" % table).fetchone()[0]
             extra = ", conversation_id, created_at, updated_at" if {"conversation_id", "created_at", "updated_at"} <= cols \
                 else ", NULL, NULL, NULL"
-            where = " OR ".join(["instr(%s, ?) > 0" % ("lower(value)" if ctx.ignore_case else "value")] * len(ctx.terms))
-            args = [t.lower() if ctx.ignore_case else t for t in ctx.terms]
+            args = [f.lower() if ctx.ignore_case else f for t in ctx.terms for f in ctx.forms[t]]
+            where = " OR ".join(["instr(%s, ?) > 0" % ("lower(value)" if ctx.ignore_case else "value")] * len(args))
             for key, value, conv, created, updated in con.execute(
                     "SELECT key, value%s FROM %s WHERE %s" % (extra, table, where), args):
                 if ctx.old((updated or 0) / 1000 if updated else None):
@@ -1320,10 +1386,10 @@ def adapter_grok(ctx: Ctx) -> List[dict]:
                      title=s.get("session_summary"), cwd=cwd, first_ts=s.get("created_at"),
                      last_ts=s.get("updated_at"), resume_cmd=None if parent else "grok -r " + sid,
                      resume_cwd=None if parent else cwd)
+        # the registry proves membership, not which process holds the session: no PID is linked here, the
+        # cwd fallback decides liveness and the tag records the registry entry
         if sid in active:
-            pids = [p.pid for p in ctx.procs or [] if "grok" in p.names]
-            if pids:
-                rec["_live"] = (pids[0], "~/.grok/active_sessions.json + ps")
+            rec["tags"].append("grok-active-registry")
         out.append(rec)
     return out
 
@@ -1474,7 +1540,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--timeout", type=float, default=60.0, help="wall-clock budget per harness, seconds (60)")
     ap.add_argument("--max-file-mb", type=float, default=256.0, help="skip larger session files (256)")
     ap.add_argument("--max-results", type=int, default=200, help="cap on printed records (200)")
-    ap.add_argument("--home", default=os.path.expanduser("~"), help=argparse.SUPPRESS)
+    ap.add_argument("--home", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--no-procs", action="store_true", help="skip ps/lsof: liveness becomes unknown")
     ap.add_argument("--no-stats", action="store_true", help="do not print per-harness stat lines on stderr")
     ap.add_argument("--version", action="version", version="%(prog)s " + VERSION)
@@ -1500,7 +1566,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     def run(h: str) -> Tuple[List[dict], Stat]:
         stat = Stat(h)
         t0 = time.monotonic()
-        ctx = Ctx(a.home, a.terms, a.ignore_case, since, int(a.max_file_mb * 1024 * 1024), t0 + a.timeout, procs, stat)
+        cdir = os.environ.get("CLAUDE_CONFIG_DIR") if a.home is None else None
+        ctx = Ctx(a.home or os.path.expanduser("~"), a.terms, a.ignore_case, since,
+                  int(a.max_file_mb * 1024 * 1024), t0 + a.timeout, procs, stat,
+                  claude_dir=os.path.expanduser(cdir) if cdir else None)
         try:
             recs = ADAPTERS[h](ctx)
         except Exception as exc:  # reported on the harness's stat line, never silent
@@ -1526,7 +1595,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     results.sort(key=lambda r: r.get("last_ts") or "", reverse=True)
     try:
         for rec in results[:a.max_results]:
-            sys.stdout.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            sys.stdout.write(dumps(rec) + "\n")
         sys.stdout.flush()
     except BrokenPipeError:
         return 0 if results else 1
@@ -1535,7 +1604,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             line = {"stat": "harness", **s.__dict__}
             if s.harness == stats[-1].harness and len(results) > a.max_results:
                 line["notes"] = s.notes + ["output truncated to --max-results=%d of %d" % (a.max_results, len(results))]
-            sys.stderr.write(json.dumps(line, ensure_ascii=False) + "\n")
+            sys.stderr.write(dumps(line) + "\n")
     return 0 if results else 1
 
 

@@ -53,7 +53,7 @@ One JSON object per matching session: `harness`, `variant` (`subagent`, `cowork`
 
 | `liveness` | Meaning |
 |---|---|
-| `live` | The harness's own registry ties a running pid to this session: omp terminal breadcrumb + tty, Claude Code `~/.claude/sessions/<pid>.json`, Kiro lease, Copilot `inuse.<pid>.lock`, Grok `active_sessions.json`. |
+| `live` | The harness's own registry ties a running pid to this session: omp terminal breadcrumb + tty, Claude Code `~/.claude/sessions/<pid>.json`, Kiro lease, Copilot `inuse.<pid>.lock`. Grok's `active_sessions.json` names sessions but not their process, so it only adds the tag `grok-active-registry`. |
 | `cwd-match` | A process of that harness runs in the session's cwd. Ambiguous when sessions share a cwd. |
 | `not-live` | No process of that harness, or none at that cwd. |
 | `unknown` | `--no-procs`, no process table, cwd unknown, or an app (Desktop, VS Code, Kiro IDE) whose process says nothing about which session it shows. |
@@ -66,8 +66,8 @@ turn), `aborted`, `error`, `unknown`.
 `tags`: `archived`, `omp-web-archived`, `cli-session:<id>`, `copies:N` (the session sits at N paths:
 omp copies a subagent transcript into every session that resumes its parent; the newest copy is
 shown), `resume-suppressed:unsafe-id` (the id is not a bounded shell-safe token or looks like a
-secret, so no `resume_cmd` is printed). Subagent records carry no `resume_cmd`; resume their
-`parent_session`. `cwd` is the latest one the transcript records (Claude entries, Codex
+secret, so no `resume_cmd` is printed), `grok-active-registry`. Subagent records (Claude, omp, Grok,
+Codex child threads, opencode child sessions) carry no `resume_cmd`; resume their `parent_session`. `cwd` is the latest one the transcript records (Claude entries, Codex
 `turn_context`); an invalid latest value is `null`, never an older directory.
 
 ## Coverage
@@ -77,7 +77,7 @@ Store paths were verified on macOS (2026-11). Dot-dir stores are the same on Lin
 | Harness | Store under `$HOME` | `resume_cmd` |
 |---|---|---|
 | omp | `.omp/agent/sessions/<cwd>/<ts>_<id>.jsonl` and subagent dirs | `omp -r <id>` |
-| claude-code | `.claude/projects/<cwd>/<id>.jsonl` and `<id>/subagents/` | `claude -r <id>` |
+| claude-code | `.claude/projects/<cwd>/<id>.jsonl` and `<id>/subagents/` (`$CLAUDE_CONFIG_DIR` instead of `.claude` when set) | `claude -r <id>` |
 | claude-desktop | `Library/Application Support/Claude/{claude-code-sessions,local-agent-mode-sessions}` | none |
 | codex | `.codex/{sessions,archived_sessions}/**/rollout-*.jsonl[.zst]`; the `state_N.sqlite` index title, cwd and branch are searched too | `codex resume <id>` |
 | prime-agent | `.prime/agent/sessions/*.jsonl` | `prime-agent -r <id>` |
@@ -98,7 +98,8 @@ counts nowhere.
 ## Guardrails
 
 - **Read-only.** Files are opened `rb` and non-blocking, and only regular files are read; SQLite
-  with `mode=ro` (an `immutable=1` fallback is noted on the stat line); the only subprocesses are
+  with `mode=ro`, or `immutable=1` when `mode=ro` would create `-wal`/`-shm` files next to a WAL store
+  (another `immutable=1` fallback is noted on the stat line); the only subprocesses are
   `ps`, `lsof` and `zstd -dc`.
 - **Redacted.** `title` and `match_context` pass the redactor (tokens and token prefixes, API keys,
   JWTs, private keys, auth headers and cookies, URL credentials, secret assignments, e-mail, CPF,

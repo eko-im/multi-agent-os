@@ -341,6 +341,117 @@ class TestBounds(unittest.TestCase):
         self.assertTrue(ctx.stat.timed_out)
 
 
+class TestReviewRound2(unittest.TestCase):
+    """Regressions for the second bot-review round on PR #632."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix="hss-r2-")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_escaped_surrogate_pair_is_one_character_and_writable(self):
+        text = hss._unescape("needle \\ud83d\\ude00 and lone \\ud83d")
+        self.assertIn("\U0001F600", text)
+        hss.dumps({"c": text}).encode("utf-8")  # must not raise UnicodeEncodeError
+        hss.dumps({"c": "lone \ud83d"}).encode("utf-8")
+
+    def test_term_stored_json_escaped_is_found(self):
+        for term in ('"q-term"', "caf\u00e9-x"):
+            for ascii_only in (False, True):
+                ctx = hss.Ctx(self.tmp, [term], False, None, 1 << 30, time.monotonic() + 30, None, hss.Stat("t"))
+                buf = json.dumps({"text": "find %s now" % term}, ensure_ascii=ascii_only).encode("utf-8")
+                hit = hss.scan_buffer(buf, ctx)
+                self.assertIsNotNone(hit, (term, ascii_only))
+                self.assertEqual(hit.counts, {term: 1})
+
+    def test_sqlite_ro_creates_no_wal_sidecars(self):
+        db = os.path.join(self.tmp, "w.db")
+        con = sqlite3.connect(db)
+        con.execute("PRAGMA journal_mode=wal")
+        con.execute("CREATE TABLE t (x)")
+        con.execute("INSERT INTO t VALUES (1)")
+        con.commit()
+        con.close()
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["w.db"])
+        ctx = ctx_for(self.tmp)
+        ro = hss.sqlite_ro(db, ctx)
+        self.assertEqual(ro.execute("SELECT x FROM t").fetchall(), [(1,)])
+        ro.close()
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["w.db"])
+
+    def test_threaded_scan_does_not_wait_for_a_slow_worker(self):
+        paths = [put(os.path.join(self.tmp, "s%d.jsonl" % i), TERM + "\n") for i in range(2)]
+        ctx = ctx_for(self.tmp, timeout=0.2)
+        t0 = time.monotonic()
+        list(hss.scan_many(ctx, paths, lambda b, p, st: time.sleep(1.5) or {}, workers=2))
+        self.assertLess(time.monotonic() - t0, 1.2)
+        self.assertTrue(ctx.stat.timed_out)
+
+    def test_codex_child_rollout_is_a_subagent(self):
+        child, parent = "0ccc0003-0000-7000-8000-0000000000c1", CX_SID
+        put(os.path.join(self.tmp, ".codex", "sessions", "2026", "11", "03",
+                         "rollout-2026-11-03T08-00-00-%s.jsonl" % child), jl(
+            {"type": "session_meta", "payload": {"id": child, "cwd": "/work/codex", "source": {
+                "subagent": {"thread_spawn": {"parent_thread_id": parent, "depth": 1}}}}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                  "content": [{"type": "input_text", "text": TERM}]}},
+        ))
+        recs = hss.adapter_codex(ctx_for(self.tmp, harness="codex"))
+        self.assertEqual(len(recs), 1)
+        r = recs[0]
+        self.assertEqual((r["variant"], r["parent_session"], r["resume_cmd"], r["resume_cwd"]),
+                         ("subagent", parent, None, None))
+
+    def test_opencode_child_session_is_a_subagent(self):
+        dbp = os.path.join(self.tmp, ".local", "share", "opencode", "opencode.db")
+        os.makedirs(os.path.dirname(dbp))
+        con = sqlite3.connect(dbp)
+        con.execute("CREATE TABLE session (id TEXT, directory TEXT, title TEXT, time_created INTEGER, "
+                    "time_updated INTEGER, parent_id TEXT)")
+        con.execute("CREATE TABLE part (session_id TEXT, data TEXT)")
+        con.executemany("INSERT INTO session VALUES (?, '/work/oc', ?, 1, 2, ?)",
+                        [("ses_parent", "parent", None), ("ses_child", "child", "ses_parent")])
+        con.executemany("INSERT INTO part VALUES (?, ?)", [("ses_parent", TERM), ("ses_child", TERM)])
+        con.commit()
+        con.close()
+        recs = {r["session_id"]: r for r in hss.adapter_opencode(ctx_for(self.tmp, harness="opencode"))}
+        self.assertEqual(recs["ses_parent"]["resume_cmd"], "opencode -s ses_parent")
+        con = sqlite3.connect(dbp)
+        con.execute("INSERT INTO session VALUES ('ses_q', '/work/oc', 'q', 1, 2, NULL)")
+        con.execute("INSERT INTO part VALUES ('ses_q', ?)", (json.dumps({"text": 'say "q-term"'}),))
+        con.commit()
+        con.close()
+        ctx = hss.Ctx(self.tmp, ['"q-term"'], False, None, 1 << 30, time.monotonic() + 30, None, hss.Stat("o"))
+        self.assertEqual([r["session_id"] for r in hss.adapter_opencode(ctx)], ["ses_q"])
+        c = recs["ses_child"]
+        self.assertEqual((c["variant"], c["parent_session"], c["resume_cmd"], c["resume_cwd"]),
+                         ("subagent", "ses_parent", None, None))
+
+    def test_grok_registry_does_not_pick_a_pid(self):
+        for sid in ("g-one", "g-two"):
+            put(os.path.join(self.tmp, ".grok", "sessions", "%2Fwork%2Fg", sid, "summary.json"),
+                json.dumps({"info": {"id": sid, "cwd": "/work/g"}, "session_summary": TERM}))
+        put(os.path.join(self.tmp, ".grok", "active_sessions.json"), json.dumps(["g-one", "g-two"]))
+        procs = [hss.Proc(101, "ttys001", "grok", frozenset({"grok"}), "/elsewhere")]
+        ctx = hss.Ctx(self.tmp, [TERM], False, None, 1 << 30, time.monotonic() + 30, procs, hss.Stat("grok"))
+        recs = hss.adapter_grok(ctx)
+        self.assertEqual(len(recs), 2)
+        for r in recs:
+            self.assertIsNone(r["_live"])
+            self.assertIn("grok-active-registry", r["tags"])
+
+    def test_claude_config_dir_is_honoured_without_home(self):
+        cfg = os.path.join(self.tmp, "cfg")
+        put(os.path.join(cfg, "projects", "-work-cc", CC_SID + ".jsonl"),
+            jl(cc_entry("user", CC_SID, "check %s" % TERM)))
+        env = dict(os.environ, HOME=self.tmp, CLAUDE_CONFIG_DIR=cfg)
+        p = subprocess.run([sys.executable, SCRIPT, TERM, "--harness", "claude-code", "--no-procs"],
+                           capture_output=True, text=True, timeout=60, env=env)
+        ids = [json.loads(line)["session_id"] for line in p.stdout.splitlines() if line.strip()]
+        self.assertEqual(ids, [CC_SID], p.stderr)
+
+
 class TestRecords(unittest.TestCase):
     def rec(self, sid: str, parent=None, cmd="omp -r ") -> dict:
         return {"harness": "claude-code", "session_id": sid, "parent_session": parent, "last_ts": "2026-11-01T00:00:00Z",
