@@ -16,10 +16,13 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
-# Early fail-closed guard: until the self-heal EXIT trap below is installed, any
-# exit other than an allow (0) or a block (2) is a fault and BLOCKS (exit 2), e.g.
-# a failure while allocating the run log. Replaced by `trap self_heal EXIT`.
-trap '_ec=$?; case "$_ec" in 0|2) exit "$_ec" ;; *) exit 2 ;; esac' EXIT
+# Early fail-closed guard: no verdict is reached before the self-heal EXIT trap below
+# is installed, so ANY exit in this window is a fault and BLOCKS (exit 2), e.g. a
+# failure while allocating the run log. Replaced by `trap self_heal EXIT`.
+# _MAOS_VERDICT is set right before each legitimate exit: an exit 0 without it is a
+# fault too (macOS bash 3.2 reports a `set -u` abort as status 0 to the EXIT trap).
+_MAOS_VERDICT=0
+trap 'exit 2' EXIT
 
 # ─────────────────────────────────────────────────────────────────────────────
 # self-heal-relay (Anima: "self-heal-relay", soul-name "Phoenix") — pattern doc:
@@ -121,7 +124,10 @@ fault_exit_code() {
   if [[ -z "${TOOL_INPUT:-}" ]] || [[ "$TOOL_INPUT" != *'"command"'* ]]; then
     echo 2; return
   fi
-  if printf '%s' "$TOOL_INPUT" | grep -Eq '"command"[[:space:]]*:[[:space:]]*"[[:space:]]*git([[:space:]]|\\[nt]|")'; then
+  # Bash regex, no pipe: `printf | grep -q` can SIGPIPE the writer on a large input and,
+  # under pipefail, read a git command as non-git (non-blocking).
+  local git_rx='"command"[[:space:]]*:[[:space:]]*"[[:space:]]*git([[:space:]]|\\[nt]|")'
+  if [[ "$TOOL_INPUT" =~ $git_rx ]]; then
     echo 2; return
   fi
   echo "$ec"
@@ -133,7 +139,8 @@ self_heal() {
   trap - EXIT
 
   # 0 (allow) and 2 (block) are gate verdicts, never faults: pass them through.
-  if [[ "$ec" == "0" || "$ec" == "2" || "${_MAOS_DEGRADED:-0}" == "1" ]]; then
+  # An exit 0 counts as an allow only when a verdict was reached (_MAOS_VERDICT=1).
+  if [[ ( "$ec" == "0" && "${_MAOS_VERDICT:-0}" == "1" ) || "$ec" == "2" || "${_MAOS_DEGRADED:-0}" == "1" ]]; then
     exit "$ec"
   fi
 
@@ -187,6 +194,9 @@ self_heal() {
     echo "in ~/.kiro/steering/."
   } > "$prompt_file"
 
+  # The proposal may quote the run log or files the harness read: owner-only (0600),
+  # created before the redirect so the harness output never lands in a world-readable file.
+  ( umask 077 && : > "$prompt_file.proposal.md" ) 2>/dev/null || true
   echo "  → asking an AI harness (read-only) for a repair proposal (prompt: $prompt_file)" >&2
   dispatch_ai_harness "$prompt_file" "$prompt_file.proposal.md" || \
     echo "  no AI harness could run the repair; review $prompt_file and $RUNLOG" >&2
@@ -225,7 +235,7 @@ COMMAND=$(json_get "$TOOL_INPUT" '.tool_input.command')
 
 # Early exit if no command or not a git command
 if [[ -z "$COMMAND" ]] || [[ ! "$COMMAND" =~ ^git[[:space:]] ]]; then
-    exit "$EXIT_SUCCESS"
+    _MAOS_VERDICT=1; exit "$EXIT_SUCCESS"
 fi
 
 # Check for bypass flag
@@ -235,7 +245,7 @@ if has_bypass_flag "$COMMAND"; then
     if is_interactive; then
         echo "⚠️  MAOS: Bypass flag detected. Proceeding with worktree policy override." >&2
     fi
-    exit "$EXIT_SUCCESS"
+    _MAOS_VERDICT=1; exit "$EXIT_SUCCESS"
 fi
 
 # =============================================================================
@@ -260,7 +270,7 @@ if is_branch_creation "$COMMAND"; then
                 "git worktree add .worktrees/${BRANCH_NAME} -b ${BRANCH_NAME}"
         fi
 
-        exit "$EXIT_BLOCKED"
+        _MAOS_VERDICT=1; exit "$EXIT_BLOCKED"
     fi
 fi
 
@@ -286,7 +296,7 @@ if is_checkout_command "$COMMAND"; then
                 "git worktree add .worktrees/${TARGET} ${TARGET}"
         fi
 
-        exit "$EXIT_BLOCKED"
+        _MAOS_VERDICT=1; exit "$EXIT_BLOCKED"
     fi
 fi
 
@@ -312,7 +322,7 @@ if is_commit_command "$COMMAND"; then
                 "Create a feature branch: git worktree add .worktrees/feature -b feature/your-change"
         fi
 
-        exit "$EXIT_BLOCKED"
+        _MAOS_VERDICT=1; exit "$EXIT_BLOCKED"
     fi
 fi
 
@@ -320,4 +330,4 @@ fi
 # ALLOW COMMAND
 # =============================================================================
 
-exit "$EXIT_SUCCESS"
+_MAOS_VERDICT=1; exit "$EXIT_SUCCESS"

@@ -50,6 +50,9 @@ if grep -q -- '--allowedTools=Read,Grep,Glob' "$SBX/claude-args" 2>/dev/null \
 else bad "opt-in relay tool set: $(tr '\n' ' ' < "$SBX/claude-args" 2>/dev/null)"; fi
 ls "$SBX"/worktree-gate.heal.*.proposal.md >/dev/null 2>&1 \
   && ok "harness answer saved to a proposal file" || bad "no proposal file written"
+_pf="$(ls "$SBX"/worktree-gate.heal.*.proposal.md 2>/dev/null | head -1)"
+_mode="$(stat -c %a "$_pf" 2>/dev/null || stat -f %Lp "$_pf" 2>/dev/null)"
+[ "$_mode" = 600 ] && ok "proposal file is owner-only (0600)" || bad "proposal file mode $_mode (want 600)"
 # A harness without a verified read-only mode is never launched, even when named.
 rc="$(printf '%s' '{"tool_input":{"command":"git commit -m x"}}' | MAOS_SELFHEAL=1 MAOS_AI_HARNESS=opencode PATH="$SBX/bin:$PATH" TMPDIR="$SBX" bash "$GATE" >/dev/null 2>&1; echo $?)"
 [ ! -e "$SBX/opencode-launched" ] && [ "$rc" = 2 ] && ok "unverified harness not launched; still blocks" \
@@ -75,6 +78,18 @@ for kind in fn unbound; do
         | PATH="$SBX/bin:$PATH" TMPDIR="$SBX" bash "$SBX/g-$kind/worktree-gate.sh" >/dev/null 2>&1; echo $?)"
   [ "$rc" = 2 ] && ok "fault inside a function ($kind) blocks (exit 2)" || bad "function fault ($kind) exit=$rc (want 2)"
 done
+# A fault that exits 0 without a verdict (how macOS bash 3.2 reports a `set -u` abort)
+# must not read as an allow for a git command.
+rm -rf "$SBX/g-zero"; cp -R "$SRC" "$SBX/g-zero"
+echo 'log_audit() { exit 0; }' >> "$SBX/g-zero/lib/worktree-utils.sh"
+rc="$(fx_enter "$REPO" && printf '%s' '{"tool_input":{"command":"git checkout -b feat/x"}}' \
+      | PATH="$SBX/bin:$PATH" TMPDIR="$SBX" bash "$SBX/g-zero/worktree-gate.sh" >/dev/null 2>&1; echo $?)"
+[ "$rc" = 2 ] && ok "exit 0 without a verdict blocks a git command" || bad "verdict-less exit 0 exit=$rc (want 2)"
+# Large multiline input with the git command first: the fault classifier must still see git
+# (no SIGPIPE false negative from a `printf | grep -q` pipeline).
+big="$(python3 -c 'print("{\"tool_input\":{\"command\":\"git commit -m x\"" + " \n" * 200000 + "}}")')"   # valid JSON, 200k lines
+rc="$(printf '%s' "$big" | env -u MAOS_SELFHEAL PATH="$SBX/bin:$PATH" TMPDIR="$SBX" bash "$GATE" >/dev/null 2>&1; echo $?)"
+[ "$rc" = 2 ] && ok "fault on a large git input still blocks" || bad "large git input fault exit=$rc (want 2)"
 rc="$(fx_enter "$REPO" && printf '%s' '{"tool_input":{"command":"git checkout -b feat/x"}}' | bash "$SRC/worktree-gate.sh" >/dev/null 2>&1; echo $?)"
 [ "$rc" = 2 ] && ok "healthy hook blocks branch creation on main (control)" || bad "healthy hook RF01 exit=$rc (want 2)"
 

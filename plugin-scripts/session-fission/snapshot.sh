@@ -126,7 +126,10 @@ if command -v gitleaks >/dev/null 2>&1; then
     # ANSI-stripped log is written to the private dir first; if that step fails, the
     # log cannot be checked and the scan is reported as scan-error (fail closed).
     GL_LOG_PLAIN="$GL_DIR/stderr.plain.log"
-    if ! sed 's/\x1b\[[0-9;]*m//g' "$GL_LOG" > "$GL_LOG_PLAIN" 2>/dev/null; then
+    # A literal ESC byte, not "\x1b": BSD sed (macOS) does not expand \x1b, which
+    # would leave the colour codes in and hide a coloured ERR.
+    ESC="$(printf '\033')"
+    if ! sed "s/${ESC}\[[0-9;]*m//g" "$GL_LOG" > "$GL_LOG_PLAIN" 2>/dev/null; then
       GL="scan-error"
     elif grep -Eq '(^|[[:space:]])(ERR|FTL)([[:space:]]|$)|"level":"(error|fatal)"' "$GL_LOG_PLAIN"; then
       GL="scan-error"
