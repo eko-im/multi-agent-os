@@ -1,0 +1,856 @@
+#!/usr/bin/env python3
+"""proactive_hour.py — deterministic half of the `proactive-hour` preset.
+
+Run it as `python3 -I proactive_hour.py ...`, pinned by SHA-256 in the heartbeat prompt.
+Stdlib only, JSON out, same input -> same output, no network of its own, no model call of its own.
+SILENT is free only when the scheduler runs `inventory` BEFORE it opens a model session (stage 1 in
+references/heartbeat-prompt.md); otherwise every hour still costs one session.
+
+  inventory  Probe the declared worlds (read-only), mark each OK / DEGRADED / AUSENTE, hash the
+             state against the last cycle, pick the mode (FULL every 3 h, else LIGHT) and the
+             verdict (SILENT costs no model call).
+  rank       Validate, propagate bleeding, skip cycles/blocked/busy/recent/class C, score
+             (GUT x quadrant x unblocks / effort / sqrt(blast)), pick <= 3 (<= 1 L-sized).
+  minds      Focus (3 dominant + 1 opposite) inside a risk-sized set (11/15/23/33, core six,
+             all 7 groups), read from references/minds.md (the SSOT). A mind is a posture inside
+             the same session, never an extra model call.
+  matrix     Regenerate references/minds-matrix.md (a test fails when it drifts).
+
+Safety: writing the world manifest means running code every hour, so `inventory` needs the
+manifest's SHA-256 (`--worlds-sha256`, fail-closed) and runs only allowlisted read-only
+executables as argv (never a shell) with a timeout; `minds` needs the catalog's SHA-256. The
+kill-switch file is read first, before anything else. Raw output is never printed, only a sha256,
+counts and item ids; ids are opaque handles of limited size and shape, and every message the
+script emits uses a closed vocabulary, never source text. Paths are fingerprinted by name, size
+and mtime; file contents are never read. The state file is written atomically.
+
+Exit codes: 0 success · 2 usage/manifest/catalog/pin error (fails closed) · 3 kill-switch.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = "proactive-hour/inventory@1"
+STATUSES = ("OK", "DEGRADED", "AUSENTE")
+KINDS = ("path", "command", "compass", "declared")
+MAX_ITEMS_PER_WORLD = 50
+MAX_TIMEOUT = 600
+DEFAULT_TIMEOUT = 30
+MINDS_FILE = Path(__file__).resolve().parent.parent / "references" / "minds.md"
+PHASES = {"observe": "observar", "orient": "orientar", "decide": "decidir",
+          "act": "agir", "learn": "aprender", "p0": "estancar"}
+MAX_DOMINANT = 3
+FALLBACK_OPPOSITES = ("Contrária", "Humilde", "Mega-Cognitiva")  # first one not dominant
+GROUPS = ["verify", "reflect", "structure", "execute", "explore", "people", "time"]
+RISKS = ("low", "medium", "high", "critical")
+ELEVATED = ("bleeding", "security", "prod-incident")
+KINDS_OF_WORK = ("fix", "organize", "dedup", "harmonize", "sanitize", "improve", "housekeeping")
+FULL_EVERY_HOURS = 3
+FULL_SLACK_SECONDS = 300  # a cron tick may fire a little early; the overdue test tolerates it
+MAX_PICKS = 3
+ENFORCE_EXEC_POLICY = True  # tests may switch it off in-process; the CLI cannot
+ALLOWED_EXECUTABLES = frozenset({"gh", "git", "acli", "ls", "stat"})  # read-only tools, bare names; no jq (it reads env and files)
+COMPASS_INTERPRETERS = frozenset({"python3", "python"})
+COMPASS_SCRIPT = "work-compass-aggregate.py"
+GH_READ = frozenset({("pr", "list"), ("pr", "view"), ("pr", "status"), ("pr", "checks"),
+                     ("issue", "list"), ("issue", "view"), ("issue", "status"),
+                     ("run", "list"), ("run", "view"), ("repo", "view"), ("auth", "status")})
+GIT_READ = frozenset({"status", "log", "rev-parse", "diff", "show", "for-each-ref"})  # local reads only: no ls-remote
+GIT_READ_PAIRS = frozenset({("stash", "list"), ("worktree", "list")})  # `branch` has its own strict check
+GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv", "--upload-pack", "--receive-pack", "--exec",
+                   "--open-files-in-pager", "-O")  # flags that write a file or run an executable
+GIT_BRANCH_FLAGS = frozenset({"--list", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
+                              "--no-color", "--color=never"})  # `git branch` mutates with -d/-D/-m/-c: list flags only
+GH_DENY_EXACT = frozenset({"-w"})  # opens a browser
+GH_DENY_PREFIX = ("--web", "--show-token")  # any form, including --web=true and --show-token=1
+GH_AUTH_TOKEN_FLAGS = frozenset({"-t", "--show-token"})  # only on `gh auth`: -t is --show-token there, --template on `pr list`
+ACLI_READ = frozenset({
+    ("jira", "workitem", "search"), ("jira", "workitem", "view"),
+    ("jira", "project", "list"), ("jira", "project", "view"),
+})  # read-only prefixes; version flags are handled separately
+
+
+class UsageError(Exception):
+    """Bad manifest, catalog, pin or argument: exit 2, never a partial answer."""
+
+
+class KillSwitch(Exception):
+    """The operator's stop file exists: exit 3, zero probes."""
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_pinned(path, sha256: str | None, what: str) -> bytes:
+    """Read the bytes once and verify them against the pin; parse only these bytes (no TOCTOU)."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise UsageError(f"{what} unreadable: {exc.strerror}") from None
+    if sha256 is not None and _sha(data) != str(sha256).strip().lower():
+        raise UsageError(f"{what} pin mismatch: report once and stop, never fall back to the rules from memory")
+    return data
+
+
+def check_kill_switch(path: str | None) -> None:
+    """Fail closed: the stop file exists, or cannot be checked, means stop."""
+    if not path:
+        return
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        pass
+    raise KillSwitch()
+
+
+def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
+    """Allowlist of read-only executables; the manifest pin is the main control, this is the second."""
+    if not ENFORCE_EXEC_POLICY:
+        return
+    exe = argv[0]
+    bad = UsageError(f"world {world_id}: command not allowed (read-only allowlist)")
+    if os.sep in exe or (os.altsep and os.altsep in exe):
+        raise bad  # bare names only: no planted binary by path
+    if kind == "compass":
+        if exe not in COMPASS_INTERPRETERS or len(argv) < 2 or argv[1].startswith("-") \
+                or os.path.basename(argv[1]) != COMPASS_SCRIPT:
+            raise bad
+        return
+    if exe not in ALLOWED_EXECUTABLES:
+        raise bad
+    verb = tuple(argv[1:3])
+    def _gh_flag_denied(a: str) -> bool:
+        base = a.split("=", 1)[0]
+        if a in GH_DENY_EXACT or base in GH_DENY_EXACT or any(a.startswith(p) for p in GH_DENY_PREFIX):
+            return True
+        # -t is --show-token only on `auth`; on `pr list` it is --template
+        return argv[1:2] == ["auth"] and (a in GH_AUTH_TOKEN_FLAGS or base in GH_AUTH_TOKEN_FLAGS or a.startswith("--show-token"))
+    if exe == "gh" and (verb not in GH_READ or any(_gh_flag_denied(a) for a in argv[1:])):
+        raise bad
+    if exe == "git":
+        if not (argv[1:2] and (argv[1] in GIT_READ or argv[1] == "branch" or verb in GIT_READ_PAIRS)) \
+                or any(a.startswith(GIT_DENY_FLAGS) for a in argv[1:]):
+            raise bad
+        if argv[1] == "branch":
+            flags = [a for a in argv[2:] if a.startswith("-")]
+            operands = [a for a in argv[2:] if not a.startswith("-")]
+            # a bare operand creates a branch unless --list is present (then it is a filter pattern);
+            # `-l` is refused: on git < 2.20 it means --create-reflog
+            if not set(flags) <= GIT_BRANCH_FLAGS or (operands and "--list" not in flags):
+                raise bad
+    if exe == "acli" and argv[1:2] not in (["--version"], ["version"]) and tuple(argv[1:4]) not in ACLI_READ:
+        raise bad
+
+
+# ── inventory ────────────────────────────────────────────────────────────────
+def load_manifest(path: str, sha256: str | None = None) -> list[dict]:
+    data = read_pinned(path, sha256, "manifest")
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except ValueError as exc:
+        raise UsageError(f"manifest is not JSON: {exc}") from None
+    worlds = doc.get("worlds") if isinstance(doc, dict) else None
+    if not isinstance(worlds, list) or not worlds:
+        raise UsageError("manifest needs a non-empty 'worlds' list")
+    seen = set()
+    for w in worlds:
+        if not isinstance(w, dict) or not isinstance(w.get("id"), str) or not w["id"]:
+            raise UsageError("every world needs a string 'id'")
+        if w["id"] in seen:
+            raise UsageError(f"duplicate world id: {w['id']}")
+        seen.add(w["id"])
+        if w.get("kind") not in KINDS:
+            raise UsageError(f"world {w['id']}: kind must be one of {KINDS}")
+        if w["kind"] in ("command", "compass"):
+            argv = w.get("argv")
+            if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
+                raise UsageError(f"world {w['id']}: 'argv' must be a non-empty list of strings")
+            check_argv(w["id"], w["kind"], argv)
+            if w["kind"] == "compass" and ENFORCE_EXEC_POLICY and not (
+                    isinstance(w.get("script_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", w["script_sha256"])):
+                raise UsageError(f"world {w['id']}: a compass world needs 'script_sha256' (the pin of "
+                                 f"{COMPASS_SCRIPT})")
+        if w["kind"] == "path" and not (isinstance(w.get("path"), str) and w["path"].strip()):
+            raise UsageError(f"world {w['id']}: non-empty 'path' required")
+        t = w.get("timeout", DEFAULT_TIMEOUT)
+        if isinstance(t, bool) or not isinstance(t, int) or not 1 <= t <= MAX_TIMEOUT:
+            raise UsageError(f"world {w['id']}: 'timeout' must be an integer 1..{MAX_TIMEOUT}")
+        if w["kind"] == "declared" and w.get("status") not in STATUSES:
+            raise UsageError(f"world {w['id']}: declared 'status' must be one of {STATUSES}")
+    return worlds
+
+
+def _probe_path(w: dict) -> dict:
+    p = Path(os.path.expanduser(w["path"]))
+    try:
+        if not p.exists():
+            return {"status": "AUSENTE", "reason": "path not found", "fingerprint": ""}
+        if p.is_dir():
+            rows = []
+            with os.scandir(p) as it:  # every entry counts: a truncated view would hide new files
+                for e in it:
+                    st = e.stat(follow_symlinks=False)
+                    rows.append(f"{e.name}\t{st.st_size}\t{st.st_mtime_ns}")
+            rows.sort()
+            return {"status": "OK", "reason": f"{len(rows)} entries",
+                    "fingerprint": _sha("\n".join(rows).encode())}
+        st = p.stat()
+        return {"status": "OK", "reason": "file",
+                "fingerprint": _sha(f"{st.st_size}\t{st.st_mtime_ns}".encode())}
+    except OSError as exc:
+        return {"status": "DEGRADED", "reason": f"unreadable: {exc.strerror}", "fingerprint": ""}
+
+
+def _run(argv: list[str], timeout: int, env: dict | None = None) -> tuple[str, int, bytes, str]:
+    """Return (status, rc, stdout, reason). Never raises for a missing or failing tool."""
+    path_like = os.sep in argv[0] or (os.altsep or os.sep) in argv[0]
+    if (not path_like and shutil.which(argv[0]) is None) or (path_like and not Path(argv[0]).is_file()):
+        return "AUSENTE", -1, b"", f"{argv[0]} not installed"
+    try:
+        r = subprocess.run(argv, capture_output=True, timeout=timeout, check=False,
+                           stdin=subprocess.DEVNULL, shell=False, env=env)
+    except subprocess.TimeoutExpired:
+        return "DEGRADED", -1, b"", f"timeout after {timeout}s"
+    except OSError as exc:
+        return "DEGRADED", -1, b"", f"cannot run: {exc.strerror}"
+    if r.returncode != 0:
+        return "DEGRADED", r.returncode, b"", f"exit {r.returncode}"
+    return "OK", 0, r.stdout, "ok"
+
+
+_ID_CHARS = re.compile(r"[A-Za-z0-9._:/#@+-]+")
+MAX_ID_LEN = 48
+MAX_ID_WORDS = 3  # words of 4+ letters: `pr:owner/repo#12` and `branch:feat/x-y` pass, a sentence does not
+MAX_ID_RUN = 20  # longest continuous letter run: concatenated imperatives become h:
+_STASH_ID = re.compile(r"stash:stash@\{[0-9]{1,4}\}")  # work-compass routes stashes by this exact id
+
+
+def safe_id(value) -> str:
+    """Ids reach an unattended agent as opaque handles: a short, closed-charset, non-sentence id stays,
+    anything else becomes `h:<sha256 prefix>` (never source text). An id is never an instruction."""
+    text = str(value)
+    if _STASH_ID.fullmatch(text):
+        return text
+    if (len(text) <= MAX_ID_LEN and _ID_CHARS.fullmatch(text)
+            and len(re.findall(r"[A-Za-z]{4,}", text)) <= MAX_ID_WORDS
+            and all(len(run) <= MAX_ID_RUN for run in re.findall(r"[A-Za-z]+", text))):
+        return text
+    return "h:" + _sha(text.encode())[:12]
+
+
+def _pick_items(world_id: str, rows, id_key: str) -> list[dict]:
+    items = []
+    if not isinstance(rows, list):
+        return items
+    for row in rows[:MAX_ITEMS_PER_WORLD]:
+        if isinstance(row, dict) and id_key in row:
+            items.append({"world": world_id, "id": safe_id(row[id_key])})
+    return items
+
+
+def _probe_command(w: dict, timeout: int) -> dict:
+    status, _, out, reason = _run(w["argv"], int(w.get("timeout", timeout)))
+    res = {"status": status, "reason": reason, "fingerprint": _sha(out) if status == "OK" else ""}
+    if status == "OK" and w.get("items"):
+        try:
+            rows = json.loads(out.decode("utf-8", "replace"))
+        except ValueError:
+            return {**res, "status": "DEGRADED", "reason": "output is not JSON"}
+        if not isinstance(rows, list):  # an error object or null must not look like an empty queue
+            return {**res, "status": "DEGRADED", "reason": "items output is not a JSON list"}
+        res["items"] = _pick_items(w["id"], rows, w.get("id_key", "number"))
+        res["reason"] = f"{len(res['items'])} items"
+    return res
+
+
+def _probe_compass(w: dict, timeout: int) -> dict:
+    """Compose work-compass (`bin/work-compass-aggregate.py --json`); reimplement none of it."""
+    argv, env, tmp = list(w["argv"]), None, None
+    if ENFORCE_EXEC_POLICY:  # run a pinned copy of the aggregator, never the checkout in place
+        try:
+            code = Path(argv[1]).read_bytes()
+        except OSError:
+            return {"status": "AUSENTE", "reason": "compass script not found", "fingerprint": ""}
+        if _sha(code) != w["script_sha256"]:
+            raise UsageError(f"world {w['id']}: compass script pin mismatch: report once and stop")
+        tmp = tempfile.TemporaryDirectory(prefix="proactive-hour-compass-")
+        copy = Path(tmp.name) / COMPASS_SCRIPT
+        copy.write_bytes(code)
+        argv[1] = str(copy)
+        env = {**os.environ, "MAOS_SELFHEAL": "0"}  # an unattended probe never launches a repair
+    try:
+        status, _, out, reason = _run(argv, int(w.get("timeout", timeout)), env)
+    finally:
+        if tmp:
+            tmp.cleanup()
+    if status != "OK":
+        return {"status": status, "reason": reason, "fingerprint": ""}
+    try:
+        graph = json.loads(out.decode("utf-8", "replace"))
+    except ValueError:
+        return {"status": "DEGRADED", "reason": "compass output is not JSON", "fingerprint": ""}
+    ok_shape = (isinstance(graph, dict) and isinstance(graph.get("items"), list)
+                and isinstance(graph.get("meta"), dict) and isinstance(graph["meta"].get("unavailable", []), list))
+    items = graph.get("items") if ok_shape else []
+    unavailable = graph["meta"].get("unavailable", []) if ok_shape else []
+    if not ok_shape:
+        return {"status": "DEGRADED", "reason": "compass output has an unexpected shape", "fingerprint": ""}
+    stable = sorted(f"{i.get('id')}\t{i.get('status')}\t{','.join(map(str, i.get('flags', [])))}"
+                    for i in items if isinstance(i, dict))
+    stable += sorted(f"unavailable\t{u}" for u in map(str, unavailable))  # lost coverage is a delta
+    flagged = [i for i in items if isinstance(i, dict) and i.get("flags")]
+    picked = [{"world": w["id"], "id": safe_id(i.get("id")), "flags": [safe_id(f) for f in i.get("flags", [])]}
+              for i in flagged[:MAX_ITEMS_PER_WORLD]]
+    return {"status": "DEGRADED" if unavailable else "OK",
+            "reason": (f"{len(items)} items, {len(flagged)} flagged"
+                       + (f", unavailable: {len(unavailable)}" if unavailable else "")),
+            "fingerprint": _sha("\n".join(stable).encode()), "items": picked}
+
+
+def probe(w: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
+    kind = w["kind"]
+    if kind == "declared":
+        res = {"status": w["status"], "reason": str(w.get("reason", "declared")),
+               "fingerprint": _sha(f"declared\t{w['status']}".encode())}
+    elif kind == "path":
+        res = _probe_path(w)
+    elif kind == "command":
+        res = _probe_command(w, timeout)
+    else:
+        res = _probe_compass(w, timeout)
+    res.setdefault("items", [])
+    return {"id": w["id"], "kind": kind, **res}
+
+
+def state_hash(worlds: list[dict]) -> str:
+    rows = sorted(f"{w['id']}\t{w['status']}\t{w['fingerprint']}" for w in worlds)
+    return _sha("\n".join(rows).encode())
+
+
+def read_state(path: str | None) -> dict:
+    if not path or not Path(path).exists():
+        return {}
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(path: str, doc: dict) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".proactive-hour-", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, indent=2, sort_keys=True)
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _parse_ts(value) -> datetime | None:
+    try:
+        ts = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else None
+
+
+def inventory(manifest: str, state_file: str | None, write: bool,
+              timeout: int = DEFAULT_TIMEOUT, now: datetime | None = None,
+              full_every: int = FULL_EVERY_HOURS, worlds_sha256: str | None = None,
+              kill_switch: str | None = None) -> dict:
+    check_kill_switch(kill_switch)  # first, before the manifest and every probe
+    declared_worlds = load_manifest(manifest, worlds_sha256)
+    worlds = []
+    for w in declared_worlds:
+        check_kill_switch(kill_switch)  # a stop created mid-run halts the remaining probes
+        worlds.append(probe(w, timeout))
+    check_kill_switch(kill_switch)  # ...and an ACT verdict is never emitted after a stop
+    prev = read_state(state_file)
+    prev_fp = prev.get("fingerprints", {}) if isinstance(prev.get("fingerprints"), dict) else {}
+    h = state_hash(worlds)
+    current = {w["id"] for w in worlds}
+    changed = sorted({w["id"] for w in worlds
+                      if f"{w['status']}\t{w['fingerprint']}" != prev_fp.get(w["id"])}
+                     | (set(prev_fp) - current))  # a world removed from the manifest is a change
+    delta = prev.get("state_hash") != h
+    eligible = [i for w in worlds for i in w["items"]]
+    seen = set(prev.get("item_keys", [])) if isinstance(prev.get("item_keys"), list) else set()
+    keys = sorted({f"{i['world']}:{i['id']}" for i in eligible})
+    counts = {s: sum(1 for w in worlds if w["status"] == s) for s in STATUSES}
+    now = now or datetime.now(timezone.utc)
+    last_full = _parse_ts(prev.get("last_full_at"))
+    overdue = last_full is None or (now - last_full).total_seconds() >= full_every * 3600 - FULL_SLACK_SECONDS
+    # FULL on the aligned hour, and forced when the last FULL is older than N h (a missed tick must not
+    # stretch the sweep of connector-only worlds to 2N hours)
+    mode = "FULL" if (not prev or full_every <= 1 or now.hour % full_every == 0 or overdue) else "LIGHT"
+    new_items = [k for k in keys if k not in seen] if prev else keys
+    # LIGHT hour: SILENT unless the hash moved (no model call). FULL hour (every N h): always ACT, because
+    # connector-only worlds (declared) and LIGHT-hour changes are swept only there.
+    act = delta or mode == "FULL"
+    doc = {
+        "schema": SCHEMA,
+        "generated_at": now.isoformat(timespec="seconds"),
+        "mode": mode,
+        "last_full_at": prev.get("last_full_at"),
+        "state_hash": h,
+        "previous_hash": prev.get("state_hash"),
+        "delta": delta,
+        "changed_worlds": changed if delta else [],
+        "counts": counts,
+        "worlds": [{k: v for k, v in w.items() if k != "items"} | {"item_count": len(w["items"])}
+                   for w in worlds],
+        "eligible_items": eligible,
+        "new_items": new_items,
+        "verdict": "ACT" if act else "SILENT",
+    }
+    if state_file and write:
+        write_state(state_file, {"state_hash": h,
+                                 "last_full_at": now.isoformat(timespec="seconds") if mode == "FULL"
+                                 else prev.get("last_full_at"), "fingerprints": {
+            w["id"]: f"{w['status']}\t{w['fingerprint']}" for w in worlds}, "item_keys": keys})
+    return doc
+
+
+# ── minds (catalog SSOT: references/minds.md) ────────────────────────────────
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", s.lower()).strip()
+
+
+def _base(name: str) -> str:
+    return _norm(re.sub(r"\(.*?\)", "", name))
+
+
+def _tables(text: str) -> dict[str, list[list[str]]]:
+    """Markdown tables keyed by the normalized first header cell."""
+    tables: dict[str, list[list[str]]] = {}
+    key = None
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            key = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if key is None:
+            key = _norm(cells[0])
+            tables[key] = []
+        elif not set("".join(cells)) <= set("-: "):
+            tables[key].append(cells)
+    return tables
+
+
+def load_catalog(path: Path = MINDS_FILE, sha256: str | None = None) -> dict:
+    text = read_pinned(path, sha256, "catalog").decode("utf-8", "replace")
+    t = _tables(text)
+    for need in ("#", "dominante", "fase", "nucleo", "risco", "tipo", "natureza", "flag"):
+        if need not in t:
+            raise UsageError(f"catalog missing table '{need}'")
+    try:
+        minds = [{"n": int(r[0]), "name": r[1], "group": r[2],
+                  "aliases": [a.strip() for a in r[3].split(",") if a.strip()], "role": r[4]}
+                 for r in t["#"]]
+    except (IndexError, ValueError):
+        raise UsageError("catalog: bad mind row") from None
+    bad = sorted({m["group"] for m in minds} - set(GROUPS))
+    if bad or {m["group"] for m in minds} != set(GROUPS):
+        raise UsageError(f"catalog: groups must be exactly {GROUPS}")
+    if len({m["n"] for m in minds}) != len(minds):
+        raise UsageError("catalog: duplicate mind number")
+    keys = {m["name"]: [_norm(x) for x in _base(m["name"]).split("/")] + [_norm(a) for a in m["aliases"]]
+            for m in minds}
+
+    def resolve(token: str) -> str:
+        tok = _base(token)
+        exact = [n for n, ks in keys.items() if tok in ks]
+        if len(exact) == 1:
+            return exact[0]
+        loose = [n for n, ks in keys.items() if any(tok.startswith(k) or k.startswith(tok) for k in ks)]
+        if len(loose) != 1:
+            raise UsageError(f"catalog: cannot resolve mind '{token}' ({len(loose)} matches)")
+        return loose[0]
+
+    def split(cell: str) -> list[str]:
+        return [resolve(x) for x in cell.split(",") if x.strip()]
+
+    cat = {"minds": minds, "resolve": resolve,
+           "oppositions": [(split(r[0]), split(r[1])) for r in t["dominante"]],
+           "phases": {_norm(r[0]).split(" ")[0]: split(r[1]) for r in t["fase"]},
+           "core": split(t["nucleo"][0][1]),
+           "sizes": {_norm(r[0]): int(r[1]) for r in t["risco"]},
+           "types": {_norm(r[0]): split(r[1]) for r in t["tipo"]},
+           "kinds": {_norm(r[0]): split(r[1]) for r in t["natureza"]},
+           "flags": {r[0].strip(): split(r[1]) for r in t["flag"]}}
+    missing = [p for p in PHASES.values() if p not in cat["phases"]]
+    if missing or set(cat["sizes"]) != set(RISKS):
+        raise UsageError(f"catalog: phases {missing} missing or risks != {RISKS}")
+    if set(cat["kinds"]) != set(KINDS_OF_WORK):
+        raise UsageError(f"catalog: opportunity kinds must be {KINDS_OF_WORK}")
+    return cat
+
+
+def select_minds(profile: dict, catalog: dict | None = None) -> dict:
+    """Focus (3 dominant + 1 opposite, the floor) inside a risk-sized set (core six, all 7 groups)."""
+    cat = catalog or load_catalog()
+    if not isinstance(profile, dict):
+        raise UsageError("profile must be a JSON object")
+    ttype = _norm(str(profile.get("type", "code-change")))
+    if ttype not in cat["types"]:
+        raise UsageError(f"type must be one of {sorted(cat['types'])}")
+    risk = _norm(str(profile.get("risk", "medium")))
+    if risk not in RISKS:
+        raise UsageError(f"risk must be one of {list(RISKS)}")
+    kind = profile.get("kind")
+    if kind is not None and kind not in cat["kinds"]:
+        raise UsageError(f"kind must be one of {sorted(cat['kinds'])}")
+    phase = profile.get("phase")
+    if phase is not None and phase not in PHASES:
+        raise UsageError(f"phase must be one of {sorted(PHASES)}")
+    if ttype in ELEVATED and RISKS.index(risk) < RISKS.index("high"):
+        risk = "high"  # elevate, never downgrade
+    order = {m["name"]: m["n"] for m in cat["minds"]}
+    group = {m["name"]: m["group"] for m in cat["minds"]}
+    score = {n: 0 for n in order}
+    for n in cat["types"][ttype]:
+        score[n] += 2
+    for n in cat["kinds"].get(kind, []):
+        score[n] += 1
+    for flag, names in cat["flags"].items():
+        if profile.get(flag) is True:  # a string "true" does not count
+            for n in names:
+                score[n] += 1
+    for n in cat["phases"][PHASES[phase]] if phase else []:
+        score[n] += 1
+    by_weight = sorted(score, key=lambda n: (-score[n], order[n]))
+    if phase == "p0":  # stanch first: the catalog's P0 trio leads, whatever the type weights say
+        by_weight = cat["phases"][PHASES["p0"]] + [n for n in by_weight if n not in cat["phases"][PHASES["p0"]]]
+    dominant = by_weight[:MAX_DOMINANT]
+    opposite, because = None, "fallback"
+    for d in dominant:
+        opposite = next((o for doms, opps in cat["oppositions"] if d in doms
+                         for o in opps if o not in dominant), None)
+        if opposite:
+            because = d
+            break
+    if opposite is None:
+        opposite = next(o for o in map(cat["resolve"], FALLBACK_OPPOSITES) if o not in dominant)
+    chosen = list(dict.fromkeys(cat["core"] + dominant + [opposite]))
+    for g in GROUPS:  # one per group before filling by weight
+        if not any(group[n] == g for n in chosen):
+            chosen.append(next(n for n in by_weight if group[n] == g))
+    size = cat["sizes"][risk]
+    for n in by_weight:
+        if len(chosen) >= size:
+            break
+        if n not in chosen:
+            chosen.append(n)
+    chosen.sort(key=lambda n: order[n])
+    return {"type": ttype, "kind": kind, "risk": risk, "phase": phase,
+            "dominant": dominant, "opposite": {"name": opposite, "balances": because},
+            "count": len(chosen),
+            "minds": [{"n": order[n], "name": n, "group": group[n]} for n in chosen]}
+
+
+def matrix_md(catalog: dict | None = None) -> str:
+    cat = catalog or load_catalog()
+    lines = ["# Mind-selection matrix (generated by `bin/proactive_hour.py matrix`; do not edit by hand)", "",
+             "Source: `references/minds.md`. Sizes by risk: " +
+             " · ".join(f"{r} {cat['sizes'][r]}" for r in RISKS) +
+             ". Core: **" + ", ".join(cat["core"]) + "**.", "",
+             "| Type | Focus (3 + 1 opposite) | Set at medium (elevated types: high) |", "|---|---|---|"]
+    for t in cat["types"]:
+        r = select_minds({"type": t, "risk": "medium"}, cat)
+        lines.append(f"| {t} | {', '.join(r['dominant'])} + {r['opposite']['name']} | "
+                     f"{', '.join(m['name'] for m in r['minds'])} ({r['count']}) |")
+    return "\n".join(lines) + "\n"
+
+
+# ── rank (ported from initiative-pulse 0.2.0, Claude Duet, Vek side) ──────────
+QUAD_WEIGHT = {"Q1": 2.0, "Q2": 1.5, "Q3": 1.0, "Q4": 0.3}
+EFFORT_ALIASES = {"S": "S", "P": "S", "M": "M", "L": "L", "G": "L"}  # P/G = pt-BR pequeno/grande
+EFFORT = {"S": 1.0, "M": 1.5, "L": 2.5}
+GATE_ALIASES = {"merge-protegido": "merge-protected", "apply-prod": "prod-apply", "deploy-prod": "prod-apply",
+                "ddl-compartilhado": "shared-ddl", "email": "send-message", "send-email": "send-message",
+                "slack": "send-message", "whatsapp": "send-message", "message": "send-message",
+                "comentario-jira": "ticket-comment", "jira-comment": "ticket-comment",
+                "telas": "ui-refinement", "pagamento": "payment", "assinatura": "signature",
+                "termos": "terms", "seguranca-de-conta": "account-security"}
+GATES_PREP = {"merge-protected", "prod-apply", "shared-ddl", "deploy", "send-message", "ticket-comment",
+              "ui-refinement"}  # agent prepares, a human performs -> B
+GATES_HUMAN = {"payment", "signature", "terms", "account-security", "personal-taste",
+               "data-sovereignty"}  # human only -> C
+
+
+def norm_gate(g) -> str:
+    g = str(g).strip().lower().replace("_", "-")
+    if g.startswith("gate:"):
+        g = g[5:]
+    for alias, canon in GATE_ALIASES.items():
+        if g == alias or g.startswith(alias + "-"):
+            return canon
+    return g
+
+
+def clamp(v, lo=1, hi=5) -> int:
+    if isinstance(v, bool):
+        raise ValueError("not a number")
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise ValueError("not a number") from None
+    if math.isnan(f) or math.isinf(f):
+        raise ValueError("not finite")
+    return int(max(lo, min(hi, round(f))))
+
+
+def quadrant(item: dict) -> str:
+    imp, urg = item.get("important") is True, item.get("urgent") is True
+    return "Q1" if imp and urg else "Q2" if imp else "Q3" if urg else "Q4"
+
+
+def autonomy(item: dict) -> tuple[str, str | None]:
+    """A = agent finishes · B = up to a human gate · C = human only. Fails closed."""
+    if item.get("human_only") is True:
+        return "C", "human-only item"
+    if item.get("source") == "message" and not item.get("linked_task"):
+        return "C", "raised by a message with no operator task: report, never act"
+    gates = {norm_gate(g) for g in (item.get("human_gates") or [])}
+    unknown = gates - GATES_PREP - GATES_HUMAN
+    if unknown:
+        return "C", f"unknown gate ({len(unknown)})"  # count only: gate names are source text
+    if gates & GATES_HUMAN:
+        return "C", "human-only gate: " + ", ".join(sorted(gates & GATES_HUMAN))
+    if gates or item.get("reversible") is not True:
+        return "B", None
+    return "A", None
+
+
+def find_cycles(graph_in: dict[str, list[str]]) -> list[list[str]]:
+    """Strongly connected components with more than one node (or a self-loop), iterative Tarjan."""
+    graph = {v: [d for d in deps if d in graph_in] for v, deps in graph_in.items()}
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on: set[str] = set()
+    out: list[list[str]] = []
+    counter = 0
+    for root in sorted(graph):
+        if root in index:
+            continue
+        work = [(root, 0)]
+        while work:
+            v, i = work.pop()
+            if i == 0:
+                index[v] = low[v] = counter
+                counter += 1
+                stack.append(v)
+                on.add(v)
+            recurse = False
+            for j in range(i, len(graph[v])):
+                w = graph[v][j]
+                if w not in index:
+                    work.append((v, j + 1))
+                    work.append((w, 0))
+                    recurse = True
+                    break
+                if w in on:
+                    low[v] = min(low[v], index[w])
+            if recurse:
+                continue
+            if low[v] == index[v]:
+                comp = []
+                while True:
+                    w = stack.pop()
+                    on.discard(w)
+                    comp.append(w)
+                    if w == v:
+                        break
+                if len(comp) > 1 or v in graph[v]:
+                    out.append(sorted(comp))
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[v])
+    return sorted(out)
+
+
+def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: float = 2,
+         bleeding_only: bool = False) -> dict:
+    raw = (inventory or {}).get("items") or []
+    max_picks = max(0, min(int(max_picks), MAX_PICKS))  # the cycle cap is not configurable upward
+    rows, skipped, seen, invalid_open = [], [], set(), set()
+    for idx, i in enumerate(raw):
+        if not isinstance(i, dict) or not i.get("id"):
+            skipped.append({"id": f"#{idx}", "skip_reason": "invalid row: missing id"})
+            continue
+        rid = safe_id(i["id"])
+        if rid in seen:
+            skipped.append({"id": rid, "skip_reason": "duplicate id (dedup candidate)"})
+            continue
+        seen.add(rid)
+        if i.get("done") is True:
+            continue
+        try:
+            g, u, t = (clamp(i.get(k, 1)) for k in ("gravity", "urgency", "tendency"))
+            blast = clamp(i.get("blast_radius", 1))
+            effort = EFFORT_ALIASES.get(str(i.get("effort", "M")).strip().upper())
+            if effort is None:
+                raise ValueError("invalid effort (use S/M/L or P/M/G)")
+            kind = i.get("kind", "fix")
+            if kind not in KINDS_OF_WORK:
+                raise ValueError("invalid kind")
+        except ValueError as exc:
+            skipped.append({"id": rid, "skip_reason": f"invalid row: {exc}"})
+            invalid_open.add(rid)  # still open: its dependents stay blocked
+            continue
+        deps = i.get("blocked_by") or []
+        rows.append(dict(i, id=rid, _g=g, _u=u, _t=t, _blast=blast, _effort=effort, _kind=kind,
+                         _deps=[safe_id(d) for d in (deps if isinstance(deps, list) else [deps])]))
+    by_id = {r["id"]: r for r in rows}
+    bleeding = {r["id"] for r in rows if r.get("bleeding") is True}
+    frontier = sorted(bleeding)
+    while frontier:  # what blocks a bleeding item bleeds too
+        for d in by_id[frontier.pop()]["_deps"]:
+            if d in by_id and d not in bleeding:
+                bleeding.add(d)
+                frontier.append(d)
+    unblocks = {rid: 0 for rid in by_id}
+    for r in rows:
+        for d in r["_deps"]:
+            if d in unblocks:
+                unblocks[d] += 1
+    cycles = find_cycles({r["id"]: r["_deps"] for r in rows})
+    in_cycle = {n for c in cycles for n in c}
+    out = []
+    for r in rows:
+        rid = r["id"]
+        aut, aut_reason = autonomy(r)
+        gut = r["_g"] * r["_u"] * r["_t"]
+        q = quadrant(r)
+        is_bleeding = rid in bleeding
+        score = gut * QUAD_WEIGHT[q] * (1 + 0.2 * unblocks[rid]) / EFFORT[r["_effort"]] / math.sqrt(r["_blast"])
+        world = r.get("world", "?") if re.fullmatch(r"[a-z0-9-]{1,32}", str(r.get("world", "?"))) else "?"
+        row = {"id": rid, "label": f"{r['_kind']} · {world} · {rid}"[:120],  # closed vocabulary, never source text
+               "world": world, "kind": r["_kind"], "bleeding": is_bleeding, "gut": gut, "quadrant": q,
+               "effort": r["_effort"], "autonomy": aut, "unblocks": unblocks[rid], "score": round(score, 2)}
+        unknown = [d for d in r["_deps"] if d not in by_id and d not in invalid_open]
+        if unknown:
+            row["unknown_deps"] = unknown
+        oah = r.get("owner_active_hours")
+        reason = None
+        if rid in in_cycle:
+            reason = "dependency cycle: break it first"
+        elif any(d in by_id or d in invalid_open for d in r["_deps"]):
+            reason = "blocked by open item"
+        elif isinstance(oah, (int, float)) and not isinstance(oah, bool) and oah < fresh_hours:
+            reason = f"another agent/person touched it < {fresh_hours:g}h ago (multi-WIP)"
+        elif r.get("decided_recently") is True and r.get("new_fact") is not True:
+            reason = "same decision < 6h without new fact (anti-loop)"
+        elif aut == "C":
+            reason = f"{aut_reason} (report once)"
+        elif bleeding_only and not is_bleeding:
+            reason = "light run: bleeding only"
+        elif not is_bleeding and gut < min_gut:
+            reason = f"below GUT threshold {min_gut}"
+        if reason:
+            row["skip_reason"] = reason
+            skipped.append(row)
+        else:
+            out.append(row)
+    out.sort(key=lambda x: (not x["bleeding"], -x["score"], x["id"]))  # bleeding is a sort key, not a bonus
+    picks, large = [], 0
+    for r in out:
+        if len(picks) >= max_picks:
+            break
+        if r["effort"] == "L":
+            if large:
+                continue
+            large += 1
+        picks.append(r)
+    picked = {p["id"] for p in picks}
+    return {"schema": "proactive-hour/rank@1", "picked": picks,
+            "queued": [r for r in out if r["id"] not in picked],
+            "skipped": skipped, "cycles": cycles, "silent": not picks and not cycles}
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="proactive_hour.py", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    inv = sub.add_parser("inventory", help="world inventory + delta (read-only probes)")
+    inv.add_argument("--worlds", required=True, help="world manifest JSON")
+    inv.add_argument("--worlds-sha256", required=True, help="pinned SHA-256 of the manifest (fail-closed)")
+    inv.add_argument("--kill-switch-file", default=os.environ.get("PROACTIVE_HOUR_KILL_SWITCH_FILE"),
+                     help="stop file: if it exists, exit 3 before any probe (or env PROACTIVE_HOUR_KILL_SWITCH_FILE)")
+    inv.add_argument("--state-file", default=None, help="previous-cycle state (JSON)")
+    inv.add_argument("--no-write-state", action="store_true", help="do not update the state")
+    inv.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    inv.add_argument("--full-every", type=int, default=FULL_EVERY_HOURS, help="FULL mode every N hours")
+    rk = sub.add_parser("rank", help="rank an opportunity inventory (JSON file)")
+    rk.add_argument("inventory")
+    rk.add_argument("--max-picks", type=int, default=3)
+    rk.add_argument("--min-gut", type=int, default=8)
+    rk.add_argument("--bleeding-only", action="store_true", help="LIGHT mode")
+    mi = sub.add_parser("minds", help="focus 3+1 inside a risk-sized set")
+    mi.add_argument("profile", help='JSON, e.g. {"type":"code-change","risk":"medium","phase":"act"}')
+    mi.add_argument("--catalog", default=str(MINDS_FILE))
+    mi.add_argument("--catalog-sha256", required=True, help="pinned SHA-256 of references/minds.md (fail-closed)")
+    mx = sub.add_parser("matrix", help="print references/minds-matrix.md")
+    mx.add_argument("--catalog", default=str(MINDS_FILE))
+    mx.add_argument("--catalog-sha256", default=None, help="optional pin")
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "inventory" and not (1 <= args.timeout <= MAX_TIMEOUT and args.full_every >= 1):
+            raise UsageError(f"--timeout must be 1..{MAX_TIMEOUT} and --full-every >= 1")
+        if args.cmd == "inventory":
+            if not args.kill_switch_file:
+                raise UsageError("--kill-switch-file (or PROACTIVE_HOUR_KILL_SWITCH_FILE) is required")
+            out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout,
+                            full_every=args.full_every, worlds_sha256=args.worlds_sha256,
+                            kill_switch=args.kill_switch_file)
+        elif args.cmd == "rank":
+            try:
+                doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise UsageError(f"inventory unreadable: {exc}") from None
+            if not isinstance(doc, dict):
+                raise UsageError("inventory must be a JSON object with 'items'")
+            out = rank(doc, args.max_picks, args.min_gut, bleeding_only=args.bleeding_only)
+        elif args.cmd == "minds":
+            try:
+                profile = json.loads(args.profile)
+            except ValueError as exc:
+                raise UsageError(f"profile is not JSON: {exc}") from None
+            out = select_minds(profile, load_catalog(Path(args.catalog), args.catalog_sha256))
+        else:
+            sys.stdout.write(matrix_md(load_catalog(Path(args.catalog), args.catalog_sha256)))
+            return 0
+    except KillSwitch:
+        print(json.dumps({"schema": SCHEMA, "verdict": "STOP", "reason": "kill-switch file present"}))
+        return 3
+    except UsageError as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
