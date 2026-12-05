@@ -139,6 +139,25 @@ gate_test_on "$DOD" "dod: missing confidence required key"                      
 gate_test_on "$DOD" "dod: missing recovered_from required key"                         'del o["params"]["recovered_from"]'
 gate_test_on "$DOD" "dod: missing inconclusive required key"                           'del o["params"]["inconclusive"]'
 gate_test_on "$DOD" "dod: inconclusive.flag as string (fail-OPEN guard)"               'o["params"]["inconclusive"]["flag"]="false"'
+# eko-backlog#364: citations that were never read (read:false only) are refused like no citation at all;
+# the SAME envelope deferred with inconclusive.flag=true is the honest way out and must validate.
+gate_test "only read:false citations while confidence>0"      'o["params"]["recovered_from"]=[{"source":"tests","read":False,"ref":"absent"}]'
+gate_test_on "$DOD" "dod: only read:false citations while confidence>0" 'o["params"]["recovered_from"]=[{"source":"ticket","read":False,"ref":"absent"}]'
+gate_test "read as string \"true\" is not a read (fail-CLOSED)" 'o["params"]["recovered_from"]=[{"source":"tests","read":"true","ref":"x"}]'
+TMPR="$(mktemp)"
+"$PY" - "$HANDOFF" "$TMPR" <<'PY'
+import json, sys
+o = json.load(open(sys.argv[1])); p = o["params"]
+p["recovered_from"] = [{"source": "tests", "read": False, "ref": "absent"}]
+p["inconclusive"] = {"flag": True, "reasons": ["no_source_read"]}
+json.dump(o, open(sys.argv[2], "w"))
+PY
+if "$PY" "$VALIDATE" "$TMPR" >/dev/null 2>&1; then
+  ok "read:false-only recovery WITH inconclusive.flag=true DEFERS (validates)"
+else
+  bad "read:false-only recovery with inconclusive.flag=true should validate (DEFER)"
+fi
+rm -f "$TMPR"
 # positive control: the SAME example WITH provenance must still PASS (gate is not trivially always-refuse)
 if "$PY" "$VALIDATE" "$DOD" >/dev/null 2>&1; then
   ok "dod: valid example WITH provenance still validates (gate not trivially always-refuse)"

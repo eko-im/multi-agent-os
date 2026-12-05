@@ -157,6 +157,10 @@ def validate_handoff(obj, conf_thresh):
     if isinstance(conf, (int, float)) and not isinstance(conf, bool) and conf > 0:
         if isinstance(rec, list) and len(rec) == 0:
             errs.append("handoff.params: recovered_from is empty while confidence>0 (a confident recovery must cite its sources — anti-theater grounding)")
+        # eko-backlog#364: citing only sources that were probed-but-absent (read:false) is the same theater
+        # as citing none. A confident, non-deferred handoff must have READ at least one source.
+        if isinstance(rec, list) and len(rec) > 0 and not flag and not any(isinstance(r, dict) and r.get("read") is True for r in rec):
+            errs.append("handoff.params: every recovered_from entry has read!=true while confidence>0 (a confident recovery must cite at least one source it actually read; set inconclusive.flag=true to DEFER instead)")
 
     if isinstance(conf, (int, float)) and not isinstance(conf, bool) and conf < conf_thresh and not flag:
         errs.append(f"handoff.params: confidence {conf} < conf_inconclusive {conf_thresh} requires inconclusive.flag=true (never drive a loop on a low-confidence goal)")
@@ -214,6 +218,10 @@ def validate_dod(obj, conf_thresh=DEFAULT_CONF_INCONCLUSIVE):
     if isinstance(conf, (int, float)) and not isinstance(conf, bool) and conf > 0:
         if isinstance(rec, list) and len(rec) == 0:
             errs.append("dod.params: recovered_from is empty while confidence>0 (a confident DoD must cite the sources it was derived from — anti-theater grounding; a DoD fabricated from nothing is refused)")
+        # eko-backlog#364: citing only sources that were probed-but-absent (read:false) is the same theater
+        # as citing none. A confident, non-deferred dod must have READ at least one source.
+        if isinstance(rec, list) and len(rec) > 0 and not flag and not any(isinstance(r, dict) and r.get("read") is True for r in rec):
+            errs.append("dod.params: every recovered_from entry has read!=true while confidence>0 (a confident DoD must cite at least one source it actually read; set inconclusive.flag=true to DEFER instead)")
 
     if isinstance(conf, (int, float)) and not isinstance(conf, bool) and conf < conf_thresh and not flag:
         errs.append(f"dod.params: confidence {conf} < conf_inconclusive {conf_thresh} requires inconclusive.flag=true (never drive a loop on a low-confidence DoD)")
