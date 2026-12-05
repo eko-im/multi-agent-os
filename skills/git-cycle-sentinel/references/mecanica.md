@@ -10,7 +10,12 @@ como se o owner fosse `github.com-meualias` (o alias de host colado no owner) ou
 que remove protocolo **e host (inclusive host-alias)** antes do owner, e tira o `.git`:
 
 ```
-url=$(git -C "$REPO" remote get-url "${REMOTE:-origin}")
+# URL efetiva de PUSH (remote.<name>.pushurl pode apontar para outro host); mais de uma = STOP-ERROR
+[ "$(git -C "$REPO" remote get-url --push --all "${REMOTE:-origin}" | wc -l)" -eq 1 ] || die "remote com mais de um destino de push"
+url=$(git -C "$REPO" remote get-url --push "${REMOTE:-origin}")
+# caminho local (absoluto, relativo ou file://) é recusado ANTES do parse (§A6: STOP-ERROR)
+printf '%s' "$url" | grep -Eq '^(https?://|ssh://|[^/@:]+@[^/:]+:|[^/@:]+:[^/])' || die "remote local ou fora de URL/SSH: $url"
+printf '%s' "$url" | grep -Eq '^(/|\./|\.\./|file://)' && die "remote local: $url"
 # tira https://<host>/  |  ssh://<host>/  |  qualquer prefixo scp-style [user@]host: (inclusive
 # host-alias puro sem user, ex. "github.com-meualias:")  |  e o sufixo .git
 slug=$(printf '%s' "$url" | sed -E 's#^(https?://[^/]+/|ssh://[^/]+/|[^/@]+@[^:/]+:|[^/@:]+:)##; s#\.git/?$##')
@@ -37,21 +42,22 @@ rawhost=$(printf '%s' "$url" | sed -E 's#^(https?|ssh)://##; s#^[^/@]*@##; s#[:/
 apihost=$(ssh -G "$rawhost" 2>/dev/null | awk '/^hostname /{print $2; exit}'); apihost=${apihost:-$rawhost}
 # normaliza endpoints de TRANSPORTE SSH de volta ao host de API (o setup porta-443 mapeia
 # github.com -> ssh.github.com; a API não vive em ssh.<host>)
-apihost=$(printf '%s' "$apihost" | sed -E 's#^ssh\.##')
+# só o mapeamento de transporte CONHECIDO (ssh.github.com -> github.com); host custom fica intacto
+[ "$apihost" = "ssh.github.com" ] && apihost=github.com
 gh api --hostname "$apihost" "repos/$slug" >/dev/null 2>&1 || die "repo $slug não resolve em $apihost"
 ```
 
-404/erro aqui → STOP-ERROR, não push. (O `ssh -G` resolve só o HostName; um endpoint de transporte
-como `ssh.github.com` é normalizado de volta ao host de API `github.com`.)
+404/erro aqui → STOP-ERROR, não push. (O `ssh -G` resolve só o HostName; só o endpoint de transporte conhecido
+`ssh.github.com` é normalizado para o host de API `github.com`; outros hosts não são alterados.)
 
 ## §A7 — sonda de idempotência (não-decorativa)
 O modo-falha concreto que este guard **recusa**: uma re-entrega assíncrona (mesma `idempotency_key`)
 abrir um **segundo** PR/commit/comentário. Antes de **cada** mutação a sentinela sonda o estado e
 pula o passo já feito:
 
-- **formato** — trailer canônico `idmp: <theme>-<repo>-<AAAAMMDD>` (com espaço, no bloco de
-  trailers, ex. `git commit --trailer "idmp: docs-fix-myrepo-20261022"`). Marcador no corpo de PR e
-  comentário: `<!--idmp:docs-fix-myrepo-20261022-->`. Na leitura aceitar também a forma antiga sem
+- **formato** — trailer canônico `idmp: <theme>-<repo>-<AAAAMMDD>-<6 hex>` (com espaço, no bloco de
+  trailers, ex. `git commit --trailer "idmp: docs-fix-myrepo-20261022-a1b2c3"`). Marcador no corpo de PR e
+  comentário: `<!--idmp:docs-fix-myrepo-20261022-a1b2c3-->`. Na leitura aceitar também a forma antiga sem
   espaço e keys antigas fora do formato, só para reconhecer artefato já feito; nunca gerar key nova
   fora do formato.
 - **commit** — `git log --format=%H -n1 -F --grep="<key>" origin/<base>..HEAD` (a key vai no
@@ -59,14 +65,14 @@ pula o passo já feito:
   à história alcançável inteira — senão uma key reusada numa branch mergeada-e-deletada ainda seria
   alcançável de `HEAD` e daria falso-positivo, pulando um commit legítimo. O `-F` (fixed-string)
   casa a key **literalmente** (`.*` não casa qualquer marcador), mas casa substring (a key
-  `docs-fix-myrepo-20261022` acharia também `docs-fix-myrepo-20261022-b`); por isso confirmar a linha de trailer exata `^idmp: ?<key>$`. Se já existe nesse range para esta
+  `docs-fix-myrepo-20261022-a1b2c3` acharia também `docs-fix-myrepo-20261022-a1b2c3-b`); por isso confirmar a linha de trailer exata `^idmp: ?<key>$`. Se já existe nesse range para esta
   `<key>`, **não** recommita.
-- **PR** — `gh pr list --head <branch> --state all --json number,body,state` e **só reusa** o número
-  se o corpo carregar o marcador `<!--idmp:<key>-->` **desta** key (ou o head OID casar o atual);
+- **PR** — `gh pr list --head <branch> --state all --json number,body,state,headRefOid` e **só reusa** o número
+  se o corpo carregar o marcador `<!--idmp:<key>-->` **desta** key (ou o `headRefOid` casar o SHA atual);
   **nunca** reusa só por casar o nome de branch — a branch determinística `agent/<owner>-<theme>` é
   reciclada, e `--state all` traz PRs já MERGED/CLOSED de ciclos passados; reusar um deles abriria o
   comentário/merge no PR errado. Também buscar a key em PRs de **qualquer** branch e estado:
-  `gh pr list --state all --search "idmp:docs-fix-myrepo-20261022 in:body"`. Achou **MERGED** → no-op; achou
+  `gh pr list --state all --search "idmp:docs-fix-myrepo-20261022-a1b2c3 in:body"`. Achou **MERGED** → no-op; achou
   **CLOSED** sem merge → não reabrir nem recriar em silêncio (`STOP-HITL` ou key nova por pedido
   explícito); achou **OPEN** → reusar. Sem match do marcador → abre PR novo.
 - **comentário de review** — procura o marcador `<!--idmp:<key>-->` nos comentários antes de postar;

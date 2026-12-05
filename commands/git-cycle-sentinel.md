@@ -98,7 +98,7 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
 ## Exemplos
 
 ```
-/git-cycle-sentinel --scope "src/**" --theme fix-login          # ciclo completo, async, repo atual
+/git-cycle-sentinel --scope "src/**" --theme fix-login          # ciclo completo, síncrono e local, repo atual
 /git-cycle-sentinel --scope "docs/x.md" --theme docs --dry-run  # preflight + classifica repo + plano (não muta)
 /git-cycle-sentinel --merge-engine merge-queue --theme feat-y   # força a GitHub Merge Queue como motor
 ```

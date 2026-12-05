@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "39d13afbb687202f49a0dd4094926cf062be554bb83ba05ba8c88daeda134958"
+  body_sha256: "9cf39e362a03203926d81f1209eb0b5358ac366b17dac1b80b5086504b9921fb"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -124,6 +124,11 @@ credencial próprias) clona no ambiente de execução, cria a branch, commita, e
 **coordenador** sem credencial própria verifica, decide pelo conector e pede ao executor o que
 mutar; ninguém faz checkout nas máquinas do usuário. O dono pode escolher o executor, dentro da tabela.
 
+**Executor e custo.** Lançar um executor de nuvem (ou qualquer agente pago, agendado ou em segundo
+plano) é **custo** e, portanto, HUMAN_DOMAIN: só com ordem explícita do dono, que nomeia o executor
+e o orçamento. Sem essa ordem, o ciclo roda **local e síncrono**, na sessão que o chamou, e a
+linha de status declara `executor: local`. Nenhum default desta skill lança agente nem gasta.
+
 | Ação | Coordenador (sem credencial própria) | Executor de código | Humano dono |
 |---|---|---|---|
 | Ler o portão (rulesets, proteção clássica, automações) | sim (conector) | sim | sim |
@@ -131,7 +136,8 @@ mutar; ninguém faz checkout nas máquinas do usuário. O dono pode escolher o e
 | Checkout nas máquinas do usuário | não | não | só ele |
 | Branch, commit e push da branch do ciclo | não (pede ao executor) | sim | sim |
 | Abrir PR | não (pede ao executor) | sim | sim |
-| Update branch (respeitando histórico linear) | sim (conector) | sim | sim |
+| Update branch por merge (não reescreve; proibido com histórico linear) | sim (conector) | sim | sim |
+| Update branch por rebase (reescreve a branch) | não (pede ao executor) | só na branch que criou | sim |
 | Force-push `--force-with-lease` na branch própria | não | só na branch que criou | sim |
 | Comentário de status no PR (rotina, sem aprovação humana; sem segredo, PII nem nome privado), label `do-not-merge`, fechar o PR do ciclo | sim | sim | sim |
 | Aprovar PR | não | só se for aprovador capacitado e não for o autor | sim |
@@ -149,9 +155,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 | `--scope <glob...>` | *(obrigatório p/ stage)* | Arquivos a st* (scoped-add; **nunca** `git add -A` cego). |
 | `--theme <slug>` | — | Tema do branch `agent/<dono>-<theme>`. |
 | `--owner <id>` | git user | Dono do worktree/branch. |
-| `--async` | `true` | Dispara o ciclo e retorna a linha de status; `false` = síncrono (debug). |
+| `--async` | `false` | Síncrono e local por padrão. `true` dispara o ciclo em segundo plano e retorna a linha de status; só com executor e orçamento autorizados pelo dono (ver "Executor e custo"). |
 | `--merge-engine` | `auto` | `merge-queue` (GitHub MQ) · `mergify` · `hierarchical` · `auto` (detecta). |
-| `--idempotency-key` | `<theme>-<repo>-<AAAAMMDD>` (data da 1ª invocação; minúsculas, `[a-z0-9-]`, ≤ 64) | Re-entrega não duplica commit/PR/comentário. A key é **persistida** no 1º artefato e relida nos reruns — ver §A7 em `references/mecanica.md`. |
+| `--idempotency-key` | `<theme>-<repo>-<AAAAMMDD>-<6 hex>` (data e sufixo aleatório gerados na 1ª invocação, para que um ciclo novo com o mesmo tema no mesmo dia não colida com um já mesclado; minúsculas, `[a-z0-9-]`, ≤ 64) | Re-entrega não duplica commit/PR/comentário. A key é **persistida** no 1º artefato e relida nos reruns — ver §A7 em `references/mecanica.md`. |
 | `--dry-run` | `false` | Roda preflight + classifica o repo + imprime o plano; **não** muta nada. |
 | `--json` | off | Emite o envelope de máquina (§ Machine output) em vez de prosa. |
 
@@ -203,7 +209,7 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   ignore depois).
 
 ### Fase 2 — worktree
-- **ENFORCE** — **Raiz Git ≠ worktree de agente**: raiz no branch padrão verificado, sem WIP, sem
+- **ENFORCE** — **Raiz Git ≠ worktree de agente** (estado esperado da raiz, que o agente nunca altera; raiz fora disso segue o item "raiz fora da default" abaixo, sem recusar o ciclo): raiz no branch padrão verificado, sem WIP, sem
   `switch/checkout/reset/stash/clean/rebase` de agente.
 - **ENFORCE** — **Preflight fail-closed** antes de mutar (`rev-parse`, `status -sb`,
   `worktree list --porcelain`, `ls-remote --symref`); raiz suja/lock/dono incerto → só leitura.
@@ -212,7 +218,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   `switch/checkout/reset/stash/clean`), e não tocar worktrees alheias. O trabalho segue numa
   worktree **nova** criada a partir de `origin/<default>` (`git worktree add -b
   agent/<owner>-<theme> <path> origin/<default>`, depois de um `fetch` que só atualiza refs
-  remotas). Mudanças não commitadas ou commits só locais na raiz são preservados e registrados
+  remotas). Em retry (mesma key persistida), se a branch ou a worktree já existe, reusar:
+  `git worktree add <path> agent/<owner>-<theme>` sem `-b`, ou a worktree já registrada; `-b` só
+  para branch nova. Mudanças não commitadas ou commits só locais na raiz são preservados e registrados
   na linha de status, nunca descartados. Origin que não deriva `owner/repo` (ex. caminho local)
   → `STOP-ERROR` (§A6 em `references/mecanica.md`).
 - **ENFORCE · repo-aware** — **hooks em clone novo, no preflight** (antes de qualquer commit): se
@@ -317,6 +325,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   segunda conta do mesmo dono (segunda identidade) para cumprir a exigência de aprovação. Contas de
   outro domínio ou organização não aprovam nem atuam no repo (não revisam, não empurram, não
   mesclam). Sem revisor legítimo disponível → `STOP-HITL`.
+  Fonte da elegibilidade: `contas_proibidas` dos overlays (logins, `org:` e `email:`) e a API do
+  provedor (membros públicos da org, e-mail da conta e dos commits). Consulta ilegível ou incompleta
+  = **desconhecido**: sem merge autônomo (`STOP-HITL`), nunca lida como elegível.
 - **ENFORCE** — **contas proibidas**: a sentinela usa a união das `contas_proibidas` dos overlays
   (a do domínio fica **fora do repositório**, no catálogo privado do operador). Nenhuma conta dessa lista é usada,
   pedida como reviewer, posta em allowlist (bypass, merge, deploy), em `CODEOWNERS` ou em listas de
@@ -386,8 +397,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   "consertar" removendo worktree/stash alheio.
 - **ENFORCE · repo-aware** — respeitar `core.hooksPath` existente; **nunca `--no-verify`** num repo
   com pre-commit ativo.
-- **ENFORCE** — **processos**: a sentinela registra o PID e a porta de cada processo que ela mesma
-  iniciou e só encerra por esse PID ou pela própria porta. **Nunca** `pkill`, `killall`, nem `kill`
+- **ENFORCE** — **processos**: a sentinela registra o PID, o início e o comando de cada processo que
+  ela mesma iniciou e só encerra por esse PID registrado; a porta serve só para conferir que o PID
+  ainda é o mesmo processo (início e comando), nunca como chave de encerramento. **Nunca** `pkill`, `killall`, nem `kill`
   por nome ou por padrão.
 - **APPLY** — workflow `ship`: delega a `ship`/`pr`/`sync-to-git`.
 
@@ -395,9 +407,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 Esta skill é o **pai único**: regras e fluxo vivem só aqui. Não há skill filha nem fork por
 domínio. Cada repo ou domínio declara **só as diferenças**, como dados, num overlay.
 
-- **Onde fica o overlay do repo**: numa seção `## git-cycle` do `AGENTS.md` que já existe; sem
-  ela, no `CONTRIBUTING.md`; só sem nenhum dos dois, em `.github/git-cycle.md`. Um único bloco
-  YAML dentro da seção. Overlay em mais de um lugar = contradição (vale o mais restritivo, chave a
+- **Onde fica o overlay do repo**: numa seção `## git-cycle` do `AGENTS.md`, do `CONTRIBUTING.md`
+  ou em `.github/git-cycle.md`. Os três lugares são **sempre lidos** (o que conta é a seção, não a
+  existência do arquivo). Um único bloco YAML dentro da seção. Overlay em mais de um lugar = contradição (vale o mais restritivo, chave a
   chave, e a lacuna é registrada).
 - **Onde fica o overlay do domínio**: no catálogo privado do operador, fora do repo (mapeia
   `owner/repo` ou `owner/*` para um domínio). O texto do upstream só traz exemplos fictícios.
@@ -407,7 +419,9 @@ domínio. Cada repo ou domínio declara **só as diferenças**, como dados, num 
   `overlay_suspect_keys`: `STOP-HITL` **só no portão de merge**; o rotineiro segue. A comparação
   ignora maiúsculas e casa **por token**, não por substring (separadores: não alfanuméricos; `--` e
   `=valor` opcionais). Tokens: `admin`, `bypass`, `force`, `dismiss`, `skip`, `allow`, `no verify`,
-  `auto approve` e equivalentes no idioma do repo (ex. `pular`, `auto aprovar`).
+  `auto approve` e equivalentes no idioma do repo (ex. `pular`, `auto aprovar`). Nomes e valores do
+  **esquema fechado** abaixo (ex. `force_push`, `proibido`, `branch_propria`, `update_branch`) não
+  são tokens de afrouxamento: a varredura só vale para chaves desconhecidas e valores livres.
   Toda forma de admin ou bypass (`[admin]`, `--ADMIN`, `ALLOW_ADMIN`) → `STOP-HITL` no merge.
 
 | Chave | Tipo | Mescla |
@@ -420,6 +434,11 @@ domínio. Cada repo ou domínio declara **só as diferenças**, como dados, num 
 | `conteudo_proibido` | lista de categorias (`pii`, `segredos`, `dados-de-outro-dominio`, …) ou regex | união |
 | `estrategia_merge` | `{metodo: squash\|merge\|rebase\|fila, update_branch: rebase\|merge\|nenhum, force_push: branch_propria\|proibido}` | o específico vence, se for igual ou mais restritivo; `metodo` precisa ser permitido pela API |
 
+- **Ordem de restrição** (para "igual ou mais restritivo"): `classe_dominio`: `outra_soberania` >
+  `cliente` > `comunitario` > `privado`; `force_push`: `proibido` > `branch_propria`;
+  `update_branch`: `nenhum` > `merge`/`rebase` (incomparáveis entre si); `metodo`: incomparáveis.
+  Valores incomparáveis entre camadas = contradição: vale o da camada de baixo e `STOP-HITL` no
+  merge, nunca escolha livre do executor.
 - **Precedência chave a chave**: overlay do repo > overlay do domínio > pai. O específico vence,
   dentro do piso; subchave ausente (ex. em `estrategia_merge`) vem da camada de baixo.
 - **Aperta, nunca afrouxa**: remover item de uma lista de outra camada, pôr conta proibida em
@@ -462,7 +481,10 @@ Fonte ausente, ilegível ou conflitante: vale o **mais restritivo**, e a lacuna 
 - **para em `STOP-HITL`**: merge sem aprovador válido do registro nem do dono humano; conta proibida no pedido ou no
   portão; overlay rejeitado (parcialmente); chave suspeita de afrouxamento (só no portão de merge);
   classe de domínio em contradição; portão desconhecido;
-- **para antes do commit**: conteúdo proibido no diff (dado proibido não entra nem em branch).
+- **para antes do commit**: conteúdo proibido no diff (dado proibido não entra nem em branch); e
+  fonte **ilegível** (não só ausente) que possa conter restrição de conteúdo ou de ator
+  (`SECURITY.md`, `CODEOWNERS`, hooks, overlay do repo ou do domínio): sem commit nem push até a
+  fonte ser lida ou o dono decidir. Fonte apenas ausente não trava o rotineiro.
 
 ## Recursos compartilhados na máquina (cache, worktrees, log)
 Vários agentes na mesma máquina compartilham, sob uma **raiz única** (`$GIT_CYCLE_SENTINEL_HOME`,
@@ -503,7 +525,7 @@ guardrail em software, com diagnóstico de uma linha. Tabela por fase em `refere
 ```json
 {"repo":"<owner/name>","gate":"strong|weak|unknown","gate_sources":{"ruleset":"present|absent|unknown","classic":"present|absent|unknown"},
  "required_checks":["<nome>"],"actor_can_bypass":"true|false|unknown","extra_rules":["conversation_resolution","linear_history","signatures"],"merge_automations":[{"name":"<nome>","trigger":"<gatilho>","respects_label":"true|false|unknown"}],"model":"gitflow|trunk","phase":"stage|worktree|pr-cycle|merge|boy-scout|done",
- "signed":true,"merge_engine":"merge-queue|mergify|hierarchical","pr":123,"idempotency_key":"docs-fix-myrepo-20261022","skill_version":"0.2.0","body_sha256":"<sha do corpo>",
+ "signed":true,"merge_engine":"merge-queue|mergify|hierarchical","pr":123,"idempotency_key":"docs-fix-myrepo-20261022-a1b2c3","skill_version":"0.2.0","body_sha256":"<sha do corpo>",
  "domain_class":"cliente|comunitario|privado|outra_soberania|restritivo","governance_sources":[{"path":"<fonte>","sha":"<blob>","state":"present|absent|unknown"}],
  "overlays":{"repo":"<sha|absent>","domain":"<sha|absent>"},"overlay_ignored_keys":["<chave>"],"overlay_suspect_keys":["<chave>"],"overlay_rejected":{"motivo":"<texto>","ignorado":["<chave>"],"mantido":["<chave>"]}|null,"governance_gaps":["<lacuna>"],"cache":"hit|miss|stale",
  "verdict":"CYCLED|PR_OPEN|BLOCKED|DEFER","status_line":"<uma linha>","stop_marker":"STOP-DONE|STOP-HITL|STOP-ERROR|CONTINUE","_agent_feedback":"<hints>"}

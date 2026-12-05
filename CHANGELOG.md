@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Merge só com `--match-head-commit`, checks verdes e zero threads abertas; a linha de status cita o SHA do head e o do merge.
 - Force-push nunca na branch default; em branch, só na própria e com `--force-with-lease`.
 - Harness só por assinatura, sem chave de API cobrada por uso.
-- Processos encerrados só pelo próprio PID ou pela porta.
+- Processos encerrados só pelo PID registrado; a porta só confere a identidade do processo.
+- Sem gasto por padrão: `--async` vem `false` (local e síncrono); lançar executor de nuvem ou agente pago/agendado é custo (HUMAN_DOMAIN) e exige ordem explícita do dono com executor e orçamento.
+- Update-branch por rebase só na branch que o executor criou; fonte de governança ilegível com restrição de conteúdo ou ator bloqueia commit e push; ordem de restrição definida para as chaves do overlay; key de idempotência com sufixo aleatório.
 - Portão classificado pela garantia efetiva (proteção clássica de branch equivale a ruleset).
 - Nota sobre harness com agente de nuvem: o agente de nuvem cria a branch, commita, empurra e abre o PR; o coordenador verifica, decide e mescla, e delega as correções.
 - Portão lido pela união da proteção clássica com os rulesets; 403 ou erro conta como desconhecido e bloqueia o merge autônomo; classificação por PR obrigatório, checks e se o ator consegue contornar.
