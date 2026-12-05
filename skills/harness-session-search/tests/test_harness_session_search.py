@@ -461,6 +461,15 @@ class TestRecords(unittest.TestCase):
         out = hss.dedupe([self.rec("agent-1", "p1"), self.rec("agent-1", "p2"), self.rec("agent-1", "p1")])
         self.assertEqual(sorted((r["parent_session"], r["tags"]) for r in out), [("p1", ["copies:2"]), ("p2", [])])
 
+    def test_dedupe_keeps_live_link_from_an_older_copy(self):
+        new, old = self.rec("s1"), self.rec("s1")
+        new["last_ts"], old["last_ts"], old["_live"] = "2026-11-02T00:00:00Z", "2026-11-01T00:00:00Z", {"pid": 7}
+        out = hss.dedupe([old, new])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["last_ts"], "2026-11-02T00:00:00Z")  # newest copy wins
+        self.assertEqual(out[0]["_live"], {"pid": 7})                 # live link from any copy is kept
+        self.assertEqual(out[0]["tags"], ["copies:2"])
+
     def test_unsafe_session_id_suppresses_resume(self):
         for sid in ("demo; echo injected", "-rf", "$(id)", "a" * 200, "gh" + "p_" + "Ab1" * 8):
             with self.subTest(sid=sid):
@@ -565,3 +574,40 @@ class TestLiveness(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFalseNegatives(unittest.TestCase):
+    """Parecer C on #632: Unicode/JSON spellings, kiro keys, and 0 results reported as unknown."""
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def ctx(self, terms, ignore_case=False, harness="t"):
+        return hss.Ctx(self.tmp, terms, ignore_case, None, 1 << 30, time.monotonic() + 30, None, hss.Stat(harness))
+
+    def test_ignore_case_folds_non_ascii_literal_and_escaped(self):
+        c = self.ctx(["CAFÉ"], ignore_case=True)
+        for buf in ("say café now".encode("utf-8"), b'{"t":"say caf\\u00e9 now"}', "Café".encode("utf-8")):
+            with self.subTest(buf=buf):
+                self.assertIsNotNone(hss.scan_buffer(buf, c))
+
+    def test_kiro_cli_key_is_searched(self):
+        import sqlite3
+        d = os.path.join(self.tmp, "Library", "Application Support", "kiro-cli")
+        os.makedirs(d)
+        con = sqlite3.connect(os.path.join(d, "data.sqlite3"))
+        con.execute("CREATE TABLE conversations_v2 (key TEXT, value TEXT)")
+        con.execute("INSERT INTO conversations_v2 VALUES (?, ?)", ("/work/wt-needle", '{"m":"unrelated"}'))
+        con.commit(); con.close()
+        recs = hss.adapter_kiro_cli(self.ctx(["wt-needle"], harness="kiro-cli"))
+        self.assertEqual([r["cwd"] for r in recs], ["/work/wt-needle"])
+
+    def test_zero_results_is_reported_unknown_even_with_no_stats(self):
+        env = dict(os.environ, HOME=self.tmp)
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        p = subprocess.run([sys.executable, SCRIPT, "nothing-matches-this", "--harness", "claude-code",
+                            "--no-procs", "--no-stats"], capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(p.returncode, 1)
+        verdicts = [json.loads(l) for l in p.stderr.splitlines() if l.startswith('{"stat": "verdict"') or '"verdict"' in l]
+        self.assertEqual([v["result"] for v in verdicts], ["unknown"], p.stderr)
+

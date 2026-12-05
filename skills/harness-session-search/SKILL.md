@@ -117,6 +117,15 @@ counts nowhere.
 
 Exit codes: `0` at least one match · `1` no match · `2` usage or setup error.
 
+**0 results = unknown, never "free".** Exit `1` means this search found nothing, not that nobody
+uses the term: a store can be unreadable or time out, and a spelling can still be missed (JSON
+escapes are covered for the literal term and, with `-i`, for its lower/upper/casefold forms, but
+not every mixed-case or normalization variant). On no match the tool writes a
+`{"stat":"verdict","result":"unknown"}` line to stderr, after the per-harness stat lines, even
+with `--no-stats`. Before removing a
+worktree or branch, treat 0 results as unknown and confirm by another route (process table,
+`git worktree list`, asking the owner).
+
 ## Tests
 
 `python3 -m unittest discover -s skills/harness-session-search/tests -v`: synthetic omp, Claude

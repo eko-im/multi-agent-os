@@ -435,9 +435,13 @@ class Ctx:
     def __post_init__(self) -> None:
         for t in self.terms:
             tb = t.encode("utf-8")
-            # stores are JSON: a quote, backslash, control or non-ASCII character may be stored escaped
-            forms = [tb] + [f for f in dict.fromkeys(json.dumps(t, ensure_ascii=a)[1:-1].encode("utf-8")
-                                                     for a in (False, True)) if f != tb]
+            # stores are JSON: a quote, backslash, control or non-ASCII character may be stored escaped.
+            # re.I on bytes folds ASCII only, so with --ignore-case the lower/upper/casefold spellings of
+            # the term are searched too (each literal and JSON-escaped), e.g. CAFÉ also finds café/caf\u00e9.
+            variants = dict.fromkeys([t, t.lower(), t.upper(), t.casefold()] if self.ignore_case else [t])
+            forms = [tb] + [f for f in dict.fromkeys(v.encode("utf-8") if a is None
+                                                     else json.dumps(v, ensure_ascii=a)[1:-1].encode("utf-8")
+                                                     for v in variants for a in (None, False, True)) if f != tb]
             rx = None
             if self.ignore_case or len(forms) > 1:
                 rx = re.compile(b"|".join(re.escape(f) for f in forms), re.I if self.ignore_case else 0)
@@ -643,7 +647,9 @@ def sqlite_ro(path: str, ctx: Ctx) -> Optional[sqlite3.Connection]:
             ctx.stat.note("sqlite -wal without -shm: opened immutable, uncheckpointed WAL data not read")
     for suffix in suffixes:
         try:
-            con = sqlite3.connect(uri + suffix, uri=True, timeout=5, check_same_thread=False)
+            # the busy wait is bounded by the harness deadline, not a fixed 5 s
+            wait = max(0.0, min(5.0, ctx.deadline - time.monotonic()))
+            con = sqlite3.connect(uri + suffix, uri=True, timeout=wait, check_same_thread=False)
             con.text_factory = lambda b: b.decode("utf-8", "replace")
             con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         except sqlite3.Error:
@@ -1308,12 +1314,15 @@ def adapter_kiro_cli(ctx: Ctx) -> List[dict]:
             extra = ", conversation_id, created_at, updated_at" if {"conversation_id", "created_at", "updated_at"} <= cols \
                 else ", NULL, NULL, NULL"
             args = [f.lower() if ctx.ignore_case else f for t in ctx.terms for f in ctx.forms[t]]
-            where = " OR ".join(["instr(%s, ?) > 0" % ("lower(value)" if ctx.ignore_case else "value")] * len(args))
+            # the key is the conversation's working directory: search it as well as the value
+            cols_sql = ("lower(key)", "lower(value)") if ctx.ignore_case else ("key", "value")
+            where = " OR ".join("instr(%s, ?) > 0" % c for _ in args for c in cols_sql)
             for key, value, conv, created, updated in con.execute(
-                    "SELECT key, value%s FROM %s WHERE %s" % (extra, table, where), args):
+                    "SELECT key, value%s FROM %s WHERE %s" % (extra, table, where),
+                    [x for x in args for _ in cols_sql]):
                 if ctx.old((updated or 0) / 1000 if updated else None):
                     continue
-                hit = scan_buffer((value or "").encode("utf-8", "replace"), ctx)
+                hit = scan_buffer(((key or "") + "\n" + (value or "")).encode("utf-8", "replace"), ctx)
                 if not hit:
                     continue
                 if not conv:
@@ -1605,6 +1614,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             if s.harness == stats[-1].harness and len(results) > a.max_results:
                 line["notes"] = s.notes + ["output truncated to --max-results=%d of %d" % (a.max_results, len(results))]
             sys.stderr.write(dumps(line) + "\n")
+    if not results:
+        # 0 results is UNKNOWN, never "free": a store can be unreadable, timed out or hold a spelling
+        # this search does not cover. Always emitted last (even with --no-stats) so a caller cannot read
+        # exit 1 as proof of absence before removing a worktree or branch.
+        sys.stderr.write(dumps({"stat": "verdict", "result": "unknown",
+                                "note": "no match found; absence is not proven (see per-harness stat lines)"}) + "\n")
     return 0 if results else 1
 
 
