@@ -44,10 +44,20 @@ rc="$(printf '%s' '{"tool_input":{"command":"git commit -m x"}}' | MAOS_SELFHEAL
 [ -e "$SBX/claude-launched" ] && ok "opt-in relay still dispatches (positive control)" || bad "opt-in relay did not dispatch"
 [ "$rc" = 2 ] && ok "opt-in relay still blocks the git command" || bad "opt-in exit=$rc (want 2)"
 # Proposal only: a governance hook must never hand write/shell tools to the harness.
-if grep -q -- '--allowedTools=Read,Grep,Glob' "$SBX/claude-args" 2>/dev/null \
+if grep -q -- '--allowedTools=Read(//' "$SBX/claude-args" 2>/dev/null \
+   && grep -q -- ',Grep,Glob' "$SBX/claude-args" \
    && ! grep -Eq 'Write|Edit|Bash' "$SBX/claude-args"; then
   ok "opt-in relay is read-only (Read,Grep,Glob; no Write/Edit/Bash)"
 else bad "opt-in relay tool set: $(tr '\n' ' ' < "$SBX/claude-args" 2>/dev/null)"; fi
+# Reads are scoped to the repository of the script under repair, never a bare Read (any path).
+if ! grep -q -- '--allowedTools=Read,' "$SBX/claude-args" && grep -q -- "--allowedTools=Read(//" "$SBX/claude-args" \
+   && grep -q "/\*\*)" "$SBX/claude-args"; then
+  ok "opt-in relay Read is path-scoped (not any path)"
+else bad "Read is not path-scoped: $(tr '\n' ' ' < "$SBX/claude-args" 2>/dev/null)"; fi
+# A harness that can read any path (kiro fs_read, codex read-only sandbox) is not launched.
+printf '#!/usr/bin/env bash\ntouch "%s/kiro-launched"\n' "$SBX" > "$SBX/bin/kiro-cli"; chmod +x "$SBX/bin/kiro-cli"
+printf '%s' '{"tool_input":{"command":"git commit -m x"}}' | MAOS_SELFHEAL=1 MAOS_AI_HARNESS=kiro-cli PATH="$SBX/bin:$PATH" TMPDIR="$SBX" bash "$GATE" >/dev/null 2>&1
+[ ! -e "$SBX/kiro-launched" ] && ok "harness without a path-scoped read is not launched" || bad "unscoped harness launched"
 ls "$SBX"/worktree-gate.heal.*.proposal.md >/dev/null 2>&1 \
   && ok "harness answer saved to a proposal file" || bad "no proposal file written"
 _pf="$(ls "$SBX"/worktree-gate.heal.*.proposal.md 2>/dev/null | head -1)"

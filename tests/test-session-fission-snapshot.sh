@@ -77,13 +77,27 @@ cache_case() {
   out="$(GL_STUB_MODE=clean PATH="$SBX/bin:$PATH" bash "$SNAPSHOT" "$t" "$dir")"
   n="$(find "$dir" -name '*.manifest.yaml' | wc -l | tr -d ' ')"
   case "$out" in
-    *'"idempotent":true'*'"gitleaks":"cached"'*)
+    *'"idempotent":true'*'"cached":true'*'"gitleaks":"clean"'*)
       if [ "$n" = 2 ]; then echo "  PASS cache: completed scan reused (2 manifests)"; PASS=$((PASS+1))
       else echo "  FAIL cache: want 2 manifests, got $n"; FAIL=$((FAIL+1)); fi ;;
     *) echo "  FAIL cache: completed scan not reused ($out)"; FAIL=$((FAIL+1)) ;;
   esac
 }
 cache_case
+
+# A reused snapshot whose recorded scan had findings must still say "findings", never a bare "cached".
+cache_findings_case() {
+  local dir="$SBX/out-cachef" t="$SBX/t-cachef.jsonl" out
+  printf '{"n":1,"mode":"cachef"}\n' > "$t"
+  GL_STUB_MODE=findings PATH="$SBX/bin:$PATH" bash "$SNAPSHOT" "$t" "$dir" >/dev/null
+  out="$(GL_STUB_MODE=clean PATH="$SBX/bin:$PATH" bash "$SNAPSHOT" "$t" "$dir")"
+  case "$out" in
+    *'"idempotent":true'*'"cached":true'*'"gitleaks":"findings"'*)
+      echo "  PASS cache: reused snapshot keeps its findings state"; PASS=$((PASS+1)) ;;
+    *) echo "  FAIL cache: reuse hid the findings state ($out)"; FAIL=$((FAIL+1)) ;;
+  esac
+}
+cache_findings_case
 
 echo "session-fission snapshot: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

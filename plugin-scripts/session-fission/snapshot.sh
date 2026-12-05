@@ -81,8 +81,10 @@ if [ -n "$EXISTING" ]; then
   # Mirror the cache-miss envelope's key set (gitleaks + sanitized_utc) so callers
   # parse a stable schema regardless of cache hit/miss; values come from the manifest.
   EX_UTC="$(sed -n 's/^sanitized_utc: "\(.*\)"$/\1/p' "$EXISTING" | head -1)"
-  printf '{"status":"ok","idempotent":true,"snapshot_path":"%s","manifest_path":"%s","source_sha256":"%s","gitleaks":"cached","sanitized_utc":"%s","note":"identical SHA already snapshotted — reused"}\n' \
-    "$(json_escape "$SNAP")" "$(json_escape "$EXISTING")" "$SHA" "$(json_escape "$EX_UTC")"
+  # The recorded scan state is returned as is (clean | findings): a reuse must never turn a
+  # non-clean snapshot into a bare "cached". `cached` is a separate flag.
+  printf '{"status":"ok","idempotent":true,"cached":true,"snapshot_path":"%s","manifest_path":"%s","source_sha256":"%s","gitleaks":"%s","sanitized_utc":"%s","note":"identical SHA already snapshotted — reused"}\n' \
+    "$(json_escape "$SNAP")" "$(json_escape "$EXISTING")" "$SHA" "$_gl" "$(json_escape "$EX_UTC")"
   exit 0
 fi
 

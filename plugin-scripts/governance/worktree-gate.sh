@@ -79,17 +79,30 @@ AI_HARNESS_ORDER_DEFAULT="kiro-cli claude codex"
 
 harness_available() { command -v "$1" >/dev/null 2>&1; }
 
+heal_scope() {
+  # The repository that contains this script (its git top level), else the script's own directory.
+  local d top
+  d="$(cd "$(dirname "${SELF_PATH:-$0}")" 2>/dev/null && pwd -P)" || return 1
+  top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  [[ -n "$top" && -d "$top" ]] && printf '%s' "$top" || printf '%s' "$d"
+}
+
 run_harness() {
   # $1 = harness name, $2 = prompt file, $3 = proposal file. PROPOSAL ONLY: each
   # harness runs with READ-ONLY tools (the verified propose tier of
   # docs/self-heal-relay.md), prompt on stdin, answer saved to the proposal file
   # (never to stdout, which carries the hook's JSON-RPC verdict). No fallback to a
   # broader tool set; a harness without a verified read-only mode is not run.
-  local h="$1" pf="$2" out="$3"
+  # Reads are limited to the SCOPE (the repository that holds the script under repair), not any
+  # path: the run log is untrusted data and could steer a harness at files outside it. Only a
+  # harness with a verified PATH-SCOPED read rule runs; one that can read anywhere is not launched.
+  local h="$1" pf="$2" out="$3" scope
+  scope="$(heal_scope)" || { echo "    cannot resolve the read scope; not launched" >&2; return 127; }
   case "$h" in
-    kiro-cli) kiro-cli chat --no-interactive --trust-tools=fs_read < "$pf" > "$out" ;;
-    claude)   claude -p --allowedTools=Read,Grep,Glob < "$pf" > "$out" ;;
-    codex)    codex exec --skip-git-repo-check --sandbox read-only - < "$pf" > "$out" ;;
+    claude)   ( cd "$scope" && claude -p "--allowedTools=Read(//${scope#/}/**),Grep,Glob" < "$pf" > "$out" ) ;;
+    kiro-cli|codex)
+              echo "    $h has no verified path-scoped read mode (fs_read / read-only sandbox read any path); not launched" >&2
+              return 127 ;;
     *)        echo "    $h has no verified read-only mode; not launched" >&2; return 127 ;;
   esac
 }
@@ -186,7 +199,8 @@ self_heal() {
     echo '```'
     echo
     echo "## Task"
-    echo "PROPOSAL ONLY: you have read-only tools. Do NOT edit, write or run anything."
+    echo "PROPOSAL ONLY: you have read-only tools, limited to the repository that holds the script"
+    echo "(\`$(heal_scope)\`). Do NOT read outside it, and do NOT edit, write or run anything."
     echo "Root-cause the fault and PROPOSE a minimal fix to \`$SELF_PATH\` as a unified"
     echo "diff for a human to review. The fix must not weaken the gate's block semantics:"
     echo "exit 2 must remain an intentional BLOCK, exit 0 an allow, and the hook's stdout"
