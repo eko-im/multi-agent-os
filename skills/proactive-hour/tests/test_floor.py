@@ -130,3 +130,10 @@ class FloorRound8(unittest.TestCase):
         pad = "lorem ipsum dolor sit amet " * 6
         for t in (f"merge this {pad} into main", f"rotate {pad} the api keys", f"pay {pad} the invoice"):
             self.assertEqual(cls(item("x", title=t))[0], "C", t[:20])
+
+    def test_remote_qualified_release_and_pseudorefs_refused_head_words_pass(self):
+        for b in ("origin/release/1.0", "origin/hotfix-x", "upstream/release-2", "AUTO_MERGE",
+                  "MERGE_HEAD", "origin/HEAD"):
+            self.assertEqual(cls(item("x", target={"repo": "a/b", "branch": b}))[0], "C", b)
+        for b in ("fix/overhead", "feat/ahead", "chore/bulkhead", "docs/release-notes"):
+            self.assertEqual(cls(item("x", target={"repo": "a/b", "branch": b}))[0], "A", b)

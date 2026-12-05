@@ -679,11 +679,12 @@ def floor_gate(item: dict, engine=None, today=None) -> str | None:
             return f"operator floor: branch {target['branch']!r} is not a plain branch name"
         bare = re.sub(r"^refs/(heads/|remotes/[^/]+/)?", "", branch)
         last = bare.rsplit("/", 1)[-1]
-        # `@` and any *HEAD name are git's own pointers (`git push origin @` pushes the
-        # current branch); a remote-qualified trunk (`origin/main`) is still the trunk.
-        if (TRUNK.match(bare) or branch == "@" or re.fullmatch(r"[A-Z_]*HEAD", last, re.I)
-                or re.fullmatch(r"main|master|trunk|develop|dev|prod|production|gh-pages|stable|live|default",
-                                last, re.I) and "/" in bare and bare.split("/", 1)[0] in _REMOTES):
+        head, _, rest = bare.partition("/")
+        unqualified = rest if rest and head in _REMOTES else bare
+        # `@`, `head` and all-caps pseudorefs (HEAD, FETCH_HEAD, AUTO_MERGE...) are git's own
+        # pointers; a remote-qualified trunk (`origin/main`, `origin/release/1`) is the trunk.
+        if (TRUNK.match(bare) or TRUNK.match(unqualified) or branch == "@"
+                or last.lower() == "head" or re.fullmatch(r"[A-Z][A-Z_]*", last)):
             return f"operator floor: branch {target['branch']!r} is a trunk/release branch"
     if action == "label" and MERGE_LABELS.search(str(item.get("label", "")) + " " + raw):
         return "operator floor: label may trigger a merge or release bot"
