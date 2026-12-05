@@ -61,7 +61,7 @@ FULL_EVERY_HOURS = 3
 FULL_SLACK_SECONDS = 300  # a cron tick may fire a little early; the overdue test tolerates it
 MAX_PICKS = 3
 ENFORCE_EXEC_POLICY = True  # tests may switch it off in-process; the CLI cannot
-ALLOWED_EXECUTABLES = frozenset({"gh", "git", "acli", "jq", "ls", "stat"})  # read-only tools, bare names
+ALLOWED_EXECUTABLES = frozenset({"gh", "git", "acli", "ls", "stat"})  # read-only tools, bare names; no jq (it reads env and files)
 COMPASS_INTERPRETERS = frozenset({"python3", "python"})
 COMPASS_SCRIPT = "work-compass-aggregate.py"
 GH_READ = frozenset({("pr", "list"), ("pr", "view"), ("pr", "status"), ("pr", "checks"),
@@ -73,9 +73,12 @@ GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv", "--upload-pack", "--re
                    "--open-files-in-pager", "-O")  # flags that write a file or run an executable
 GIT_BRANCH_FLAGS = frozenset({"--list", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
                               "--no-color", "--color=never"})  # `git branch` mutates with -d/-D/-m/-c: list flags only
-GH_DENY_FLAGS = frozenset({"--web", "-w"})
-ACLI_WRITE_VERBS = frozenset({"create", "edit", "delete", "transition", "assign", "comment", "link",
-                              "clone", "archive", "add", "remove", "update", "move"})
+GH_DENY_EXACT = frozenset({"-w", "-t"})  # -w opens a browser; -t on `auth status` prints the token
+GH_DENY_PREFIX = ("--web", "--show-token")  # any form, including --web=true and --show-token=1
+ACLI_READ = frozenset({
+    ("jira", "workitem", "search"), ("jira", "workitem", "view"),
+    ("jira", "project", "list"), ("jira", "project", "view"),
+})  # read-only prefixes; version flags are handled separately
 
 
 class UsageError(Exception):
@@ -130,7 +133,9 @@ def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
     if exe not in ALLOWED_EXECUTABLES:
         raise bad
     verb = tuple(argv[1:3])
-    if exe == "gh" and (verb not in GH_READ or GH_DENY_FLAGS & set(argv[1:])):
+    if exe == "gh" and (verb not in GH_READ or any(
+            a in GH_DENY_EXACT or a.split("=", 1)[0] in GH_DENY_EXACT
+            or any(a.startswith(p) for p in GH_DENY_PREFIX) for a in argv[1:])):
         raise bad
     if exe == "git":
         if not (argv[1:2] and (argv[1] in GIT_READ or argv[1] == "branch" or verb in GIT_READ_PAIRS)) \
@@ -143,8 +148,7 @@ def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
             # `-l` is refused: on git < 2.20 it means --create-reflog
             if not set(flags) <= GIT_BRANCH_FLAGS or (operands and "--list" not in flags):
                 raise bad
-    if exe == "acli" and (argv[1:2] not in (["jira"], ["--version"], ["version"])
-                          or ACLI_WRITE_VERBS & {a.lower() for a in argv[2:]}):
+    if exe == "acli" and argv[1:2] not in (["--version"], ["version"]) and tuple(argv[1:4]) not in ACLI_READ:
         raise bad
 
 
@@ -227,6 +231,7 @@ def _run(argv: list[str], timeout: int, env: dict | None = None) -> tuple[str, i
 _ID_CHARS = re.compile(r"[A-Za-z0-9._:/#@+-]+")
 MAX_ID_LEN = 48
 MAX_ID_WORDS = 3  # words of 4+ letters: `pr:owner/repo#12` and `branch:feat/x-y` pass, a sentence does not
+MAX_ID_RUN = 20  # longest continuous letter run: concatenated imperatives become h:
 _STASH_ID = re.compile(r"stash:stash@\{[0-9]{1,4}\}")  # work-compass routes stashes by this exact id
 
 
@@ -237,7 +242,8 @@ def safe_id(value) -> str:
     if _STASH_ID.fullmatch(text):
         return text
     if (len(text) <= MAX_ID_LEN and _ID_CHARS.fullmatch(text)
-            and len(re.findall(r"[A-Za-z]{4,}", text)) <= MAX_ID_WORDS):
+            and len(re.findall(r"[A-Za-z]{4,}", text)) <= MAX_ID_WORDS
+            and all(len(run) <= MAX_ID_RUN for run in re.findall(r"[A-Za-z]+", text))):
         return text
     return "h:" + _sha(text.encode())[:12]
 
