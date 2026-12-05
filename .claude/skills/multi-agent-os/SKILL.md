@@ -31,7 +31,8 @@ vendor skills into the plugin marketplace.
 # Portable (many harnesses)
 npx skills add ekson73/multi-agent-os -g -a '*' -y
 
-# Claude
+# Claude (template: replace OWNER with the marketplace repository's owner; no public
+# marketplace is published yet, so use the portable command above until one is)
 # /plugin marketplace add OWNER/plugin-marketplace
 # /plugin install maos@plugin-marketplace
 

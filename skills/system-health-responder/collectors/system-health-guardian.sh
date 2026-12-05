@@ -286,7 +286,16 @@ TOP_MEM_COMM="$(echo "$TOP_MEM_LINE" | cut -d'|' -f3)"; TOP_MEM_PCT="$(echo "$TO
 # ── DISK (delegate acting to disk-guardian; here we only REPORT the data volume) ──
 DISK_FREE_GB="$(df -g /System/Volumes/Data 2>/dev/null | awk 'NR==2{print $4}')"; DISK_FREE_GB="${DISK_FREE_GB:-999}"
 DISK_ST="$(st_lo "$DISK_FREE_GB" "$DISK_FREE_WARN_GB" "$DISK_FREE_CRIT_GB")"
-DG_LIVE="absent"; [ -f "$HOME/Library/LaunchAgents/com.example.disk-health-guardian.plist" ] && DG_LIVE="delegated"
+# Label is installation-specific: DISK_GUARDIAN_PLIST names it; otherwise any
+# LaunchAgent whose label ends in ".disk-health-guardian" counts (keeps legacy installs detected).
+DG_LIVE="absent"
+if [ -n "${DISK_GUARDIAN_PLIST:-}" ]; then
+  [ -f "$DISK_GUARDIAN_PLIST" ] && DG_LIVE="delegated"
+else
+  for _dg in "$HOME"/Library/LaunchAgents/*.disk-health-guardian.plist; do
+    [ -f "$_dg" ] && { DG_LIVE="delegated"; break; }
+  done
+fi
 
 # ── SECURITY (status flags — never a value) ───────────────────────────────────
 SIP="$(csrutil status 2>/dev/null | grep -qi enabled && echo enabled || echo disabled)"

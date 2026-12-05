@@ -9,8 +9,13 @@ PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
 bad() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }
 
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-cd "$T" && git init -q . && mkdir -p .github/name-hygiene docs fixtures
+# -e is not used on purpose (cases capture rc=$?), so setup failures abort explicitly: an empty T
+# would make `cd ""` stay in the caller's directory and overwrite its config files.
+T="$(mktemp -d)" || exit 1
+[ -n "$T" ] && [ -d "$T" ] || exit 1
+trap 'rm -rf "$T"' EXIT
+cd "$T" || exit 1
+git init -q . && mkdir -p .github/name-hygiene docs fixtures || exit 1
 
 SALT="test-salt"
 h() { printf '%s' "$SALT$1" | sha256sum | cut -d' ' -f1; }
@@ -98,6 +103,13 @@ fi
 printf '%s\n' '{"allow":[{"id":"future","paths":["*"],"reason":"temporary placeholder","expires":"2099-01-01","tracking":"TRACKING-PLACEHOLDER"}]}' > .github/name-hygiene/allow.json
 quiet="$(python3 "$CHECK" --root "$T" --report-only --paths docs/clean.md 2>/dev/null || true)"
 [ "$(printf '%s' "$quiet" | grep -c 'expired on')" = 0 ] && ok "unexpired allow rule is silent" || bad "unexpired rule warned"
+
+# A binary file's NAME is still scanned (the content is skipped, the path is not).
+printf '{"allow": []}\n' > .github/name-hygiene/allow.json   # no allow rule may hide the case
+printf 'bin\0ary' > docs/zorblax-blob.dat; git add -A
+bout="$(python3 "$CHECK" --root "$T" --json --paths docs/zorblax-blob.dat 2>/dev/null)"
+bn="$(printf '%s' "$bout" | python3 -c "import json,sys; print(sum(1 for f in json.load(sys.stdin)['findings'] if f['detector']=='d1'))" 2>/dev/null || echo err)"
+[ "$bn" = 1 ] && ok "binary file name scanned" || bad "binary file name scanned (got $bn)"
 
 echo "test-name-hygiene: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -226,10 +226,11 @@ def scan(root, files, salt, deny, rules, self_paths):
                 blob = fh.read(TEXT_LIMIT)
         except OSError:
             continue
+        name_text = path  # file names leak too, binary or not: the name is always scanned
         if b"\0" in blob[:8000] or blob.startswith(b"%PDF"):
-            continue
-        name_text = path  # file names leak too
-        lines = [name_text] + blob.decode("utf-8", "replace").split("\n")
+            lines = [name_text]
+        else:
+            lines = [name_text] + blob.decode("utf-8", "replace").split("\n")
         for lineno, line in enumerate(lines):
             hits = []
             # regex escapes such as \bname\b would glue a letter to the name

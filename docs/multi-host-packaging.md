@@ -27,7 +27,7 @@ Requires each `SKILL.md` to have YAML `name` + `description` (see `scripts/valid
 ### Native
 | Host | Command |
 |---|---|
-| Claude | `/plugin marketplace add OWNER/plugin-marketplace` then `/plugin install maos@plugin-marketplace` |
+| Claude | **Template** (no public marketplace yet; replace `OWNER`): `/plugin marketplace add OWNER/plugin-marketplace` then `/plugin install maos@plugin-marketplace`. Until a marketplace is published, use the portable skills CLI. |
 | Pi | `pi install git:github.com/ekson73/multi-agent-os@main` |
 | OpenCode | copy/curl `packaging/opencode-maos/index.js` → `~/.config/opencode/plugins/maos.js` **and/or** skills CLI |
 

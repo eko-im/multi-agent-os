@@ -48,41 +48,67 @@
       "paths": [
         "CHANGELOG.md"
       ],
-      "reason": "Historical CHANGELOG entries are a record of the past and are not rewritten; new entries follow the hygiene rule (reviewed in PR)."
+      "reason": "Historical CHANGELOG entries are a record of the past and are not rewritten; new entries follow the hygiene rule (reviewed in PR). Name detectors only: e-mail, CPF, CNPJ, home-path and ssh-alias still scan the CHANGELOG.",
+      "detectors": [
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d6",
+        "d7",
+        "d8",
+        "d9",
+        "d10"
+      ]
     },
     {
       "id": "sentinel-pr-515",
-      "expires": "2026-11-30",
-      "tracking": "TRACKING-PLACEHOLDER",
+      "expires": "2026-12-31",
+      "tracking": "#515",
       "paths": [
         "skills/git-cycle-sentinel/*",
         "commands/git-cycle-sentinel.md"
       ],
-      "reason": "temporary: files owned by the open git-cycle-sentinel PR #515, which applies the same substitution map. Remove after it merges."
-    },
-    {
-      "id": "pii-pr-pending",
-      "expires": "2026-11-30",
-      "tracking": "TRACKING-PLACEHOLDER",
-      "paths": [
-        "skills/transcript-corrector/*",
-        "docs/feature-request-session-api.md"
-      ],
-      "reason": "temporary: handled by the separate privacy PR (third-party data and personal contact). Remove after it merges."
+      "reason": "temporary: files owned by the open git-cycle-sentinel PR #515, which applies the same substitution map. Name detectors only. Remove after it merges.",
+      "detectors": [
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d6",
+        "d7",
+        "d8",
+        "d9",
+        "d10"
+      ]
     },
     {
       "id": "signed-wacli-fixture",
-      "expires": "2026-11-30",
-      "tracking": "TRACKING-PLACEHOLDER",
+      "expires": "2026-12-31",
+      "tracking": "#519 (follow-up: regenerate the fixture with synthetic accounts)",
       "paths": [
         "agents/fixtures/wacli-*-almanac/*"
       ],
-      "reason": "temporary: integrity-hashed fixture (manifest digests and embedded identity hashes); editing it breaks verification. Regenerate with synthetic accounts, then remove this rule."
+      "reason": "temporary: integrity-hashed fixture (manifest digests and embedded identity hashes); editing it breaks verification. Regenerate with synthetic accounts, then remove this rule.",
+      "detectors": [
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d6",
+        "d7",
+        "d8",
+        "d9",
+        "d10"
+      ]
     },
     {
       "id": "signed-wacli-fixture-refs",
-      "expires": "2026-11-30",
-      "tracking": "TRACKING-PLACEHOLDER",
+      "expires": "2026-12-31",
+      "tracking": "#519 (follow-up: regenerate the fixture with synthetic accounts)",
       "paths": [
         "*"
       ],
@@ -112,8 +138,8 @@
       "detectors": [
         "email"
       ],
-      "context": "@bmadcode\\.com",
-      "reason": "Public support/role address of a third-party open-source project cited in market research; not personal data of a private individual."
+      "context": "{T}(?<=@bmadcode\\.com)",
+      "reason": "Public support/role address of a third-party open-source project cited in market research; not personal data of a private individual. The context binds the exemption to the matched address itself (it must end in that domain), not to the line."
     },
     {
       "id": "self-test-fixtures",
