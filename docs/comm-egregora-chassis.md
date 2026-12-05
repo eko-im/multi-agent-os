@@ -18,13 +18,13 @@ related_program: comm-egregoræ (session 2026-09-10 wacli-initiative continuatio
 
 | Canal | Superfície viva | Papel |
 |---|---|---|
-| WhatsApp | `wacli` (pessoal, whatsmeow/linked-devices, sync+search local) · `waba` (Cloud API oficial, 102 ops, tokens no keyring — business) · Hermes `whatsapp_cloud` (adapter agêntico) · openclaw channel `whatsapp` (Baileys, contas `<pessoal>`/`<business>`) | sync/search=wacli · envio oficial/business=waba+Hermes |
-| Email | `spark` CLI (Google pessoal+work via Spark Desktop; access-levels read/triage/send) · `cc-gmail` (wrapper cc-director, a caracterizar) · skill `use-spark` + `mail-triage-loop` v1.0.2 (SSOTs existentes) | triage/bridge já forjado |
-| Discord | openclaw channel `discord` (qualquer credencial de bot deve ser mantida como referência op:// — **gate de credencial**) | transporte pronto, credencial pendente |
+| WhatsApp | `wacli` (conta não-business, whatsmeow/linked-devices, sync+search local) · `waba` (Cloud API oficial, 102 ops, tokens no keyring — business) · Hermes `whatsapp_cloud` (adapter agêntico) · openclaw channel `whatsapp` (Baileys, contas não-business e business) | sync/search=wacli · envio oficial/business=waba+Hermes |
+| Email | `spark` CLI (contas Google via Spark Desktop; access-levels read/triage/send) · `cc-gmail` (wrapper cc-director, a caracterizar) · skill `use-spark` + `mail-triage-loop` v1.0.2 (SSOTs existentes) | triage/bridge já forjado |
+| Discord | openclaw channel `discord` (qualquer credencial de bot que já tenha ficado em texto puro deve ser rotacionada e depois mantida só como referência op:// — **gate de credencial**) | transporte pronto, credencial pendente |
 | Slack | — (net-new: nenhuma CLI/MCP/canal) | a definir |
 | Telegram | — (net-new) | a definir |
 
-## 2. Taxonomia da família (convenção de nomes → Anima decide cada um)
+## 2. Taxonomia da família (convenção de nomes → o processo de naming decide cada um)
 
 - **`<channel>-messenger`** (skill+agente executor do canal): sabe OPERAR a
   superfície do canal (send/read/search/triage) dentro da action-class matrix.
@@ -139,7 +139,7 @@ protocolo de leases do hub.
 
 WhatsApp (multi-tool + personas) → Email (reuso mail-triage-loop) → Discord
 (=gate de credencial resolvido) → Slack → Telegram → Verification (dogfood
-triple-AAA). Cada forge: Anima (nome) → Forge (skill+command+agente) →
+triple-AAA). Cada forge: naming (nome) → forja (skill+command+agente) →
 smoke test real com superfície viva → PR/commit conforme escopo.
 
 ## 9. Operator-proxy — red-team (chassis §5 policy, adversarially challenged)
@@ -289,7 +289,7 @@ Applied to the comm-egregoræ program in this turn:
 |---|---|---|
 | WhatsApp | `openclaw/openclaw@whatsapp` + (deep) `wacli-concierge` (multi-agent-os PR #418) | The `whatsapp-messenger` skeleton for surface routing when `openclaw/openclaw@whatsapp` does not cover a needed path |
 | Email | `openclaw/gog` (Gmail) + `himalaya +msgraph` (M365), `odyssey4me/agent-skills@gmail` as fallback, + `use-spark` (already) + `mail-triage-loop` (already) — per the reuse-vs-gap matrix | The `email-messenger` skeleton for spark vs cc-gmail routing |
-| Discord | `letta-ai/skills@discord` (matrix candidate; ratification pending) | `discord-messenger` skeleton blocked until matrix ratification and the credential gate (op:// reference) pass |
+| Discord | `letta-ai/skills@discord` (matrix candidate; ratification pending) | `discord-messenger` skeleton blocked until matrix ratification and the credential gate (rotate any credential ever stored in plaintext, then hold it as an op:// reference) pass |
 | Slack | `AceDataCloud/Skills@slack` (matrix candidate; ratification pending) | `slack-messenger` skeleton blocked until selection and AAIF evidence are ratified |
 | Telegram | `sanjay3290/ai-skills@telegram` (matrix candidate; ratification pending) | `telegram-messenger` skeleton blocked until selection and AAIF evidence are ratified |
 

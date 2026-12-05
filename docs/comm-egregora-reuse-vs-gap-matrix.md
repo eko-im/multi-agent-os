@@ -43,12 +43,12 @@ and must finish before ratification/adoption; this edit does not ratify a verdic
 | **WhatsApp — vendor-neutral wrapper** | **REUSE-as-fallback** | `membranedev/application-skills` (`skills/whatsapp` + 23 vendor siblings) | WA bundle §3.4: 24-SKILL breadth is unique; maintenance signal YELLOW (last commit 2026-04-28, 1 contributor). License risk: API SPDX null but inline `license: MIT` per SKILL.md frontmatter |
 | **WhatsApp — personal via `whatsapp-web.js` (idanbeck)** | **DROP** | — | WA bundle §3.5: Claude-Code-only install path, `allowed-tools: Bash, Read` AAIF-incompatible for other hosts, puppeteer `--no-sandbox`, unofficial library breaks on WA UI changes |
 | **Slack-only candidate (paymog)** | **DROP (wrong surface)** | — | WA bundle §3.6: `search/code?q=whatsapp+repo:paymog/slack-cli` returned 0 hits |
-| **Email — Gmail/M365/Outlook (operator's actual surface)** | **REUSE** | `openclaw/gog` (Google Workspace 17 surfaces incl. Gmail) + `himalaya +msgraph` (M365) + operator's local `spark` for personal send access | Email bundle §1: gog v0.23.0 (Apache-2.0, 17 surfaces); himalaya v2.0.0 +msgraph (Apache-2.0); spark v1.3.1 already live with Gmail personal + M365 (operator work-account, redacted) (send access) |
+| **Email — Gmail/M365/Outlook (operator's actual surface)** | **REUSE** | `openclaw/gog` (Google Workspace 17 surfaces incl. Gmail) + `himalaya +msgraph` (M365) + operator's local `spark` for send access | Email bundle §1: gog v0.23.0 (Apache-2.0, 17 surfaces); himalaya v2.0.0 +msgraph (Apache-2.0); spark v1.3.1 already live with Gmail + M365 accounts (send access) |
 | **Email — IMAP/SMTP vendor-neutral (163/QQ/126/YEAH/188)** | **DEFER (license/permission missing)** | `boomsystel-code/openclaw-workspace/skills/imap-smtp-email` | Email bundle: widest provider matrix; **NO upstream LICENSE file (404)** + 7mo stale → reject reuse by default until an applicable license or written permission is recorded; operator acceptance, attribution and provenance caveats grant no reuse rights |
 | **Email — outlook.com personal via Graph API** | **GAP-WRAPPER (deferred)** | — | Email bundle §3.4: himalaya msgraph is M365/Enterprise-only; outlook.com personal requires a separate path |
-| **Email — multi-vendor OAuth vault in one binary** | **GAP-WRAPPER (deferred)** | — | Email bundle §3.4: cc-gmail currently Setup-needed for Vek account; cross-client threading same |
+| **Email — multi-vendor OAuth vault in one binary** | **GAP-WRAPPER (deferred)** | — | Email bundle §3.4: cc-gmail still needs setup for an additional operator account; cross-client threading same |
 | **Slack** | **REUSE** | `AceDataCloud/Skills@slack` (bot-API, Apache-2.0, AAIF frontmatter tested) | SDT bundle §5 reuse-seed: Apache-2.0; bot-API scope (matches operator's bot use case); full frontmatter read |
-| **Discord** | **REUSE-WITH-BLOCKER** | `letta-ai/skills@discord` (stdlib-only Python, bot-API, spec-compatible) | SDT bundle §5 reuse-seed — **BLOCKED** by a credential-hygiene gate: any Discord bot credential must be held as an op:// reference (never in a config file) before any openclaw/discord reuse path is wired |
+| **Discord** | **REUSE-WITH-BLOCKER** | `letta-ai/skills@discord` (stdlib-only Python, bot-API, spec-compatible) | SDT bundle §5 reuse-seed — **BLOCKED** by a credential-hygiene gate: any Discord bot credential that was ever stored in plaintext must be rotated, then held only as an op:// reference (never in a config file), before any openclaw/discord reuse path is wired |
 | **Telegram** | **REUSE** | `sanjay3290/ai-skills@telegram` (bash+curl+jq, Apache-2.0, AAIF frontmatter tested) | SDT bundle §5 reuse-seed: pure bash + curl + jq — no install beyond a bot token; AAIF-tested frontmatter; secondary investigation target `himself65/finance-skills@telegram-reader` (1.6K installs, highest signal) pending |
 
 ## 2. Anti-theater audit — what we did NOT claim
@@ -74,7 +74,7 @@ or written permission is recorded. None execute without operator sign-off:
 5. **Treat `sickn33/agentic-awesome-skills/skills/outlook-automation` as a non-candidate** (Rube MCP / Composio route bypasses native himalaya for no operator benefit — Email bundle §6.5).
 6. **Defer the 3 GAP items** (Outlook.com personal via Graph, cross-client threading, multi-vendor OAuth vault in one binary) to a follow-up sprint — no candidate covers them today, and forking now without a real prototype is YAGNI (Email bundle §6.6).
 7. **License review before any fork lands**: BeautyFree (GPL-3.0 — copyleft, do not mix with multi-agent-os MIT/Apache), refly-ai (license null — request clarification), skillhq (license null — request clarification) — SDT bundle §6.5.
-8. **Discord credential gate** remains an additional blocker after the evidence/ratification gates: the bot credential must be held as an op:// reference before wiring any Discord reuse path. Until all gates pass, Discord routes stay DOWNGRADED to HITL.
+8. **Discord credential gate** remains an additional blocker after the evidence/ratification gates: rotate any bot credential that was ever stored in plaintext, then hold it only as an op:// reference, before wiring any Discord reuse path. Until all gates pass, Discord routes stay DOWNGRADED to HITL.
 
 ## 4. Cost–benefit (honest, observed vs estimated)
 
@@ -84,7 +84,7 @@ or written permission is recorded. None execute without operator sign-off:
 | AAIF spec-conformance verified at the frontmatter level for 4 seeds | **OBSERVED** | raw SKILL.md reads (5 cells in AAIF matrix) |
 | Forks needed | **0** | DRY-first research holds across all 5 channels |
 | Gap-wrappers needed | **3 (Outlook.com personal, cross-client threading, multi-vendor OAuth vault)** | Email bundle §3.4 |
-| Maintenance burden if we adopt any fork | **ESTIMATED 2–4 h/week** | operator-personal estimate from prior comm-egregoræ sessions |
+| Maintenance burden if we adopt any fork | **ESTIMATED 2–4 h/week** | operator estimate from prior comm-egregoræ sessions |
 | Cost to install + adopt the REUSE seeds | **ESTIMATED ~30 min one-shot** (gog/himalaya/AceDataCloud/letta-ai/sanjay3290 + openclaw already installed) | inferred from `which` outputs this round |
 
 ## 5. What this matrix does NOT claim
@@ -102,7 +102,7 @@ ratification, adoption and forge commands.
 
 After that gate passes and ratifications 1–8 are accepted:
 - **install only the ratified, eligible REUSE seeds** (chassis §11 consumes this matrix),
-- **clear the Discord credential gate** (op:// reference; unblocks the Discord reuse path),
+- **clear the Discord credential gate** (rotate any credential ever stored in plaintext, then hold it as an op:// reference; unblocks the Discord reuse path),
 - **keep the IMAP/SMTP candidate DEFERRED** until license/written permission is recorded,
 - **defer the 3 GAP items** to a follow-up sprint (no fabrication under YAGNI).
 - **ADR-comm-egregora-program-2026-09-12 D1** (reuse-first vs fork) closes as RESOLVED.
