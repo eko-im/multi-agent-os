@@ -62,8 +62,10 @@ pula o passo já feito:
   comentário: `<!--idmp:docs-fix-myrepo-20261022-a1b2c3-->`. Na leitura aceitar também a forma antiga sem
   espaço e keys antigas fora do formato, só para reconhecer artefato já feito; nunca gerar key nova
   fora do formato.
-- **commit** — `git log --format=%H -n1 -F --grep="<key>" origin/<base>..HEAD` (a key vai no
-  trailer do commit), confirmando a linha com `git interpret-trailers --parse`; **escopado ao range não-mergeado da branch** (`origin/<base>..HEAD`), **nunca**
+- **commit** — `git log --format=%H -F --grep="<key>" origin/<base>..HEAD` (a key vai no
+  trailer do commit), **sem `-n1`**: examinar **todos** os commits que casam e confirmar cada um com
+  `git interpret-trailers --parse`; só para quando um deles tiver o trailer exato (um casamento de
+  substring mais recente não esconde o commit legítimo mais antigo); **escopado ao range não-mergeado da branch** (`origin/<base>..HEAD`), **nunca**
   à história alcançável inteira — senão uma key reusada numa branch mergeada-e-deletada ainda seria
   alcançável de `HEAD` e daria falso-positivo, pulando um commit legítimo. O `-F` (fixed-string)
   casa a key **literalmente** (`.*` não casa qualquer marcador), mas casa substring (a key
@@ -95,7 +97,7 @@ pula o passo já feito:
 estado git é estável entre reruns assíncronos: `headSha` muda ao commitar, e `baseSha` muda porque a
 própria Fase 4 faz `fetch`+`rebase origin/<base>` (A2), então `origin/<base>` avança entre a 1ª
 entrega e o retry. Logo a regra primária é **persistir** a key: a 1ª invocação deriva um seed
-(`<theme>-<repo>-<AAAAMMDD>` da 1ª invocação; o antigo `hash(repo + theme + baseSha)` segue aceito
+(`<theme>-<repo>-<AAAAMMDD>-<6 hex>` da 1ª invocação; o antigo `hash(repo + theme + baseSha)` segue aceito
 como key explícita), **grava** essa key no trailer do commit e no corpo
 do PR (`<!--idmp:<key>-->`), e **todo rerun relê a key persistida** desses artefatos em vez de
 re-derivar. Só quando ainda não há nenhum artefato (a verdadeira 1ª vez) o seed é usado.
@@ -116,8 +118,11 @@ linha ainda existe, e o filtro por head passa a mostrar como novos achados que j
 
 - **Fonte primária (GraphQL)**: `reviewThreads` do PR, com `isResolved` e `isOutdated` de cada
   thread; achado aberto = thread com `isResolved=false`. Exemplo:
-  `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved isOutdated path comments(first:1){nodes{databaseId author{login}}}}}}}}' -F o=<owner> -F r=<repo> -F n=<n>`
-  (paginar com `pageInfo` quando houver mais de 100).
+  `gh api graphql --hostname "$apihost" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved isOutdated path comments(first:1){nodes{databaseId author{login}}}}}}}}' -F o=<owner> -F r=<repo> -F n=<n>`
+  (paginar com `pageInfo` quando houver mais de 100). **`--hostname "$apihost"` é o host de API que
+  a A6 verificou para o destino** (a mesma variável da sonda `gh api --hostname`): sem ele, com
+  `--repo` apontando para GitHub Enterprise, a consulta iria ao `github.com` e leria as threads de um
+  repo homônimo (ou nenhuma). Host não verificado → threads **desconhecidas**, sem merge autônomo.
 - **Sem GraphQL** (erro, 403, sem escopo ou provedor sem a consulta): o estado das threads é
   **desconhecido**, e o merge autônomo fica proibido (`STOP-HITL`), como todo portão desconhecido
   (piso, item 4). O REST (`pulls/<n>/comments`) com `position: null` ou `outdated: true` serve só

@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "337724101b8b0b06a2508b4ac74f622cc6ac6d3d86480f3dce4c5d3fd4e27b9b"
+  body_sha256: "2b96caecf1f6db72f961c408563c1a62dee8d536b413d71e769291fbae6e8cae"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -53,8 +53,9 @@ metadata:
   troca de versão no meio de uma fase** (arquivo mudou → termina a fase, registra os dois shas e
   aplica a nova a partir da fase seguinte).
 - `metadata.body_sha256` = sha256 do **corpo** (tudo depois da linha que fecha o frontmatter; não
-  circular): `awk 'c>=2{print} /^---$/{c++}' SKILL.md | sha256sum`. Quem edita recalcula; quem usa
-  confere antes de rodar (divergência = "corpo alterado").
+  circular): `awk 'c>=2{print} /^---$/{c++}' SKILL.md | sha256sum`, **rodado na pasta que contém o
+  `SKILL.md`** (a cópia do repo e a instalada têm caminhos diferentes; use o `SKILL.md` que será
+  lido). Quem edita recalcula; quem usa confere antes de rodar (divergência = "corpo alterado").
 - `metadata.piso_sha256` = sha256 da seção "Piso inviolável" inteira (sem o cabeçalho, até o
   próximo de nível igual ou maior): `awk '!f&&/^#+ Piso inviolável/{f=index($0," ");next}
   f&&/^#+ /&&index($0," ")<=f{exit} f' SKILL.md | sha256sum`; cópia do piso noutra instalação dá o
@@ -107,6 +108,8 @@ Estas regras valem em todo repo e em todo domínio. Um overlay pode apertá-las,
 ## When to use / not use
 - **Use**: o agente terminou os arquivos e quer o ciclo-git inteiro (stage → worktree → commit
   assinado → push → PR → merge → boy-scout) fora do contexto dele, adaptado ao portão de cada repo.
+- **Provedor**: GitHub e GitHub Enterprise (`gh`, API, GraphQL). Outro provedor → `STOP-HITL` antes
+  de mutar (a leitura do portão e as operações de PR/merge desta skill são específicas do GitHub).
 - **Não use**: commit único trivial e reversível feito inline; quem quer pular a leitura do portão
   (a sentinela sempre lê); offload da **tarefa inteira** para VM remota.
 
@@ -221,20 +224,42 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   remotas). Em retry (mesma key persistida), se a branch ou a worktree já existe, reusar:
   `git worktree add <path> agent/<owner>-<theme>` sem `-b`, ou a worktree já registrada; `-b` só
   para branch nova. Mudanças não commitadas ou commits só locais na raiz são preservados e registrados
-  na linha de status, nunca descartados. Origin que não deriva `owner/repo` (ex. caminho local)
+  na linha de status, nunca descartados.
+  **Base e escopo da worktree**: a base é a default **do remoto de publicação** (o destino que a A6
+  verificou, que pode ser o `pushurl` e diferir do remoto de fetch): `fetch` dele para uma ref
+  remota própria e worktree criada **dessa** ref, nunca da base de fetch, para a branch publicada
+  não carregar commits que o destino não conhece. Os commits do **escopo pedido** que só existem
+  localmente (na raiz ou numa branch local) entram na branch nova por `cherry-pick` dos SHAs
+  listados no escopo (ou a worktree parte do tip local quando o escopo é a branch inteira e ela
+  deriva da base de publicação); SHA fora do escopo nunca entra, e escopo ambíguo → `STOP-HITL`.
+  Arquivos não commitados do escopo entram pelo stage escopado, dentro da worktree. Antes do push,
+  `git log <base-de-publicação>..HEAD` lista exatamente os commits do escopo. Origin que não deriva `owner/repo` (ex. caminho local)
   → `STOP-ERROR` (§A6 em `references/mecanica.md`).
-- **ENFORCE · repo-aware** — **hooks em clone novo, no preflight** (antes de qualquer commit): se
-  existe `.githooks/` e `core.hooksPath` não está definido, ativar com `git config core.hooksPath
-  .githooks` (config local do clone); se o repo já usa outro mecanismo (husky, pre-commit, outro
-  hooksPath), respeitar o existente. Sem isso, "respeitar hooks" passaria em branco.
+- **ENFORCE · repo-aware** — **hooks em clone novo, no preflight** (antes de qualquer commit).
+  Hook é **código do repositório** que roda com as permissões do executor: nunca se ativa só porque
+  o diretório existe. Ordem: (1) detectar os mecanismos presentes — `core.hooksPath` já definido
+  (global, de sistema ou local), `.husky/`, `.pre-commit-config.yaml`, `.githooks/`; (2) se houver
+  mais de um sinal ou o sinal for ambíguo, **respeitar o que já está configurado**, não trocar nada
+  e registrar a lacuna em `governance_gaps`; (3) só com `.githooks/` como único sinal e
+  `core.hooksPath` indefinido, ativar com `git config core.hooksPath .githooks` (config local do
+  clone), **e só se** o repo for do operador (dono declarado no registro do operador ou no overlay
+  do repo) e o `.githooks/` lido venha de `origin/<default>`, sem alteração no stage do ciclo; stage
+  que toca hook (`.githooks/`, `.husky/`, `.pre-commit-config.yaml`) → `STOP-HITL`. Repo que não
+  passa nisso fica com `hooks: não-ativados (repo não confiável)` na linha de status, e a sentinela
+  roda só as verificações próprias dela (gitleaks, escopo do stage, nomenclatura da branch), nunca
+  `--no-verify`.
 - **ENFORCE · repo-aware** — **pre-commit explícito antes do commit**: depois do stage, rodar o
-  hook diretamente e só commitar com saída 0 — `"$(git rev-parse --git-path hooks)/pre-commit"`, que
+  hook diretamente (**só quando os hooks passaram na regra de confiança acima**) e só commitar com saída 0 — `"$(git rev-parse --git-path hooks)/pre-commit"`, que
   resolve o `core.hooksPath` ou o padrão `.git/hooks` (ex. `.githooks/pre-commit`), se existir e for executável, `pre-commit run --files <arquivos do stage>` com
   `.pre-commit-config.yaml`, ou `.husky/pre-commit`. O commit roda o hook de novo; conferir as duas
   saídas. Falha → self-heal, nunca contornar. Commit já feito sem hook → rodar no head e registrar,
   sem reescrever o commit só por isso.
 - **ENFORCE** — branch rastreável `agent/<owner>-<theme>` via `git worktree add -b`; nunca
-  `--force` sobre worktree ocupada. Branch existente fora do padrão com PR aberto pelo próprio
+  `--force` sobre worktree ocupada. **Nomenclatura do repo vence o prefixo**: antes do push, ler a
+  regra de nome de branch do destino (hook `pre-push`, ruleset de nomes, `CONTRIBUTING`); se o
+  prefixo `agent/` for recusado (ex. só `feat/`, `fix/`, `chore/`…), usar o tipo aceito mantendo o
+  resto, ex. `chore/agent-<owner>-<theme>`. A prova de "próprio" é o marcador `idmp`, nunca o
+  prefixo; nome que o repo não aceita e que não se adapta → `STOP-ERROR` antes do push. Branch existente fora do padrão com PR aberto pelo próprio
   agente segue sem renomear, com aviso; PR de outro → `STOP-HITL`; renomear só branch sem PR.
   "Próprio" só se prova pelo marcador `idmp` do ciclo no PR e pelo registro do run (login igual não
   basta); na dúvida, `STOP-HITL`. A prova evita acidente, não agente malicioso na mesma conta ou
@@ -278,7 +303,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   mutar): fila de merge, `allow_auto_merge`, Mergify (arquivo ou, sem arquivo, pelos check-runs e
   comentários, com `respects_label: unknown`), apps de aprovação automática, bots de merge e
   workflows que chamem `gh pr merge`, `--auto` ou `gh pr review --approve`. Registrar em
-  `merge_automations` (nome, gatilho, se respeita label/rascunho).
+  `merge_automations` (nome, gatilho, se respeita label/rascunho). Fonte **não validada** (erro de
+  acesso, timeout, arquivo ilegível, lista incompleta) = estado **desconhecido**: `merge_automations`
+  parcial nunca vale como completa e bloqueia o merge autônomo (`STOP-HITL`).
 - **ENFORCE** — **[NÃO MESCLAR] bloqueia de fato**: PR de teste ou marcado abre como **rascunho**,
   recebe a label `do-not-merge` (criar a label, se faltar, é técnico e reversível), sem auto-merge;
   antes de sair e antes de qualquer merge conferir `isDraft=true`, a label e `autoMergeRequest`
@@ -363,8 +390,8 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   todos os checks obrigatórios (pelos nomes lidos nas duas fontes) verdes no `headRefOid` atual ·
   **zero thread de review aberta** (exija o repo ou não; sem GraphQL = desconhecido) · método de merge
   permitido pelo repo (`allow_squash_merge`/`allow_merge_commit`/`allow_rebase_merge`) e compatível
-  com `required_linear_history` · aprovação exigida (o maior número entre a API e
-  `aprovacoes_minimas`) cumprida por aprovadores **do registro de capacitados** (ou pelo dono humano), com `APPROVED` justificado (corpo ou comentário vinculado ao head) no head · nenhum
+  com `required_linear_history` · aprovação exigida (o maior número entre a API, `aprovacoes_minimas` e **1**: piso de um
+  aprovador válido do registro, mesmo que a API exija 0) cumprida por aprovadores **do registro de capacitados** (ou pelo dono humano), com `APPROVED` justificado (corpo ou comentário vinculado ao head) no head · nenhum
   revisor que só comenta contado como aprovação · nenhuma refutação justificada em aberto · nenhum marcador
   [NÃO MESCLAR]/label `do-not-merge` · nenhuma conta proibida detectada no portão. Portão
   **desconhecido** → nunca merge autônomo (o resumo `branches/<b>` não libera).
@@ -375,8 +402,13 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 - **ENFORCE** — **merge amarrado ao head**: `gh pr merge --match-head-commit <SHA_HEAD>` (ou o
   parâmetro `sha` equivalente da API); se o head mudou, o merge falha e o ciclo volta à Fase 3. A
   linha de status cita o **SHA do head** mesclado e o **SHA do commit de merge**. Nunca `--admin`.
-- **MERGE ENGINE** — com Merge Queue (ou `allow_auto_merge=true` + checks obrigatórios de qualquer
-  fonte), **enfileirar** o PR em vez de mesclar à mão. Fallback: `mergify` → `hierarchical-merge`
+- **MERGE ENGINE** — **Merge Queue só existe com regra explícita**: regra `merge_queue` num ruleset
+  efetivo da branch alvo (ou a fila confirmada pela API do provedor). Com ela, **enfileirar** o PR em
+  vez de mesclar à mão. `allow_auto_merge=true` + checks obrigatórios, sem essa regra, é **auto-merge
+  comum** (`gh pr merge --auto --match-head-commit <SHA_HEAD>`), nunca fila. Enfileirar e ligar
+  auto-merge **são merge**: valem as mesmas pré-condições acima (portão desconhecido → nada é
+  enfileirado nem ligado; head preso ao SHA; zero thread; aprovação válida), reavaliadas no head atual,
+  e o auto-merge ligado é desligado se o head mudar. Fallback: `mergify` → `hierarchical-merge`
   (merge no PARENT, só com todos os filhos completos).
 - **APPLY** — colisão só de formatação, sem conflito em `-X theirs`/`-X ours`, com build vermelho
   = artefato **estrutural** → adotar a árvore inteira, nunca hunk a hunk.
@@ -394,8 +426,11 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 ### Fase 5 — boy-scout (cleanup/handoff)
 - **APPLY** — **L3 Boy-Scout + Eisenhower**: pontas soltas SEMPRE triadas (nunca abandonadas);
   ≤3 tickets/ciclo; recursivo entre gerações.
-- **ENFORCE** — cleanup de PR: worktree removido + branch deletado + sync local (fecha DoD §5).
-- **ENFORCE** — raiz sincronizada **só por `--ff-only`** após push (nunca checkout/commit na raiz).
+- **ENFORCE** — cleanup de PR: worktree removido + branch deletado + sync local (fecha DoD §5),
+  **só depois de `state: MERGED` confirmado na fonte**; PR aberto, fechado sem merge ou estado
+  desconhecido → preservar worktree, branch e raiz como estão e registrar o motivo.
+- **ENFORCE** — raiz sincronizada **só por `--ff-only`**, depois do `MERGED` confirmado e do push (nunca
+  checkout/commit na raiz).
 - **ENFORCE** — restauração excepcional da raiz é custódia (só com pedido humano explícito); nunca
   "consertar" removendo worktree/stash alheio.
 - **ENFORCE · repo-aware** — respeitar `core.hooksPath` existente; **nunca `--no-verify`** num repo
@@ -533,6 +568,11 @@ guardrail em software, com diagnóstico de uma linha. Tabela por fase em `refere
  "overlays":{"repo":"<sha|absent>","domain":"<sha|absent>"},"overlay_ignored_keys":["<chave>"],"overlay_suspect_keys":["<chave>"],"overlay_rejected":{"motivo":"<texto>","ignorado":["<chave>"],"mantido":["<chave>"]}|null,"governance_gaps":["<lacuna>"],"cache":"hit|miss|stale",
  "verdict":"CYCLED|PR_OPEN|BLOCKED|DEFER","status_line":"<uma linha>","stop_marker":"STOP-DONE|STOP-HITL|STOP-ERROR|CONTINUE","_agent_feedback":"<hints>"}
 ```
+Campos que ainda não se aplicam à fase (ex. `signed`, `merge_engine`, `pr` num `--dry-run` ou antes do
+PR) saem como `null`, nunca omitidos nem com valor inventado; os de enumeração aceitam também `null`.
+Exemplos mínimos: plano `--dry-run` → `"phase":"pr-cycle","signed":null,"merge_engine":null,"pr":null,
+"stop_marker":"STOP-DONE"` (exit 0); parada por humano → `"verdict":"BLOCKED","stop_marker":"STOP-HITL"`
+com o motivo em `status_line`; erro → `"verdict":"BLOCKED","stop_marker":"STOP-ERROR"`.
 Exit: `0` ciclo completo OU plano emitido (`--dry-run`) · `1` erro · `2` HITL/defer.
 
 ## STOP-marker grammar (contrato compartilhado da família — não re-autorado)

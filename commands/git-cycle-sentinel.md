@@ -26,10 +26,10 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
 | Fase | Ação | Delega a |
 |------|------|----------|
 | **1 STAGE** | scoped-add (nunca `-A` cego) · gitleaks · `status -sb` limpo | `ship`/`pr` · `corpus-git-persistence-discipline` |
-| **2 WORKTREE** | preflight fail-closed · raiz fora da default segue em worktree nova a partir de `origin/<default>` · `.githooks/` com `core.hooksPath` vazio vira config local · pre-commit explícito antes do commit · branch `agent/<owner>-<theme>` | `worktree-policy` · `worktree-gate.sh` · `anti-conflict` |
+| **2 WORKTREE** | preflight fail-closed · raiz fora da default segue em worktree nova a partir da default do remoto de publicação, com os commits do escopo por `cherry-pick` · hooks só em repo do operador e sem alteração no stage (mecanismo existente é respeitado; `.githooks/` não é ativado por presença) · pre-commit explícito antes do commit · branch `agent/<owner>-<theme>` (ou o tipo que o repo aceitar, ex. `chore/agent-...`) | `worktree-policy` · `worktree-gate.sh` · `anti-conflict` |
 | **3 PR-CYCLE** | **une** proteção clássica + rulesets (403 estrito = desconhecido, sem forte-parcial) → classifica (PR · checks · ator contorna) → lê automações que mesclam → commit assinado + trailer `idmp: <theme>-<repo>-<YYYYMMDD>` → PR; [NÃO MESCLAR] abre rascunho com `do-not-merge` | `gh api` · `pr-review-protocol` · `ai-code-review-bots-rotation` · `converge` |
-| **4 MERGE** | update-branch por rebase se histórico linear · merge só com `--match-head-commit` (checks verdes, zero thread, `APPROVED` justificado, sem refutação aberta, sem [NÃO MESCLAR], sem conta proibida; desconhecido bloqueia) → **Merge Queue** / mergify / hierarchical | `hierarchical-merge` · `mergify-*` · `definition-of-well-done` · `converge` |
-| **5 BOY-SCOUT** | remove worktree+branch → `ff-only` sync da raiz → triage Eisenhower | `sync-to-git` · `ship` · `careful` |
+| **4 MERGE** | update-branch por rebase se histórico linear · merge só com `--match-head-commit` (checks verdes, zero thread, `APPROVED` justificado, sem refutação aberta, sem [NÃO MESCLAR], sem conta proibida; desconhecido bloqueia) → **Merge Queue** (só com regra `merge_queue` explícita; senão auto-merge comum, com as mesmas pré-condições) / mergify / hierarchical | `hierarchical-merge` · `mergify-*` · `definition-of-well-done` · `converge` |
+| **5 BOY-SCOUT** | só após `MERGED` confirmado: remove worktree+branch → `ff-only` sync da raiz → triage Eisenhower | `sync-to-git` · `ship` · `careful` |
 
 ## Comportamento (obedece-ou-supre, nunca regride)
 
