@@ -96,9 +96,6 @@ class Floor(unittest.TestCase):
         self.assertGreaterEqual(workable, 53, workable)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class FloorRound8(unittest.TestCase):
     def test_control_characters_cannot_split_verb_and_object(self):
@@ -137,3 +134,7 @@ class FloorRound8(unittest.TestCase):
             self.assertEqual(cls(item("x", target={"repo": "a/b", "branch": b}))[0], "C", b)
         for b in ("fix/overhead", "feat/ahead", "chore/bulkhead", "docs/release-notes"):
             self.assertEqual(cls(item("x", target={"repo": "a/b", "branch": b}))[0], "A", b)
+
+
+if __name__ == "__main__":
+    unittest.main()

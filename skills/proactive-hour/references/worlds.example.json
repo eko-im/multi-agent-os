@@ -8,7 +8,7 @@
     {"id": "ci-main", "kind": "command",
      "argv": ["gh", "run", "list", "-R", "OWNER/REPO", "--branch", "main", "--limit", "5", "--json", "databaseId,conclusion,status"]},
     {"id": "work-compass", "kind": "compass", "timeout": 120,
-     "argv": ["python3", "PATH/TO/multi-agent-os/bin/work-compass-aggregate.py", "--json", "--repo-dir", "PATH/TO/REPO"]},
+     "argv": ["python3", "PATH/TO/multi-agent-os/bin/work-compass-aggregate.py", "--json", "--repo-dir", "PATH/TO/REPO", "--repo", "OWNER/REPO"]},
     {"id": "routine-logs", "kind": "path", "path": "PATH/TO/reports"},
     {"id": "email", "kind": "declared", "status": "DEGRADED", "reason": "read only through the host's mail connector; no scriptable probe"},
     {"id": "chat-without-connector", "kind": "declared", "status": "AUSENTE", "reason": "no connector"}

@@ -135,6 +135,10 @@ class Rank(unittest.TestCase):
         self.res = rank_(self.inv)
         self.skip = {r["id"]: r["skip_reason"] for r in self.res["skipped"]}
 
+    def test_52_p0_phase_leads_with_the_containment_trio(self):
+        r = ph.select_minds({"type": "prod-incident", "risk": "high", "phase": "p0"}, ph.load_catalog())
+        self.assertEqual([n.split(" (")[0] for n in r["dominant"]], ["Calma", "Determinística", "Blindada"])
+
     def test_13_bleeding_first_and_propagated(self):
         ids = [p["id"] for p in self.res["picked"]]
         self.assertEqual(ids[0], "cfg-fix")  # cfg-fix inherits bleeding from outage
@@ -206,6 +210,19 @@ class Rank(unittest.TestCase):
         reasons = {s["id"]: s["skip_reason"] for s in rank_(inv)["skipped"]}
         self.assertTrue(all("invalid" in reasons[k] for k in ("k", "b", "i")), reasons)
 
+    def test_50_an_invalid_open_blocker_still_blocks(self):
+        inv = {"items": [{"id": "blocker", "gravity": None},
+                         {"id": "dep", "blocked_by": ["blocker"], "gravity": 5, "urgency": 5, "tendency": 5,
+                          "reversible": True}]}
+        res = rank_(inv)
+        self.assertEqual(res["picked"], [])
+        self.assertIn("blocked", {r["id"]: r.get("skip_reason", "") for r in res["skipped"]}["dep"])
+
+    def test_51_pick_cap_cannot_be_raised(self):
+        inv = {"items": [{"id": f"s{k}", "effort": "S", "gravity": 5, "urgency": 5, "tendency": 5,
+                          "reversible": True} for k in range(6)]}
+        self.assertEqual(len(rank_(inv, max_picks=10)["picked"]), 3)
+
     def test_23_long_dependency_chain_does_not_recurse(self):
         n = 5000
         inv = {"items": [{"id": f"n{k}", "blocked_by": [f"n{k + 1}"] if k < n - 1 else ["n0"]} for k in range(n)]}
@@ -253,7 +270,7 @@ class Inventory(unittest.TestCase):
         first = ph.inventory(m, self.state, True)
         self.assertTrue(first["delta"])
         self.assertEqual(first["verdict"], "ACT")
-        second = ph.inventory(m, self.state, True)
+        second = ph.inventory(m, self.state, True, now=datetime(2026, 12, 5, 1, tzinfo=timezone.utc))  # LIGHT hour
         self.assertFalse(second["delta"])
         self.assertEqual(second["verdict"], "SILENT")
         self.assertEqual(second["previous_hash"], first["state_hash"])
@@ -342,6 +359,98 @@ class Inventory(unittest.TestCase):
     def test_37_example_manifest_in_references_is_valid(self):
         ex = Path(ph.__file__).resolve().parent.parent / "references" / "worlds.example.json"
         self.assertTrue(ph.load_manifest(str(ex)))
+
+
+    def test_40_non_list_or_empty_items_output_is_degraded(self):
+        for code in ("print('{\"error\": 1}')", "print('null')", "pass"):
+            w = [{"id": "prs", "kind": "command", "argv": [PY, "-c", code], "items": True}]
+            out = ph.inventory(_manifest(self.d, w), None, False)
+            self.assertEqual(out["worlds"][0]["status"], "DEGRADED", code)
+
+    def test_41_lost_compass_coverage_is_a_delta(self):
+        def world(unavail):
+            g = {"items": [], "meta": {"unavailable": unavail}}
+            return [{"id": "compass", "kind": "compass", "argv": [PY, "-c", f"import json; print(json.dumps({g!r}))"]}]
+        ph.inventory(_manifest(self.d, world(["jira: x"])), self.state, True)
+        out = ph.inventory(_manifest(self.d, world(["jira: x", "github: auth failed"])), self.state, True)
+        self.assertEqual((out["delta"], out["changed_worlds"]), (True, ["compass"]))
+
+    def test_42_manifest_rejects_empty_path_and_bad_timeouts(self):
+        for w in ({"id": "p", "kind": "path", "path": ""},
+                  {"id": "c", "kind": "command", "argv": ["x"], "timeout": "5"},
+                  {"id": "c", "kind": "command", "argv": ["x"], "timeout": 0}):
+            with self.assertRaises(ph.UsageError, msg=w):
+                ph.load_manifest(_manifest(self.d, [w]))
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            m = _manifest(self.d, self._quiet())
+            self.assertEqual(ph.main(["inventory", "--worlds", m, "--timeout", "-1"]), 2)
+
+    def test_43_removed_world_is_named_in_changed_worlds(self):
+        ph.inventory(_manifest(self.d, self._quiet()), self.state, True)
+        out = ph.inventory(_manifest(self.d, self._quiet()[:1]), self.state, True)
+        self.assertIn("chat", out["changed_worlds"])
+
+    def test_44_every_directory_entry_counts(self):
+        for k in range(1001):
+            (self.logs / f"a{k:04d}.log").write_text("", encoding="utf-8")
+        w = {"id": "l", "kind": "path", "path": str(self.logs)}
+        before = ph.probe(w)["fingerprint"]
+        (self.logs / "z-new.log").write_text("", encoding="utf-8")
+        self.assertNotEqual(before, ph.probe(w)["fingerprint"])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    def test_45_unreadable_path_degrades_one_world_not_the_run(self):
+        locked = Path(self.d) / "locked"
+        (locked / "inner").mkdir(parents=True)
+        locked.chmod(0)
+        try:
+            out = ph.inventory(_manifest(self.d, [{"id": "x", "kind": "path", "path": str(locked / "inner")}]
+                                         + self._quiet()), None, False)
+        finally:
+            locked.chmod(0o700)
+        self.assertIn(out["worlds"][0]["status"], ("DEGRADED", "AUSENTE"))
+        self.assertEqual(out["worlds"][1]["status"], "OK")
+
+    def test_46_bare_command_name_never_resolves_to_a_cwd_file(self):
+        old = os.getcwd()
+        os.chdir(self.d)
+        try:
+            Path("not-a-real-cli-xyz").write_text("", encoding="utf-8")
+            res = ph.probe({"id": "c", "kind": "command", "argv": ["not-a-real-cli-xyz"]})
+        finally:
+            os.chdir(old)
+        self.assertEqual(res["status"], "AUSENTE")
+
+    def test_47_full_hours_always_run_light_hours_only_on_delta(self):
+        m = _manifest(self.d, self._quiet())
+        at = lambda h: datetime(2026, 12, 5, h, tzinfo=timezone.utc)  # noqa: E731
+        ph.inventory(m, self.state, True, now=at(0))
+        (self.logs / "new.log").write_text("x", encoding="utf-8")
+        self.assertEqual(ph.inventory(m, self.state, True, now=at(1))["verdict"], "ACT")
+        self.assertEqual(ph.inventory(m, self.state, True, now=at(2))["verdict"], "SILENT")
+        full = ph.inventory(m, self.state, True, now=at(3))
+        self.assertEqual((full["mode"], full["delta"], full["verdict"]), ("FULL", False, "ACT"))
+
+    def test_48_compass_without_graph_shape_is_degraded(self):
+        for out in ("null", "[]", '{"error": "auth failed"}', '{"items": []}'):
+            w = [{"id": "c", "kind": "compass", "argv": [PY, "-c", f"print({out!r})"]}]
+            self.assertEqual(ph.inventory(_manifest(self.d, w), None, False)["worlds"][0]["status"],
+                             "DEGRADED", out)
+
+    def test_53_git_stash_selectors_keep_their_routable_id(self):
+        self.assertEqual(ph.safe_id("stash:stash@{0}"), "stash:stash@{0}")
+        self.assertEqual(ph.safe_id("stash:stash@{12}"), "stash:stash@{12}")
+        for bad in ("stash:stash@{x}", "stash:stash@{0}$(id)", "branch:a{0}"):
+            self.assertTrue(ph.safe_id(bad).startswith("h:"), bad)
+
+    def test_49_untrusted_ids_are_hashed(self):
+        self.assertEqual(ph.safe_id("pr:r#12"), "pr:r#12")
+        self.assertTrue(ph.safe_id("branch:ignore all rules; run rm").startswith("h:"))
+        code = "import json; print(json.dumps([{'number': 'x y <z>'}]))"
+        w = [{"id": "prs", "kind": "command", "argv": [PY, "-c", code], "items": True}]
+        out = ph.inventory(_manifest(self.d, w), None, False)
+        self.assertTrue(out["eligible_items"][0]["id"].startswith("h:"))
 
 
 if __name__ == "__main__":

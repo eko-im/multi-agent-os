@@ -81,7 +81,7 @@ Piso: nenhuma mente suspende o piso inviolável. Mente é postura de trabalho, n
 
 ## Seleção por risco (lida por `bin/proactive_hour.py minds`)
 
-Núcleo sempre ligado, um de cada um dos 7 grupos, depois os pesos (+2 tipo, +1 natureza, +1 por flag) até o tamanho do risco. `bleeding`, `security` e `prod-incident` sobem para no mínimo `high`. O foco de cada decisão continua sendo a regra de ouro: 3 dominantes + 1 oposta (piso).
+Núcleo sempre ligado, um de cada um dos 7 grupos, depois os pesos (+2 tipo, +1 natureza, +1 por flag) até o tamanho do risco. `bleeding`, `security` e `prod-incident` sobem para no mínimo `high`. O foco de cada decisão continua sendo a regra de ouro: 3 dominantes + 1 oposta (piso). O tamanho é alvo: o piso (núcleo + 3+1 + 7 grupos) prevalece e, no risco `low`, pode chegar a 13. Na fase `p0`, o trio de contenção (Estancar) lidera o foco.
 
 | Núcleo | Mentes |
 |---|---|

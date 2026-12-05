@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -40,7 +41,7 @@ SCHEMA = "proactive-hour/inventory@1"
 STATUSES = ("OK", "DEGRADED", "AUSENTE")
 KINDS = ("path", "command", "compass", "declared")
 MAX_ITEMS_PER_WORLD = 50
-MAX_DIR_ENTRIES = 1000
+MAX_TIMEOUT = 600
 DEFAULT_TIMEOUT = 30
 MINDS_FILE = Path(__file__).resolve().parent.parent / "references" / "minds.md"
 PHASES = {"observe": "observar", "orient": "orientar", "decide": "decidir",
@@ -52,6 +53,7 @@ RISKS = ("low", "medium", "high", "critical")
 ELEVATED = ("bleeding", "security", "prod-incident")
 KINDS_OF_WORK = ("fix", "organize", "dedup", "harmonize", "sanitize", "improve", "housekeeping")
 FULL_EVERY_HOURS = 3
+MAX_PICKS = 3
 
 
 class UsageError(Exception):
@@ -84,8 +86,11 @@ def load_manifest(path: str) -> list[dict]:
             argv = w.get("argv")
             if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
                 raise UsageError(f"world {w['id']}: 'argv' must be a non-empty list of strings")
-        if w["kind"] == "path" and not isinstance(w.get("path"), str):
-            raise UsageError(f"world {w['id']}: 'path' required")
+        if w["kind"] == "path" and not (isinstance(w.get("path"), str) and w["path"].strip()):
+            raise UsageError(f"world {w['id']}: non-empty 'path' required")
+        t = w.get("timeout", DEFAULT_TIMEOUT)
+        if isinstance(t, bool) or not isinstance(t, int) or not 1 <= t <= MAX_TIMEOUT:
+            raise UsageError(f"world {w['id']}: 'timeout' must be an integer 1..{MAX_TIMEOUT}")
         if w["kind"] == "declared" and w.get("status") not in STATUSES:
             raise UsageError(f"world {w['id']}: declared 'status' must be one of {STATUSES}")
     return worlds
@@ -93,15 +98,16 @@ def load_manifest(path: str) -> list[dict]:
 
 def _probe_path(w: dict) -> dict:
     p = Path(os.path.expanduser(w["path"]))
-    if not p.exists():
-        return {"status": "AUSENTE", "reason": "path not found", "fingerprint": ""}
     try:
+        if not p.exists():
+            return {"status": "AUSENTE", "reason": "path not found", "fingerprint": ""}
         if p.is_dir():
-            entries = sorted(os.scandir(p), key=lambda e: e.name)[:MAX_DIR_ENTRIES]
             rows = []
-            for e in entries:
-                st = e.stat(follow_symlinks=False)
-                rows.append(f"{e.name}\t{st.st_size}\t{st.st_mtime_ns}")
+            with os.scandir(p) as it:  # every entry counts: a truncated view would hide new files
+                for e in it:
+                    st = e.stat(follow_symlinks=False)
+                    rows.append(f"{e.name}\t{st.st_size}\t{st.st_mtime_ns}")
+            rows.sort()
             return {"status": "OK", "reason": f"{len(rows)} entries",
                     "fingerprint": _sha("\n".join(rows).encode())}
         st = p.stat()
@@ -113,11 +119,12 @@ def _probe_path(w: dict) -> dict:
 
 def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
     """Return (status, rc, stdout, reason). Never raises for a missing or failing tool."""
-    if shutil.which(argv[0]) is None and not Path(argv[0]).exists():
+    path_like = os.sep in argv[0] or (os.altsep or os.sep) in argv[0]
+    if (not path_like and shutil.which(argv[0]) is None) or (path_like and not Path(argv[0]).is_file()):
         return "AUSENTE", -1, b"", f"{argv[0]} not installed"
     try:
         r = subprocess.run(argv, capture_output=True, timeout=timeout, check=False,
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, shell=False)
     except subprocess.TimeoutExpired:
         return "DEGRADED", -1, b"", f"timeout after {timeout}s"
     except OSError as exc:
@@ -127,13 +134,25 @@ def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
     return "OK", 0, r.stdout, "ok"
 
 
+_SAFE_ID = re.compile(r"[A-Za-z0-9._:/#@+-]{1,80}")
+_STASH_ID = re.compile(r"stash:stash@\{[0-9]{1,4}\}")  # work-compass routes stashes by this exact id
+
+
+def safe_id(value) -> str:
+    """Item ids reach an unattended agent: keep only a closed charset, else a hash (never source text)."""
+    text = str(value)
+    if _SAFE_ID.fullmatch(text) or _STASH_ID.fullmatch(text):
+        return text
+    return "h:" + _sha(text.encode())[:12]
+
+
 def _pick_items(world_id: str, rows, id_key: str) -> list[dict]:
     items = []
     if not isinstance(rows, list):
         return items
     for row in rows[:MAX_ITEMS_PER_WORLD]:
         if isinstance(row, dict) and id_key in row:
-            items.append({"world": world_id, "id": str(row[id_key])[:80]})
+            items.append({"world": world_id, "id": safe_id(row[id_key])})
     return items
 
 
@@ -142,9 +161,11 @@ def _probe_command(w: dict, timeout: int) -> dict:
     res = {"status": status, "reason": reason, "fingerprint": _sha(out) if status == "OK" else ""}
     if status == "OK" and w.get("items"):
         try:
-            rows = json.loads(out.decode("utf-8", "replace") or "null")
+            rows = json.loads(out.decode("utf-8", "replace"))
         except ValueError:
             return {**res, "status": "DEGRADED", "reason": "output is not JSON"}
+        if not isinstance(rows, list):  # an error object or null must not look like an empty queue
+            return {**res, "status": "DEGRADED", "reason": "items output is not a JSON list"}
         res["items"] = _pick_items(w["id"], rows, w.get("id_key", "number"))
         res["reason"] = f"{len(res['items'])} items"
     return res
@@ -159,13 +180,17 @@ def _probe_compass(w: dict, timeout: int) -> dict:
         graph = json.loads(out.decode("utf-8", "replace"))
     except ValueError:
         return {"status": "DEGRADED", "reason": "compass output is not JSON", "fingerprint": ""}
-    items = graph.get("items", []) if isinstance(graph, dict) else []
-    meta = graph.get("meta", {}) if isinstance(graph, dict) else {}
-    unavailable = meta.get("unavailable", []) if isinstance(meta, dict) else []
-    stable = sorted(f"{i.get('id')}\t{i.get('status')}\t{','.join(i.get('flags', []))}"
+    ok_shape = (isinstance(graph, dict) and isinstance(graph.get("items"), list)
+                and isinstance(graph.get("meta"), dict) and isinstance(graph["meta"].get("unavailable", []), list))
+    items = graph.get("items") if ok_shape else []
+    unavailable = graph["meta"].get("unavailable", []) if ok_shape else []
+    if not ok_shape:
+        return {"status": "DEGRADED", "reason": "compass output has an unexpected shape", "fingerprint": ""}
+    stable = sorted(f"{i.get('id')}\t{i.get('status')}\t{','.join(map(str, i.get('flags', [])))}"
                     for i in items if isinstance(i, dict))
+    stable += sorted(f"unavailable\t{u}" for u in map(str, unavailable))  # lost coverage is a delta
     flagged = [i for i in items if isinstance(i, dict) and i.get("flags")]
-    picked = [{"world": w["id"], "id": str(i.get("id"))[:80], "flags": [str(f)[:40] for f in i.get("flags", [])]}
+    picked = [{"world": w["id"], "id": safe_id(i.get("id")), "flags": [safe_id(f) for f in i.get("flags", [])]}
               for i in flagged[:MAX_ITEMS_PER_WORLD]]
     return {"status": "DEGRADED" if unavailable else "OK",
             "reason": (f"{len(items)} items, {len(flagged)} flagged"
@@ -224,8 +249,10 @@ def inventory(manifest: str, state_file: str | None, write: bool,
     prev = read_state(state_file)
     prev_fp = prev.get("fingerprints", {}) if isinstance(prev.get("fingerprints"), dict) else {}
     h = state_hash(worlds)
-    changed = sorted(w["id"] for w in worlds
-                     if f"{w['status']}\t{w['fingerprint']}" != prev_fp.get(w["id"]))
+    current = {w["id"] for w in worlds}
+    changed = sorted({w["id"] for w in worlds
+                      if f"{w['status']}\t{w['fingerprint']}" != prev_fp.get(w["id"])}
+                     | (set(prev_fp) - current))  # a world removed from the manifest is a change
     delta = prev.get("state_hash") != h
     eligible = [i for w in worlds for i in w["items"]]
     seen = set(prev.get("item_keys", [])) if isinstance(prev.get("item_keys"), list) else set()
@@ -234,8 +261,9 @@ def inventory(manifest: str, state_file: str | None, write: bool,
     now = now or datetime.now(timezone.utc)
     mode = "FULL" if (not prev or full_every <= 1 or now.hour % full_every == 0) else "LIGHT"
     new_items = [k for k in keys if k not in seen] if prev else keys
-    # SILENT = nothing changed since the last look (no model call). A FULL hour re-ranks the standing queue.
-    act = delta or (mode == "FULL" and bool(eligible))
+    # LIGHT hour: SILENT unless the hash moved (no model call). FULL hour (every N h): always ACT, because
+    # connector-only worlds (declared) and LIGHT-hour changes are swept only there.
+    act = delta or mode == "FULL"
     doc = {
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
@@ -369,6 +397,8 @@ def select_minds(profile: dict, catalog: dict | None = None) -> dict:
     for n in cat["phases"][PHASES[phase]] if phase else []:
         score[n] += 1
     by_weight = sorted(score, key=lambda n: (-score[n], order[n]))
+    if phase == "p0":  # stanch first: the catalog's P0 trio leads, whatever the type weights say
+        by_weight = cat["phases"][PHASES["p0"]] + [n for n in by_weight if n not in cat["phases"][PHASES["p0"]]]
     dominant = by_weight[:MAX_DOMINANT]
     opposite, because = None, "fallback"
     for d in dominant:
@@ -418,7 +448,6 @@ def matrix_md(catalog: dict | None = None) -> str:
 # string it carries, and pass decision-engine's guards. Anything else is class C (report).
 # The guarantee still comes from a scoped executor (heartbeat-prompt.md, "Executor
 # requirements"); this layer is detection that fails closed.
-import importlib.util  # noqa: E402
 
 ENGINE = Path(__file__).resolve().parents[2] / "decision-engine" / "bin" / "decision_engine.py"
 _SEP = "\x1e"  # record separator between scanned strings: a verb and its object must share a field
@@ -819,12 +848,13 @@ def find_cycles(graph_in: dict[str, list[str]]) -> list[list[str]]:
 def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: float = 2,
          bleeding_only: bool = False) -> dict:
     raw = (inventory or {}).get("items") or []
-    rows, skipped, seen = [], [], set()
+    max_picks = max(0, min(int(max_picks), MAX_PICKS))  # the cycle cap is not configurable upward
+    rows, skipped, seen, invalid_open = [], [], set(), set()
     for idx, i in enumerate(raw):
         if not isinstance(i, dict) or not i.get("id"):
             skipped.append({"id": f"#{idx}", "skip_reason": "invalid row: missing id"})
             continue
-        rid = str(i["id"])
+        rid = safe_id(i["id"])
         if rid in seen:
             skipped.append({"id": rid, "skip_reason": "duplicate id (dedup candidate)"})
             continue
@@ -842,9 +872,11 @@ def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: flo
                 raise ValueError(f"unknown kind {kind!r}")
         except ValueError as exc:
             skipped.append({"id": rid, "skip_reason": f"invalid row: {exc}"})
+            invalid_open.add(rid)  # still open: its dependents stay blocked
             continue
+        deps = i.get("blocked_by") or []
         rows.append(dict(i, id=rid, _g=g, _u=u, _t=t, _blast=blast, _effort=effort, _kind=kind,
-                         _deps=[str(d) for d in (i.get("blocked_by") or [])]))
+                         _deps=[safe_id(d) for d in (deps if isinstance(deps, list) else [deps])]))
     by_id = {r["id"]: r for r in rows}
     bleeding = {r["id"] for r in rows if r.get("bleeding") is True}
     frontier = sorted(bleeding)
@@ -872,14 +904,14 @@ def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: flo
         row = {"id": rid, "label": f"{r['_kind']} · {world} · {rid}"[:120],  # closed vocabulary, never source text
                "world": world, "kind": r["_kind"], "bleeding": is_bleeding, "gut": gut, "quadrant": q,
                "effort": r["_effort"], "autonomy": aut, "unblocks": unblocks[rid], "score": round(score, 2)}
-        unknown = [d for d in r["_deps"] if d not in by_id]
+        unknown = [d for d in r["_deps"] if d not in by_id and d not in invalid_open]
         if unknown:
             row["unknown_deps"] = unknown
         oah = r.get("owner_active_hours")
         reason = None
         if rid in in_cycle:
             reason = "dependency cycle: break it first"
-        elif any(d in by_id for d in r["_deps"]):
+        elif any(d in by_id or d in invalid_open for d in r["_deps"]):
             reason = "blocked by open item"
         elif isinstance(oah, (int, float)) and not isinstance(oah, bool) and oah < fresh_hours:
             reason = f"another agent/person touched it < {fresh_hours:g}h ago (multi-WIP)"
@@ -934,6 +966,8 @@ def main(argv: list[str] | None = None) -> int:
     mx.add_argument("--catalog", default=str(MINDS_FILE))
     args = ap.parse_args(argv)
     try:
+        if args.cmd == "inventory" and not (1 <= args.timeout <= MAX_TIMEOUT and args.full_every >= 1):
+            raise UsageError(f"--timeout must be 1..{MAX_TIMEOUT} and --full-every >= 1")
         if args.cmd == "inventory":
             out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout,
                             full_every=args.full_every)
