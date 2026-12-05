@@ -113,7 +113,7 @@ never a permission.
 
 Manifest `{"worlds": [...]}` owned by one operator and pinned by SHA-256: writing it means
 running code every hour ([`references/worlds.example.json`](references/worlds.example.json)). Kinds: `command` (argv, no
-shell, timeout, read-only allowlist; `items: true` + `id_key`), `compass` (`bin/work-compass-aggregate.py --json`;
+shell, timeout, read-only allowlist; `items: true` + `id_key`), `compass` (`bin/work-compass-aggregate.py --json`, pinned by `script_sha256`, run from a verified copy;
 flagged items are eligible; `meta.unavailable` → DEGRADED), `path` (names, sizes, mtimes; contents
 never read), `declared` (the operator states DEGRADED/AUSENTE honestly). Output
 `proactive-hour/inventory@1`: `state_hash`, `previous_hash`, `delta`, `changed_worlds`, `mode`,

@@ -71,6 +71,9 @@ GIT_READ = frozenset({"status", "log", "rev-parse", "diff", "show", "ls-remote",
 GIT_READ_PAIRS = frozenset({("stash", "list"), ("worktree", "list"), ("branch", "--list"),
                             ("branch", "-vv"), ("branch", "-a")})
 GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv")
+GIT_BRANCH_FLAGS = frozenset({"--list", "-l", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
+                              "--no-color", "--color=never"})  # `git branch` mutates with -d/-D/-m/-c: list flags only
+GH_DENY_FLAGS = frozenset({"--web", "-w"})
 ACLI_WRITE_VERBS = frozenset({"create", "edit", "delete", "transition", "assign", "comment", "link",
                               "clone", "archive", "add", "remove", "update", "move"})
 
@@ -127,11 +130,13 @@ def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
     if exe not in ALLOWED_EXECUTABLES:
         raise bad
     verb = tuple(argv[1:3])
-    if exe == "gh" and verb not in GH_READ:
+    if exe == "gh" and (verb not in GH_READ or GH_DENY_FLAGS & set(argv[1:])):
         raise bad
     if exe == "git":
         if not (argv[1:2] and (argv[1] in GIT_READ or verb in GIT_READ_PAIRS)) \
                 or any(a.startswith(GIT_DENY_FLAGS) for a in argv[1:]):
+            raise bad
+        if argv[1] == "branch" and not set(argv[2:]) <= GIT_BRANCH_FLAGS:
             raise bad
     if exe == "acli" and (argv[1:2] not in (["jira"], ["--version"], ["version"])
                           or ACLI_WRITE_VERBS & {a.lower() for a in argv[2:]}):
@@ -162,6 +167,10 @@ def load_manifest(path: str, sha256: str | None = None) -> list[dict]:
             if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
                 raise UsageError(f"world {w['id']}: 'argv' must be a non-empty list of strings")
             check_argv(w["id"], w["kind"], argv)
+            if w["kind"] == "compass" and ENFORCE_EXEC_POLICY and not (
+                    isinstance(w.get("script_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", w["script_sha256"])):
+                raise UsageError(f"world {w['id']}: a compass world needs 'script_sha256' (the pin of "
+                                 f"{COMPASS_SCRIPT})")
         if w["kind"] == "path" and not (isinstance(w.get("path"), str) and w["path"].strip()):
             raise UsageError(f"world {w['id']}: non-empty 'path' required")
         t = w.get("timeout", DEFAULT_TIMEOUT)
@@ -193,14 +202,14 @@ def _probe_path(w: dict) -> dict:
         return {"status": "DEGRADED", "reason": f"unreadable: {exc.strerror}", "fingerprint": ""}
 
 
-def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
+def _run(argv: list[str], timeout: int, env: dict | None = None) -> tuple[str, int, bytes, str]:
     """Return (status, rc, stdout, reason). Never raises for a missing or failing tool."""
     path_like = os.sep in argv[0] or (os.altsep or os.sep) in argv[0]
     if (not path_like and shutil.which(argv[0]) is None) or (path_like and not Path(argv[0]).is_file()):
         return "AUSENTE", -1, b"", f"{argv[0]} not installed"
     try:
         r = subprocess.run(argv, capture_output=True, timeout=timeout, check=False,
-                           stdin=subprocess.DEVNULL, shell=False)
+                           stdin=subprocess.DEVNULL, shell=False, env=env)
     except subprocess.TimeoutExpired:
         return "DEGRADED", -1, b"", f"timeout after {timeout}s"
     except OSError as exc:
@@ -255,7 +264,24 @@ def _probe_command(w: dict, timeout: int) -> dict:
 
 def _probe_compass(w: dict, timeout: int) -> dict:
     """Compose work-compass (`bin/work-compass-aggregate.py --json`); reimplement none of it."""
-    status, _, out, reason = _run(w["argv"], int(w.get("timeout", timeout)))
+    argv, env, tmp = list(w["argv"]), None, None
+    if ENFORCE_EXEC_POLICY:  # run a pinned copy of the aggregator, never the checkout in place
+        try:
+            code = Path(argv[1]).read_bytes()
+        except OSError:
+            return {"status": "AUSENTE", "reason": "compass script not found", "fingerprint": ""}
+        if _sha(code) != w["script_sha256"]:
+            raise UsageError(f"world {w['id']}: compass script pin mismatch: report once and stop")
+        tmp = tempfile.TemporaryDirectory(prefix="proactive-hour-compass-")
+        copy = Path(tmp.name) / COMPASS_SCRIPT
+        copy.write_bytes(code)
+        argv[1] = str(copy)
+        env = {**os.environ, "MAOS_SELFHEAL": "0"}  # an unattended probe never launches a repair
+    try:
+        status, _, out, reason = _run(argv, int(w.get("timeout", timeout)), env)
+    finally:
+        if tmp:
+            tmp.cleanup()
     if status != "OK":
         return {"status": status, "reason": reason, "fingerprint": ""}
     try:
@@ -337,7 +363,12 @@ def inventory(manifest: str, state_file: str | None, write: bool,
               full_every: int = FULL_EVERY_HOURS, worlds_sha256: str | None = None,
               kill_switch: str | None = None) -> dict:
     check_kill_switch(kill_switch)  # first, before the manifest and every probe
-    worlds = [probe(w, timeout) for w in load_manifest(manifest, worlds_sha256)]
+    declared_worlds = load_manifest(manifest, worlds_sha256)
+    worlds = []
+    for w in declared_worlds:
+        check_kill_switch(kill_switch)  # a stop created mid-run halts the remaining probes
+        worlds.append(probe(w, timeout))
+    check_kill_switch(kill_switch)  # ...and an ACT verdict is never emitted after a stop
     prev = read_state(state_file)
     prev_fp = prev.get("fingerprints", {}) if isinstance(prev.get("fingerprints"), dict) else {}
     h = state_hash(worlds)
