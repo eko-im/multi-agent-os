@@ -1195,10 +1195,12 @@ def adapter_opencode(ctx: Ctx) -> List[dict]:
         for table, idcol, expr in sources:
             ctx.stat.rows_scanned += con.execute("SELECT count(*) FROM %s" % table).fetchone()[0]
             for term, _tb, _rx in ctx.matchers:
-                col = "lower(%s)" % expr if ctx.ignore_case else expr
-                forms = [f.lower() if ctx.ignore_case else f for f in ctx.forms[term]]
-                q = "SELECT %s, %s FROM %s WHERE %s" % (idcol, expr, table,
-                                                       " OR ".join("instr(%s, ?) > 0" % col for _ in forms))
+                # SQLite lower() folds ASCII only, so with -i both sides go through lower() and the
+                # forms keep their lower/upper/casefold spellings: non-ASCII case is matched by the
+                # variant that has it, never by Python .lower() against an ASCII-only lower().
+                pred = "instr(lower(%s), lower(?)) > 0" % expr if ctx.ignore_case else "instr(%s, ?) > 0" % expr
+                forms = list(ctx.forms[term])
+                q = "SELECT %s, %s FROM %s WHERE %s" % (idcol, expr, table, " OR ".join(pred for _ in forms))
                 for sid, data in con.execute(q, forms):
                     h = scan_buffer((data or "").encode("utf-8", "replace"), ctx)
                     if h:
@@ -1313,10 +1315,11 @@ def adapter_kiro_cli(ctx: Ctx) -> List[dict]:
             ctx.stat.rows_scanned += con.execute("SELECT count(*) FROM %s" % table).fetchone()[0]
             extra = ", conversation_id, created_at, updated_at" if {"conversation_id", "created_at", "updated_at"} <= cols \
                 else ", NULL, NULL, NULL"
-            args = [f.lower() if ctx.ignore_case else f for t in ctx.terms for f in ctx.forms[t]]
+            args = [f for t in ctx.terms for f in ctx.forms[t]]  # with -i: see the opencode note on lower()
             # the key is the conversation's working directory: search it as well as the value
-            cols_sql = ("lower(key)", "lower(value)") if ctx.ignore_case else ("key", "value")
-            where = " OR ".join("instr(%s, ?) > 0" % c for _ in args for c in cols_sql)
+            pat = "instr(lower(%s), lower(?)) > 0" if ctx.ignore_case else "instr(%s, ?) > 0"
+            cols_sql = ("key", "value")
+            where = " OR ".join(pat % c for _ in args for c in cols_sql)
             for key, value, conv, created, updated in con.execute(
                     "SELECT key, value%s FROM %s WHERE %s" % (extra, table, where),
                     [x for x in args for _ in cols_sql]):

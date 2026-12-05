@@ -611,3 +611,15 @@ class TestFalseNegatives(unittest.TestCase):
         verdicts = [json.loads(l) for l in p.stderr.splitlines() if l.startswith('{"stat": "verdict"') or '"verdict"' in l]
         self.assertEqual([v["result"] for v in verdicts], ["unknown"], p.stderr)
 
+    def test_kiro_cli_ignore_case_non_ascii_upper_in_store(self):
+        import sqlite3
+        d = os.path.join(self.tmp, "Library", "Application Support", "kiro-cli")
+        os.makedirs(d, exist_ok=True)
+        con = sqlite3.connect(os.path.join(d, "data.sqlite3"))
+        con.execute("CREATE TABLE conversations_v2 (key TEXT, value TEXT)")
+        con.execute("INSERT INTO conversations_v2 VALUES (?, ?)", ("/w/a", '{"m":"visit CAFÉ now"}'))
+        con.execute("INSERT INTO conversations_v2 VALUES (?, ?)", ("/w/b", '{"m":"visit Café now"}'))
+        con.commit(); con.close()
+        recs = hss.adapter_kiro_cli(self.ctx(["café"], ignore_case=True, harness="kiro-cli"))
+        self.assertEqual(sorted(r["cwd"] for r in recs), ["/w/a", "/w/b"])
+
