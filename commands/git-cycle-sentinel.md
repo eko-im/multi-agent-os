@@ -122,8 +122,9 @@ pr        #<n>                     head <sha>  merge <sha>  idmp theme-repo-YYYY
 - Skill: [`skills/git-cycle-sentinel/SKILL.md`](../skills/git-cycle-sentinel/SKILL.md) (o orquestrador, v0.2.0, pai único).
   Detalhes sob demanda: [`references/mecanica.md`](../skills/git-cycle-sentinel/references/mecanica.md) e
   [`references/rastreabilidade.md`](../skills/git-cycle-sentinel/references/rastreabilidade.md).
-- Overlay por repo: seção `## git-cycle` no `AGENTS.md` (ou no `CONTRIBUTING.md`; só sem os dois,
-  `.github/git-cycle.md`), com sete chaves fechadas (inclui `aprovacoes_minimas`, que só sobe);
+- Overlay por repo: seção `## git-cycle` no `AGENTS.md`, no `CONTRIBUTING.md` ou em
+  `.github/git-cycle.md`; os três lugares são sempre lidos, e overlay em mais de um = contradição
+  (vale o mais restritivo, chave a chave), com sete chaves fechadas (inclui `aprovacoes_minimas`, que só sobe);
   aperta, nunca afrouxa o piso da skill; afrouxamento ou chave desconhecida gera aviso, e afrouxamento
   vira `STOP-HITL` antes do merge.
 - Push em lote (P7): commits locais agrupados e push por lote, para não disparar os revisores

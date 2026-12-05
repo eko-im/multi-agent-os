@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "9cf39e362a03203926d81f1209eb0b5358ac366b17dac1b80b5086504b9921fb"
+  body_sha256: "f0e3aed2fccf9355135932376aef38dfee75545438cc5b4e4f05369749414484"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -303,8 +303,11 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 - **ENFORCE** — **registro de aprovadores capacitados**: artefato versionado do projeto (apontado
   por `aprovadores`), mantido pelo dono, com uma entrada por aprovador: `login`, `id` (id numérico da conta no provedor) e
   `type: Bot`, mais os protocolos aprovados e a data. A sentinela confere `user.login` (sem diferenciar maiúsculas), `user.id` e
-  `user.type` de cada review na API contra o registro; **quem não está no registro não conta** (nem
-  quem diverge em id ou tipo). Projeto sem registro (visto na Fase 0) → nenhum aprovador conta → `STOP-HITL` no merge.
+  `user.type` de cada review **automatizada** na API contra o registro; **aprovador automatizado fora
+  do registro não conta** (nem quem diverge em id ou tipo). Projeto sem registro (visto na Fase 0) →
+  nenhum aprovador automatizado conta. A aprovação do **dono humano** não depende do registro e
+  segue a exceção acima (não autor, presa ao SHA do head e, vinda da conta usada por agentes, com
+  a confirmação do piso item 8); sem nenhuma das duas → `STOP-HITL` no merge.
 - **ENFORCE** — **revisor que só comenta não fecha o ciclo**: comentário, review `COMMENTED` ou
   "nenhum problema encontrado" não é `APPROVED`. Revisor que por natureza nunca emite `APPROVED` é
   registrado como não aprovador; se o pedido só aceita revisores desse tipo, o ciclo não fecha →
