@@ -327,5 +327,80 @@ class Inventory(unittest.TestCase):
         self.assertTrue(ph.load_manifest(str(ex)))
 
 
+    def test_40_non_list_or_empty_items_output_is_degraded(self):
+        for code in ("print('{\"error\": 1}')", "print('null')", "pass"):
+            w = [{"id": "prs", "kind": "command", "argv": [PY, "-c", code], "items": True}]
+            out = ph.inventory(_manifest(self.d, w), None, False)
+            self.assertEqual(out["worlds"][0]["status"], "DEGRADED", code)
+
+    def test_41_lost_compass_coverage_is_a_delta(self):
+        def world(unavail):
+            g = {"items": [], "meta": {"unavailable": unavail}}
+            return [{"id": "compass", "kind": "compass", "argv": [PY, "-c", f"import json; print(json.dumps({g!r}))"]}]
+        ph.inventory(_manifest(self.d, world(["jira: x"])), self.state, True)
+        out = ph.inventory(_manifest(self.d, world(["jira: x", "github: auth failed"])), self.state, True)
+        self.assertEqual((out["delta"], out["changed_worlds"]), (True, ["compass"]))
+
+    def test_42_manifest_rejects_empty_path_and_bad_timeouts(self):
+        for w in ({"id": "p", "kind": "path", "path": ""},
+                  {"id": "c", "kind": "command", "argv": ["x"], "timeout": "5"},
+                  {"id": "c", "kind": "command", "argv": ["x"], "timeout": 0}):
+            with self.assertRaises(ph.UsageError, msg=w):
+                ph.load_manifest(_manifest(self.d, [w]))
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            m = _manifest(self.d, self._quiet())
+            self.assertEqual(ph.main(["inventory", "--worlds", m, "--timeout", "-1"]), 2)
+
+    def test_43_removed_world_is_named_in_changed_worlds(self):
+        ph.inventory(_manifest(self.d, self._quiet()), self.state, True)
+        out = ph.inventory(_manifest(self.d, self._quiet()[:1]), self.state, True)
+        self.assertIn("chat", out["changed_worlds"])
+
+    def test_44_every_directory_entry_counts(self):
+        for k in range(1001):
+            (self.logs / f"a{k:04d}.log").write_text("", encoding="utf-8")
+        w = {"id": "l", "kind": "path", "path": str(self.logs)}
+        before = ph.probe(w)["fingerprint"]
+        (self.logs / "z-new.log").write_text("", encoding="utf-8")
+        self.assertNotEqual(before, ph.probe(w)["fingerprint"])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    def test_45_unreadable_path_degrades_one_world_not_the_run(self):
+        locked = Path(self.d) / "locked"
+        (locked / "inner").mkdir(parents=True)
+        locked.chmod(0)
+        try:
+            out = ph.inventory(_manifest(self.d, [{"id": "x", "kind": "path", "path": str(locked / "inner")}]
+                                         + self._quiet()), None, False)
+        finally:
+            locked.chmod(0o700)
+        self.assertIn(out["worlds"][0]["status"], ("DEGRADED", "AUSENTE"))
+        self.assertEqual(out["worlds"][1]["status"], "OK")
+
+    def test_46_bare_command_name_never_resolves_to_a_cwd_file(self):
+        old = os.getcwd()
+        os.chdir(self.d)
+        try:
+            Path("not-a-real-cli-xyz").write_text("", encoding="utf-8")
+            res = ph.probe({"id": "c", "kind": "command", "argv": ["not-a-real-cli-xyz"]})
+        finally:
+            os.chdir(old)
+        self.assertEqual(res["status"], "AUSENTE")
+
+    def test_47_a_light_hour_change_is_swept_at_the_next_full_hour(self):
+        m = _manifest(self.d, self._quiet())
+        at = lambda h: datetime(2026, 12, 5, h, tzinfo=timezone.utc)  # noqa: E731
+        ph.inventory(m, self.state, True, now=at(0))
+        (self.logs / "new.log").write_text("x", encoding="utf-8")
+        light = ph.inventory(m, self.state, True, now=at(1))
+        self.assertEqual((light["mode"], light["verdict"], light["pending_sweep"]), ("LIGHT", "ACT", True))
+        quiet = ph.inventory(m, self.state, True, now=at(2))
+        self.assertEqual((quiet["verdict"], quiet["pending_sweep"]), ("SILENT", True))
+        full = ph.inventory(m, self.state, True, now=at(3))
+        self.assertEqual((full["mode"], full["verdict"], full["pending_sweep"]), ("FULL", "ACT", False))
+        after = ph.inventory(m, self.state, True, now=at(6))
+        self.assertEqual(after["verdict"], "SILENT")
+
 if __name__ == "__main__":
     unittest.main()

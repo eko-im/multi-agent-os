@@ -48,8 +48,8 @@ SHA-256 matches the hash pinned in the heartbeat prompt; otherwise apply the sam
 The only prompt is [`references/heartbeat-prompt.md`](references/heartbeat-prompt.md)
 (vendor-neutral, `{{slots}}`). Each harness adapter is a scheduler entry plus filled slots.
 
-1. **Wake.** `inventory`. `verdict: SILENT` and no P0 → exit, no message (≤ 1 log line/day).
-   Kill-switch: operator said stop, or 14 days without a decision → pause the schedule.
+1. **Wake.** Kill-switch first (operator said stop, or 14 days without a decision → pause the
+   schedule). Then `inventory`; `verdict: SILENT` and no P0 → exit, no message (≤ 1 log line/day).
 2. **Stop bleeding** (every hour): incident, refused charge, failing routine, red CI on main,
    exposed secret. Stanch, then root cause (5 whys; Ishikawa only for P0/P1).
 3. **Sweep** (FULL hours only: every 3 h): one item per finding, kind
@@ -102,7 +102,8 @@ shell, timeout; `items: true` + `id_key`), `compass` (`bin/work-compass-aggregat
 flagged items are eligible; `meta.unavailable` → DEGRADED), `path` (names, sizes, mtimes; contents
 never read), `declared` (the operator states DEGRADED/AUSENTE honestly). Output
 `proactive-hour/inventory@1`: `state_hash`, `previous_hash`, `delta`, `changed_worlds`, `mode`,
-`counts`, `worlds[]`, `eligible_items[]` (≤ 50 per world), `new_items[]`, `verdict`. Raw output
+`counts`, `worlds[]`, `eligible_items[]` (≤ 50 per world), `new_items[]`, `pending_sweep`
+(a LIGHT-hour change waits for the next FULL hour), `verdict`. Raw output
 and source titles never leave the probe. `--no-write-state` keeps a run strictly read-only.
 
 ## Floor and anti-patterns

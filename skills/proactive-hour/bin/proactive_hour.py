@@ -40,7 +40,7 @@ SCHEMA = "proactive-hour/inventory@1"
 STATUSES = ("OK", "DEGRADED", "AUSENTE")
 KINDS = ("path", "command", "compass", "declared")
 MAX_ITEMS_PER_WORLD = 50
-MAX_DIR_ENTRIES = 1000
+MAX_TIMEOUT = 600
 DEFAULT_TIMEOUT = 30
 MINDS_FILE = Path(__file__).resolve().parent.parent / "references" / "minds.md"
 PHASES = {"observe": "observar", "orient": "orientar", "decide": "decidir",
@@ -84,8 +84,11 @@ def load_manifest(path: str) -> list[dict]:
             argv = w.get("argv")
             if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
                 raise UsageError(f"world {w['id']}: 'argv' must be a non-empty list of strings")
-        if w["kind"] == "path" and not isinstance(w.get("path"), str):
-            raise UsageError(f"world {w['id']}: 'path' required")
+        if w["kind"] == "path" and not (isinstance(w.get("path"), str) and w["path"].strip()):
+            raise UsageError(f"world {w['id']}: non-empty 'path' required")
+        t = w.get("timeout", DEFAULT_TIMEOUT)
+        if isinstance(t, bool) or not isinstance(t, int) or not 1 <= t <= MAX_TIMEOUT:
+            raise UsageError(f"world {w['id']}: 'timeout' must be an integer 1..{MAX_TIMEOUT}")
         if w["kind"] == "declared" and w.get("status") not in STATUSES:
             raise UsageError(f"world {w['id']}: declared 'status' must be one of {STATUSES}")
     return worlds
@@ -93,15 +96,16 @@ def load_manifest(path: str) -> list[dict]:
 
 def _probe_path(w: dict) -> dict:
     p = Path(os.path.expanduser(w["path"]))
-    if not p.exists():
-        return {"status": "AUSENTE", "reason": "path not found", "fingerprint": ""}
     try:
+        if not p.exists():
+            return {"status": "AUSENTE", "reason": "path not found", "fingerprint": ""}
         if p.is_dir():
-            entries = sorted(os.scandir(p), key=lambda e: e.name)[:MAX_DIR_ENTRIES]
             rows = []
-            for e in entries:
-                st = e.stat(follow_symlinks=False)
-                rows.append(f"{e.name}\t{st.st_size}\t{st.st_mtime_ns}")
+            with os.scandir(p) as it:  # every entry counts: a truncated view would hide new files
+                for e in it:
+                    st = e.stat(follow_symlinks=False)
+                    rows.append(f"{e.name}\t{st.st_size}\t{st.st_mtime_ns}")
+            rows.sort()
             return {"status": "OK", "reason": f"{len(rows)} entries",
                     "fingerprint": _sha("\n".join(rows).encode())}
         st = p.stat()
@@ -113,11 +117,12 @@ def _probe_path(w: dict) -> dict:
 
 def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
     """Return (status, rc, stdout, reason). Never raises for a missing or failing tool."""
-    if shutil.which(argv[0]) is None and not Path(argv[0]).exists():
+    path_like = os.sep in argv[0] or (os.altsep or os.sep) in argv[0]
+    if (not path_like and shutil.which(argv[0]) is None) or (path_like and not Path(argv[0]).is_file()):
         return "AUSENTE", -1, b"", f"{argv[0]} not installed"
     try:
         r = subprocess.run(argv, capture_output=True, timeout=timeout, check=False,
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, shell=False)
     except subprocess.TimeoutExpired:
         return "DEGRADED", -1, b"", f"timeout after {timeout}s"
     except OSError as exc:
@@ -142,9 +147,11 @@ def _probe_command(w: dict, timeout: int) -> dict:
     res = {"status": status, "reason": reason, "fingerprint": _sha(out) if status == "OK" else ""}
     if status == "OK" and w.get("items"):
         try:
-            rows = json.loads(out.decode("utf-8", "replace") or "null")
+            rows = json.loads(out.decode("utf-8", "replace"))
         except ValueError:
             return {**res, "status": "DEGRADED", "reason": "output is not JSON"}
+        if not isinstance(rows, list):  # an error object or null must not look like an empty queue
+            return {**res, "status": "DEGRADED", "reason": "items output is not a JSON list"}
         res["items"] = _pick_items(w["id"], rows, w.get("id_key", "number"))
         res["reason"] = f"{len(res['items'])} items"
     return res
@@ -162,8 +169,11 @@ def _probe_compass(w: dict, timeout: int) -> dict:
     items = graph.get("items", []) if isinstance(graph, dict) else []
     meta = graph.get("meta", {}) if isinstance(graph, dict) else {}
     unavailable = meta.get("unavailable", []) if isinstance(meta, dict) else []
-    stable = sorted(f"{i.get('id')}\t{i.get('status')}\t{','.join(i.get('flags', []))}"
+    if not isinstance(items, list) or not isinstance(unavailable, list):
+        return {"status": "DEGRADED", "reason": "compass output has an unexpected shape", "fingerprint": ""}
+    stable = sorted(f"{i.get('id')}\t{i.get('status')}\t{','.join(map(str, i.get('flags', [])))}"
                     for i in items if isinstance(i, dict))
+    stable += sorted(f"unavailable\t{u}" for u in map(str, unavailable))  # lost coverage is a delta
     flagged = [i for i in items if isinstance(i, dict) and i.get("flags")]
     picked = [{"world": w["id"], "id": str(i.get("id"))[:80], "flags": [str(f)[:40] for f in i.get("flags", [])]}
               for i in flagged[:MAX_ITEMS_PER_WORLD]]
@@ -224,8 +234,10 @@ def inventory(manifest: str, state_file: str | None, write: bool,
     prev = read_state(state_file)
     prev_fp = prev.get("fingerprints", {}) if isinstance(prev.get("fingerprints"), dict) else {}
     h = state_hash(worlds)
-    changed = sorted(w["id"] for w in worlds
-                     if f"{w['status']}\t{w['fingerprint']}" != prev_fp.get(w["id"]))
+    current = {w["id"] for w in worlds}
+    changed = sorted({w["id"] for w in worlds
+                      if f"{w['status']}\t{w['fingerprint']}" != prev_fp.get(w["id"])}
+                     | (set(prev_fp) - current))  # a world removed from the manifest is a change
     delta = prev.get("state_hash") != h
     eligible = [i for w in worlds for i in w["items"]]
     seen = set(prev.get("item_keys", [])) if isinstance(prev.get("item_keys"), list) else set()
@@ -234,8 +246,11 @@ def inventory(manifest: str, state_file: str | None, write: bool,
     now = now or datetime.now(timezone.utc)
     mode = "FULL" if (not prev or full_every <= 1 or now.hour % full_every == 0) else "LIGHT"
     new_items = [k for k in keys if k not in seen] if prev else keys
-    # SILENT = nothing changed since the last look (no model call). A FULL hour re-ranks the standing queue.
-    act = delta or (mode == "FULL" and bool(eligible))
+    # SILENT = nothing changed since the last look (no model call). A FULL hour re-ranks the standing
+    # queue and also sweeps every change a LIGHT hour saw but did not sweep (carried in the state).
+    carried = prev.get("pending_sweep") is True
+    act = delta or (mode == "FULL" and (bool(eligible) or carried))
+    pending_sweep = mode == "LIGHT" and (delta or carried)
     doc = {
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
@@ -249,11 +264,13 @@ def inventory(manifest: str, state_file: str | None, write: bool,
                    for w in worlds],
         "eligible_items": eligible,
         "new_items": new_items,
+        "pending_sweep": pending_sweep,
         "verdict": "ACT" if act else "SILENT",
     }
     if state_file and write:
         write_state(state_file, {"state_hash": h, "fingerprints": {
-            w["id"]: f"{w['status']}\t{w['fingerprint']}" for w in worlds}, "item_keys": keys})
+            w["id"]: f"{w['status']}\t{w['fingerprint']}" for w in worlds}, "item_keys": keys,
+                                "pending_sweep": pending_sweep})
     return doc
 
 
@@ -636,6 +653,8 @@ def main(argv: list[str] | None = None) -> int:
     mx.add_argument("--catalog", default=str(MINDS_FILE))
     args = ap.parse_args(argv)
     try:
+        if args.cmd == "inventory" and not (1 <= args.timeout <= MAX_TIMEOUT and args.full_every >= 1):
+            raise UsageError(f"--timeout must be 1..{MAX_TIMEOUT} and --full-every >= 1")
         if args.cmd == "inventory":
             out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout,
                             full_every=args.full_every)
