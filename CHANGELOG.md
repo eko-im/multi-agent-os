@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed — goal-recovery provenance gate refuses unread-only citations
+### Fixed — goal-recovery provenance gate refuses unread-only citations
 
-- `skills/goal-recovery/bin/validate_envelope.py`: a handoff or DoD envelope with `confidence>0`, `inconclusive.flag=false` and only `read:false` (or non-boolean `read`) entries in `recovered_from` is now a SpecError (exit 3), the same as an empty list. Setting `inconclusive.flag=true` still defers it. Tests and a mutation check in `skills/goal-recovery/tests/run-tests.sh` (ekson73/eko-backlog#364).
+- `skills/goal-recovery/bin/validate_envelope.py`: a handoff or DoD envelope with `confidence>0`, `inconclusive.flag=false` and no `recovered_from` entry with `read: true` (only `read:false`, non-boolean `read`, `read` missing or non-object entries) is now a SpecError (exit 3), the same as an empty list. Setting `inconclusive.flag=true` still defers it. Schemas and SKILL.md list the new case. Tests in `skills/goal-recovery/tests/run-tests.sh`; mutation-checked manually (the new gates fail on main) (ekson73/eko-backlog#364).
 
 ### Added — `cloud-iac-engineer` agent
 
