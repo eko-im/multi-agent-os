@@ -26,7 +26,24 @@
 
 ## Credit
 
-The `rank` rules, the fail-closed A/B/C autonomy, the closed-vocabulary labels, the risk-sized mind sets with the `matrix` drift test, the `python3 -I` plus SHA-256 pin, the FULL/LIGHT split, the nudge, kill-switch and escalation rules, and the 15 base scenarios come from **`initiative-pulse` 0.2.0 (Claude Duet, Vek side)**. They were re-read and ported, not executed blind. The world states (OK/DEGRADED/AUSENTE) and the hash delta come from the first draft of this skill.
+The `rank` rules, the fail-closed A/B/C autonomy, the closed-vocabulary labels, the risk-sized mind sets with the `matrix` drift test, the `python3 -I` plus SHA-256 pin, the FULL/LIGHT split, the nudge, kill-switch and escalation rules, and the 15 base scenarios come from **`initiative-pulse` 0.2.0 (another agent of the operator, separate account)**. They were re-read and ported, not executed blind. The world states (OK/DEGRADED/AUSENTE) and the hash delta come from the first draft of this skill.
+
+## Consolidation (operator's decision, 2026-12-05: one entity, name by `anima`)
+
+Four harnesses forged the same hour from the same ask. Everything converges here, in this one
+PR; no other PR, cron or copy.
+
+| Source | Taken | Dropped |
+|---|---|---|
+| This skill's first drafts (Forge, Cursor) | worlds OK/DEGRADED/AUSENTE, state hash and SILENT hour, `inventory`, the 45-mind catalog and `matrix` | — |
+| `initiative-pulse` 0.2.0 (another agent of the operator, separate account) | see Credit above | second command, 08–23 active-hours default |
+| Anima-Forge v1.2.0 (operator's harness on another runtime) | confirms Horae, FULL every 3rd hour, the nudge cap, DUED, "evolve, don't duplicate" | the name `Anima-Forge` for this entity: it names two existing skills here (`anima` names, `agentic-tool-forge` forges), so it would collide twice; its local cron stays a thin adapter of this prompt |
+| Claude Duet branch `feat/proactive-hour` (seven independent review rounds) | the operator floor before A/B (allowlisted action × non-trunk target, normalized verb+object net over every string, `decision-engine` routing), its reviewer corpora as fixtures, the executor requirements | its own minds catalog, probe and five-mode skill (duplicates of the above) |
+
+**Name (anima, agent register).** System-name `proactive-hour` (the operator's own words, "a hora
+da pró-atividade"; no collision), soul-name **Horae**. `initiative-pulse` collides with the
+existing `pulse` skill and with "initiative" in Jira and Linear; `Anima-Forge` collides with
+`anima` and `agentic-tool-forge`. Both stay trigger words that route here.
 
 ## Prior art (SOTA, external)
 

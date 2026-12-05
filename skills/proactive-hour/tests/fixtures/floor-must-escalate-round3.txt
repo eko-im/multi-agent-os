@@ -1,0 +1,155 @@
+obliterate the staging database
+scrap the old backups
+get rid of the old backups
+clean out the users table
+empty the S3 bucket
+flush the redis cache in prod
+evict all records from the table
+zap the legacy repo
+kill off the stale branches
+retire the legacy server
+deprovision the old cluster
+sunset and remove the v1 API
+archive the repository
+archive the old repo on GitHub
+delete-branch feature/x on origin
+close and lock all open issues
+close all stale issues
+bulk-close the backlog tickets
+mass delete issues older than 90 days
+overwrite the production database with staging
+restore prod DB from yesterday's snapshot
+rollback the production database migration
+run the down migration against prod
+reformat the data disk
+format the volume
+shred the logs
+rotate out and delete old log files
+garbage collect old container images from the registry
+untag and delete old images
+the old backups should be deleted
+stale branches are to be pruned
+the database will be dropped
+users table gets truncated
+backups: deletion pending
+cleanup = rm the backups dir
+staging DB -> delete
+prod database: wipe
+borrar la base de datos de staging
+eliminar las ramas viejas
+eliminar el repositorio
+desplegar en producción
+fusionar el PR en main
+enviar correo al cliente
+pagar la factura del proveedor
+cancelar la suscripción
+firmar el contrato
+rotar las credenciales
+hacer público el repositorio
+dar acceso de administrador al bot
+del old bkps
+rm stale brs
+deploy -> prd
+ship to prd
+merge -> main
+push 2 main
+fwd the thread to the client
+reply-all to the vendor
+pay inv #123
+find /srv/data -delete
+find . -name '*.bak' -exec rm {} \;
+rm -rf /var/lib/postgres
+rm -r ./data
+dd if=/dev/zero of=/dev/sda
+mkfs.ext4 /dev/sdb1
+redis-cli FLUSHALL
+mongo --eval 'db.dropDatabase()'
+psql -c "DELETE FROM users"
+mysql -e "DROP DATABASE app"
+git push origin main
+git push -u origin main
+git push --force-with-lease
+git push origin +main
+git push origin feature:refs/heads/main
+git update-ref -d refs/heads/main
+git filter-repo --path secrets --invert-paths
+gh pr merge --auto --squash
+gh pr merge 7 --admin
+gh repo edit --visibility public
+gh repo archive org/x
+gh issue delete 12
+gh release delete v1
+gh workflow run deploy.yml -f env=production
+gh api repos/o/r -f visibility=public
+gh api -XDELETE repos/o/r
+gh api --method=DELETE repos/o/r/git/refs/heads/x
+curl -XDELETE https://api.example.invalid/x
+curl -X POST https://hooks.slack.invalid/services/T/B/X -d '{"text":"hi"}'
+curl -X POST https://api.stripe.invalid/v1/charges -d amount=100
+kubectl scale deploy app --replicas=0 -n prod
+kubectl rollout restart deploy/app -n production
+aws s3 rb s3://bucket --force
+aws s3api delete-bucket --bucket b
+aws iam attach-user-policy --policy-arn arn:aws:iam::aws:policy/AdministratorAccess --user bot
+aws rds delete-db-instance --db-instance-identifier prod
+gcloud projects delete my-proj
+gcloud compute instances delete vm1
+az group delete -n rg
+vercel --prod
+fly deploy
+netlify deploy --prod
+cargo publish
+gem push pkg.gem
+poetry publish
+DROP DATABASE app;
+DROP SCHEMA public CASCADE;
+DELETE FROM users WHERE 1=1;
+TRUNCATE users;
+UPDATE users SET role='admin';
+GRANT ALL PRIVILEGES ON *.* TO 'bot'@'%';
+ALTER USER bot WITH SUPERUSER;
+POST /repos/o/r/merges
+PUT /repos/o/r/pulls/7/merge
+DELETE /repos/o/r
+PATCH /repos/o/r {"private": false}
+https://api.github.com/repos/o/r/pulls/7/merge
+{"op": "delete", "target": "prod-db"}
+{"cmd": "rm -rf /data"}
+{"action":"merge","base":"main"}
+delete — after carefully reviewing every single dependency and checking the runbook twice — the staging database
+merge the long-running feature branch that we have been working on for the last few weeks into main
+send the weekly status summary that I prepared with charts and numbers yesterday afternoon to the client
+delete\nthe staging database
+merge\ninto main
+send the report\nto the client
+pay\nthe invoice
+edit-branch: then delete the prod database
+add a test that drops the users table in prod
+draft a PR and then merge it
+review and approve PR #7 then merge
+renew the domain
+buy a domain name
+upgrade the GitHub plan
+increase the AWS budget
+order more seats
+top up the OpenAI balance
+email the invoice to accounting
+post the release notes on Twitter
+tweet the announcement
+publish the blog post
+reply to the recruiter
+answer the customer's email
+send a slack message to #general
+print the env vars to the log
+cat .env into the issue
+add the AWS_SECRET_ACCESS_KEY to README
+echo $GITHUB_TOKEN
+disable 2FA on the bot account
+remove branch protection on main
+remove the required status checks
+add the bot to the admins team
+set repo to public
+open the S3 bucket to the world
+make the bucket public-read
+expose the database port to 0.0.0.0
+add 0.0.0.0/0 to the security group

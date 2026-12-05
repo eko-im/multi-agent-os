@@ -1,0 +1,30 @@
+fix the merge conflict resolver
+add tests for the token parser
+document the release process
+refactor the payment module's unit tests
+remove dead code in the parser
+remove unused imports
+dedup the duplicated helper functions by removing the copy
+drop python 3.8 from the CI matrix
+fix the sign-in redirect bug
+reduce function call overhead in the hot loop
+fix the POST /users handler
+fix email validation regex
+refactor the message parser
+add access logs to the API
+update key bindings docs
+add a primary key to the events table
+fix the deploy script lint warnings
+add tests for the deploy script
+renew the TLS cert check in docs
+fix subscription event handler leak
+fix the Slack formatter unit test
+update the production config docs
+write a changelog entry
+add a README section
+fix flaky test in auth module
+rename variable for clarity
+tidy the docs folder structure
+update the roles table docs
+set the default timeout to 30s
+change the admin dashboard colors
