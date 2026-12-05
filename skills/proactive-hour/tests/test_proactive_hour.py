@@ -548,9 +548,12 @@ class Guards(unittest.TestCase):
                ["acli", "jira", "workitem", "create"], ["env", "gh"], ["gh"],
                ["git", "branch", "-vv", "-D", "victim"], ["git", "branch", "-d", "x"], ["git", "branch", "--list", "-m"],
                ["git", "branch", "newbranch"], ["git", "branch", "-vv", "newbranch"],
+               ["git", "branch", "-l", "newbranch"], ["git", "branch", "-l"],
+               ["git", "ls-remote", "--upload-pack=touch /tmp/x; git-upload-pack", "/r"], ["git", "ls-remote", "/r"],
+               ["git", "log", "--exec=sh"], ["git", "show", "-O", "x"],
                ["gh", "pr", "view", "1", "--web"]]
         for argv in (["git", "branch", "-vv"], ["git", "branch", "--list", "-a"],
-                     ["git", "branch", "--list", "feature/*"], ["git", "branch", "-l", "-vv", "fix/*"]):
+                     ["git", "branch", "--list", "feature/*"], ["git", "branch", "--list", "-vv", "fix/*"]):
             ph.load_manifest(_manifest(self.d, [{"id": "w", "kind": "command", "argv": argv}]))
         for argv in bad:
             with self.assertRaises(ph.UsageError, msg=argv):

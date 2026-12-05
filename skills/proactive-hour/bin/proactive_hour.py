@@ -67,10 +67,11 @@ COMPASS_SCRIPT = "work-compass-aggregate.py"
 GH_READ = frozenset({("pr", "list"), ("pr", "view"), ("pr", "status"), ("pr", "checks"),
                      ("issue", "list"), ("issue", "view"), ("issue", "status"),
                      ("run", "list"), ("run", "view"), ("repo", "view"), ("auth", "status")})
-GIT_READ = frozenset({"status", "log", "rev-parse", "diff", "show", "ls-remote", "for-each-ref"})
+GIT_READ = frozenset({"status", "log", "rev-parse", "diff", "show", "for-each-ref"})  # local reads only: no ls-remote
 GIT_READ_PAIRS = frozenset({("stash", "list"), ("worktree", "list")})  # `branch` has its own strict check
-GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv")
-GIT_BRANCH_FLAGS = frozenset({"--list", "-l", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
+GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv", "--upload-pack", "--receive-pack", "--exec",
+                   "--open-files-in-pager", "-O")  # flags that write a file or run an executable
+GIT_BRANCH_FLAGS = frozenset({"--list", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
                               "--no-color", "--color=never"})  # `git branch` mutates with -d/-D/-m/-c: list flags only
 GH_DENY_FLAGS = frozenset({"--web", "-w"})
 ACLI_WRITE_VERBS = frozenset({"create", "edit", "delete", "transition", "assign", "comment", "link",
@@ -138,8 +139,9 @@ def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
         if argv[1] == "branch":
             flags = [a for a in argv[2:] if a.startswith("-")]
             operands = [a for a in argv[2:] if not a.startswith("-")]
-            # a bare operand creates a branch unless --list/-l is present (then it is a filter pattern)
-            if not set(flags) <= GIT_BRANCH_FLAGS or (operands and not {"--list", "-l"} & set(flags)):
+            # a bare operand creates a branch unless --list is present (then it is a filter pattern);
+            # `-l` is refused: on git < 2.20 it means --create-reflog
+            if not set(flags) <= GIT_BRANCH_FLAGS or (operands and "--list" not in flags):
                 raise bad
     if exe == "acli" and (argv[1:2] not in (["jira"], ["--version"], ["version"])
                           or ACLI_WRITE_VERBS & {a.lower() for a in argv[2:]}):
