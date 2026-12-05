@@ -1,6 +1,6 @@
 # Catálogo de mentes (SSOT da skill proactive-hour)
 
-Catálogo único da skill: reconcilia o catálogo operacional de 38 mentes, a matriz de 36 mentes do `initiative-pulse` (Claude Duet, lado Vek) e as 15 mentes nomeadas do catálogo v1 de 39 (eko-backlog#360). Equivalências viram **aliases**, não linhas novas; as 7 mentes que só a matriz tinha entraram como 39–45. Fonte única: `bin/proactive_hour.py minds` e `matrix` leem **este arquivo**. Mude aqui, nunca no script; depois regenere `minds-matrix.md`.
+Catálogo único da skill: reconcilia o catálogo operacional de 38 mentes, a matriz de 36 mentes do `initiative-pulse` (outro agente do operador, conta separada) e as 15 mentes nomeadas do catálogo v1 de 39 (eko-backlog#360). Equivalências viram **aliases**, não linhas novas; as 7 mentes que só a matriz tinha entraram como 39–45. Fonte única: `bin/proactive_hour.py minds` e `matrix` leem **este arquivo**. Mude aqui, nunca no script; depois regenere `minds-matrix.md`.
 Base conceitual: OODA (Boyd), pré-mortem (Klein), falsificacionismo (Popper), antifragilidade (Taleb), cerca de Chesterton, Seis Chapéus (De Bono), Sistema 1 e 2 (Kahneman). Os nomes são referência, não citação exata; papéis e antídotos são proposta operacional.
 
 
