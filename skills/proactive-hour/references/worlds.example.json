@@ -1,7 +1,7 @@
 {
   "_comment": "Example world manifest for `proactive_hour.py inventory`. The operator owns this file; every argv runs read-only, without a shell, with a timeout. Replace OWNER/REPO and paths. Worlds with no scriptable probe are declared honestly (DEGRADED or AUSENTE), never faked.",
   "worlds": [
-    {"id": "github-prs", "kind": "command", "items": true, "id_key": "number", "title_key": "title",
+    {"id": "github-prs", "kind": "command", "items": true, "id_key": "number",
      "argv": ["gh", "pr", "list", "-R", "OWNER/REPO", "--state", "open", "--json", "number,title,updatedAt"]},
     {"id": "github-issues", "kind": "command", "items": true,
      "argv": ["gh", "issue", "list", "-R", "OWNER/REPO", "--state", "open", "--json", "number,title,updatedAt"]},

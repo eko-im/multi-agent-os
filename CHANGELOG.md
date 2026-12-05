@@ -7,11 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added — `proactive-hour` 0.1.0 (Kairos): hourly proactive wake-up preset
+### Added — `proactive-hour` 0.1.0 (Horae): hourly proactive heartbeat preset
 
-- New skill `skills/proactive-hour/` (class 2, ADR-021): a compose-only preset for a 24x7 hourly cycle — stop bleeding, world inventory (OK/DEGRADED/AUSENTE) with a state hash and silent end when nothing changed, GUT x Eisenhower choice, execution to UDV. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral` and reimplements none.
-- `bin/proactive_hour.py` (stdlib): `inventory` (read-only probes from an operator manifest; never prints raw output or reads file contents; consumes `bin/work-compass-aggregate.py --json` as a world) and `minds` (up to 3 dominant + 1 opposite from `references/minds.md`, the 38-mind SSOT). 23 unittest scenarios.
-- `references/routine-prompt.md` is the SSOT of the hourly routine: outside the human's hours only autonomous, reversible work, no priority wake-ups and no HITL except P0.
+- New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed. FULL sweeps run every 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them.
+- `bin/proactive_hour.py` (stdlib, run as `python3 -I`, pinned by SHA-256) has four subcommands:
+  - `inventory`: read-only probes from an operator manifest. It consumes `bin/work-compass-aggregate.py --json` as one world and never prints raw output or source titles.
+  - `rank`: bleeding is a sort key and propagates to blockers. Score = GUT × quadrant × unblocks ÷ effort ÷ √blast, with at most 3 picks and at most 1 L. Cycles, blocked, busy and recently decided items are skipped. Autonomy is A/B/C and fails closed; a message-only item is C. Labels use a closed vocabulary.
+  - `minds`: 3 dominant + 1 opposite inside a 9/15/23/33 set with the core six and all 7 groups.
+  - `matrix`: drift-tested.
+- `references/minds.md` is the single 45-mind catalog. It reconciles the earlier catalogs through aliases. `references/heartbeat-prompt.md` is the only prompt, vendor-neutral with `{{slots}}`, so each harness adapter stays thin.
+- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (Claude Duet, Vek side). 37 unittest scenarios.
 
 ### Added — `cloud-iac-engineer` agent
 

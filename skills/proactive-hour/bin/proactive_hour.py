@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""proactive_hour.py — deterministic half of the `proactive-hour` preset (soul-name Kairos).
+"""proactive_hour.py — deterministic half of the `proactive-hour` preset (soul-name Horae).
 
-Two subcommands, stdlib only, no network of its own, no model call:
+Run it as `python3 -I proactive_hour.py ...`, pinned by SHA-256 in the heartbeat prompt.
+Stdlib only, JSON out, same input -> same output, no network of its own, no model call:
 
-  inventory  Probe the declared worlds (read-only), mark each OK / DEGRADED / AUSENTE,
-             hash the state, compare with the previous cycle and list eligible items.
-             Verdict SILENT (no delta, no eligible item) or ACT. JSON on stdout.
-  minds      Pick up to 3 dominant minds + 1 opposite for a task type and an OODA phase,
-             reading references/minds.md (the SSOT). JSON on stdout.
+  inventory  Probe the declared worlds (read-only), mark each OK / DEGRADED / AUSENTE, hash the
+             state against the last cycle, pick the mode (FULL every 3 h, else LIGHT) and the
+             verdict (SILENT costs no model call).
+  rank       Validate, propagate bleeding, skip cycles/blocked/busy/recent/class C, score
+             (GUT x quadrant x unblocks / effort / sqrt(blast)), pick <= 3 (<= 1 L-sized).
+  minds      Focus (3 dominant + 1 opposite) inside a risk-sized set (9/15/23/33, core six,
+             all 7 groups), read from references/minds.md (the SSOT).
+  matrix     Regenerate references/minds-matrix.md (a test fails when it drifts).
 
-Safety: commands come only from the operator's world manifest, run as argv (never a
-shell) with a timeout; raw command output is never printed, only a sha256, a count and
-the id/title fields the manifest names. Paths are fingerprinted by name, size and mtime;
-file contents are never read. The state file is written atomically (tempfile in the same
-directory) and only when --state-file is given and --no-write-state is absent.
+Safety: inventory commands come only from the operator's world manifest, run as argv (never a
+shell) with a timeout; raw output is never printed, only a sha256, counts and item ids. Labels
+use a closed vocabulary, never source text. Paths are fingerprinted by name, size and mtime;
+file contents are never read. The state file is written atomically, only with --state-file.
 
 Exit codes: 0 success · 2 usage/manifest/catalog error (fails closed).
 """
@@ -22,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -42,7 +46,12 @@ MINDS_FILE = Path(__file__).resolve().parent.parent / "references" / "minds.md"
 PHASES = {"observe": "observar", "orient": "orientar", "decide": "decidir",
           "act": "agir", "learn": "aprender", "p0": "estancar"}
 MAX_DOMINANT = 3
-FALLBACK_OPPOSITE = "Contrária"
+FALLBACK_OPPOSITES = ("Contrária", "Humilde", "Mega-Cognitiva")  # first one not dominant
+GROUPS = ["verify", "reflect", "structure", "execute", "explore", "people", "time"]
+RISKS = ("low", "medium", "high", "critical")
+ELEVATED = ("bleeding", "security", "prod-incident")
+KINDS_OF_WORK = ("fix", "organize", "dedup", "harmonize", "sanitize", "improve", "housekeeping")
+FULL_EVERY_HOURS = 3
 
 
 class UsageError(Exception):
@@ -118,14 +127,13 @@ def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
     return "OK", 0, r.stdout, "ok"
 
 
-def _pick_items(world_id: str, rows, id_key: str, title_key: str) -> list[dict]:
+def _pick_items(world_id: str, rows, id_key: str) -> list[dict]:
     items = []
     if not isinstance(rows, list):
         return items
     for row in rows[:MAX_ITEMS_PER_WORLD]:
         if isinstance(row, dict) and id_key in row:
-            items.append({"world": world_id, "id": str(row[id_key]),
-                          "title": str(row.get(title_key, ""))[:160]})
+            items.append({"world": world_id, "id": str(row[id_key])[:80]})
     return items
 
 
@@ -137,8 +145,7 @@ def _probe_command(w: dict, timeout: int) -> dict:
             rows = json.loads(out.decode("utf-8", "replace") or "null")
         except ValueError:
             return {**res, "status": "DEGRADED", "reason": "output is not JSON"}
-        res["items"] = _pick_items(w["id"], rows, w.get("id_key", "number"),
-                                   w.get("title_key", "title"))
+        res["items"] = _pick_items(w["id"], rows, w.get("id_key", "number"))
         res["reason"] = f"{len(res['items'])} items"
     return res
 
@@ -158,8 +165,8 @@ def _probe_compass(w: dict, timeout: int) -> dict:
     stable = sorted(f"{i.get('id')}\t{i.get('status')}\t{','.join(i.get('flags', []))}"
                     for i in items if isinstance(i, dict))
     flagged = [i for i in items if isinstance(i, dict) and i.get("flags")]
-    picked = [{"world": w["id"], "id": str(i.get("id")), "title": str(i.get("title", ""))[:160],
-               "flags": list(i.get("flags", []))} for i in flagged[:MAX_ITEMS_PER_WORLD]]
+    picked = [{"world": w["id"], "id": str(i.get("id"))[:80], "flags": [str(f)[:40] for f in i.get("flags", [])]}
+              for i in flagged[:MAX_ITEMS_PER_WORLD]]
     return {"status": "DEGRADED" if unavailable else "OK",
             "reason": (f"{len(items)} items, {len(flagged)} flagged"
                        + (f", unavailable: {len(unavailable)}" if unavailable else "")),
@@ -211,7 +218,8 @@ def write_state(path: str, doc: dict) -> None:
 
 
 def inventory(manifest: str, state_file: str | None, write: bool,
-              timeout: int = DEFAULT_TIMEOUT, now: str | None = None) -> dict:
+              timeout: int = DEFAULT_TIMEOUT, now: datetime | None = None,
+              full_every: int = FULL_EVERY_HOURS) -> dict:
     worlds = [probe(w, timeout) for w in load_manifest(manifest)]
     prev = read_state(state_file)
     prev_fp = prev.get("fingerprints", {}) if isinstance(prev.get("fingerprints"), dict) else {}
@@ -223,9 +231,15 @@ def inventory(manifest: str, state_file: str | None, write: bool,
     seen = set(prev.get("item_keys", [])) if isinstance(prev.get("item_keys"), list) else set()
     keys = sorted({f"{i['world']}:{i['id']}" for i in eligible})
     counts = {s: sum(1 for w in worlds if w["status"] == s) for s in STATUSES}
+    now = now or datetime.now(timezone.utc)
+    mode = "FULL" if (not prev or full_every <= 1 or now.hour % full_every == 0) else "LIGHT"
+    new_items = [k for k in keys if k not in seen] if prev else keys
+    # SILENT = nothing changed since the last look (no model call). A FULL hour re-ranks the standing queue.
+    act = delta or (mode == "FULL" and bool(eligible))
     doc = {
         "schema": SCHEMA,
-        "generated_at": now or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": now.isoformat(timespec="seconds"),
+        "mode": mode,
         "state_hash": h,
         "previous_hash": prev.get("state_hash"),
         "delta": delta,
@@ -234,8 +248,8 @@ def inventory(manifest: str, state_file: str | None, write: bool,
         "worlds": [{k: v for k, v in w.items() if k != "items"} | {"item_count": len(w["items"])}
                    for w in worlds],
         "eligible_items": eligible,
-        "new_items": [k for k in keys if k not in seen] if prev else keys,
-        "verdict": "ACT" if (delta or eligible) else "SILENT",
+        "new_items": new_items,
+        "verdict": "ACT" if act else "SILENT",
     }
     if state_file and write:
         write_state(state_file, {"state_hash": h, "fingerprints": {
@@ -243,7 +257,7 @@ def inventory(manifest: str, state_file: str | None, write: bool,
     return doc
 
 
-# ── minds ────────────────────────────────────────────────────────────────────
+# ── minds (catalog SSOT: references/minds.md) ────────────────────────────────
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
     return re.sub(r"\s+", " ", s.lower()).strip()
@@ -276,70 +290,328 @@ def load_catalog(path: Path = MINDS_FILE) -> dict:
     except OSError as exc:
         raise UsageError(f"catalog unreadable: {exc}") from None
     t = _tables(text)
-    for need in ("#", "dominante", "fase", "tipo"):
+    for need in ("#", "dominante", "fase", "nucleo", "risco", "tipo", "natureza", "flag"):
         if need not in t:
             raise UsageError(f"catalog missing table '{need}'")
-    minds = [{"n": int(r[0]), "name": r[1], "role": r[2], "when": r[3]} for r in t["#"]]
-    cat = {"minds": minds, "oppositions": [], "phases": {}, "tasks": {}}
+    try:
+        minds = [{"n": int(r[0]), "name": r[1], "group": r[2],
+                  "aliases": [a.strip() for a in r[3].split(",") if a.strip()], "role": r[4]}
+                 for r in t["#"]]
+    except (IndexError, ValueError):
+        raise UsageError("catalog: bad mind row") from None
+    bad = sorted({m["group"] for m in minds} - set(GROUPS))
+    if bad or {m["group"] for m in minds} != set(GROUPS):
+        raise UsageError(f"catalog: groups must be exactly {GROUPS}")
+    if len({m["n"] for m in minds}) != len(minds):
+        raise UsageError("catalog: duplicate mind number")
+    keys = {m["name"]: [_norm(x) for x in _base(m["name"]).split("/")] + [_norm(a) for a in m["aliases"]]
+            for m in minds}
 
     def resolve(token: str) -> str:
         tok = _base(token)
-        exact = [m["name"] for m in minds
-                 if tok in [_norm(a) for a in _base(m["name"]).split("/")]]
+        exact = [n for n, ks in keys.items() if tok in ks]
         if len(exact) == 1:
             return exact[0]
-        loose = [m["name"] for m in minds
-                 if any(tok.startswith(a) or a.startswith(tok)
-                        for a in (_norm(x) for x in _base(m["name"]).split("/")))]
+        loose = [n for n, ks in keys.items() if any(tok.startswith(k) or k.startswith(tok) for k in ks)]
         if len(loose) != 1:
             raise UsageError(f"catalog: cannot resolve mind '{token}' ({len(loose)} matches)")
         return loose[0]
 
-    split = lambda cell: [resolve(x) for x in cell.split(",") if x.strip()]  # noqa: E731
-    cat["resolve"] = resolve
-    for r in t["dominante"]:
-        cat["oppositions"].append((split(r[0]), split(r[1])))
-    for r in t["fase"]:
-        cat["phases"][_norm(r[0]).split(" ")[0]] = split(r[1])
-    for r in t["tipo"]:
-        cat["tasks"][_norm(r[0])] = resolve(r[1])
+    def split(cell: str) -> list[str]:
+        return [resolve(x) for x in cell.split(",") if x.strip()]
+
+    cat = {"minds": minds, "resolve": resolve,
+           "oppositions": [(split(r[0]), split(r[1])) for r in t["dominante"]],
+           "phases": {_norm(r[0]).split(" ")[0]: split(r[1]) for r in t["fase"]},
+           "core": split(t["nucleo"][0][1]),
+           "sizes": {_norm(r[0]): int(r[1]) for r in t["risco"]},
+           "types": {_norm(r[0]): split(r[1]) for r in t["tipo"]},
+           "kinds": {_norm(r[0]): split(r[1]) for r in t["natureza"]},
+           "flags": {r[0].strip(): split(r[1]) for r in t["flag"]}}
     missing = [p for p in PHASES.values() if p not in cat["phases"]]
-    if missing:
-        raise UsageError(f"catalog missing phases: {missing}")
+    if missing or set(cat["sizes"]) != set(RISKS):
+        raise UsageError(f"catalog: phases {missing} missing or risks != {RISKS}")
+    if set(cat["kinds"]) != set(KINDS_OF_WORK):
+        raise UsageError(f"catalog: opportunity kinds must be {KINDS_OF_WORK}")
     return cat
 
 
-def select_minds(task: str, phase: str, catalog: dict | None = None) -> dict:
+def select_minds(profile: dict, catalog: dict | None = None) -> dict:
+    """Focus (3 dominant + 1 opposite, the floor) inside a risk-sized set (core six, all 7 groups)."""
     cat = catalog or load_catalog()
-    if phase not in PHASES:
+    if not isinstance(profile, dict):
+        raise UsageError("profile must be a JSON object")
+    ttype = _norm(str(profile.get("type", "code-change")))
+    if ttype not in cat["types"]:
+        raise UsageError(f"type must be one of {sorted(cat['types'])}")
+    risk = _norm(str(profile.get("risk", "medium")))
+    if risk not in RISKS:
+        raise UsageError(f"risk must be one of {list(RISKS)}")
+    kind = profile.get("kind")
+    if kind is not None and kind not in cat["kinds"]:
+        raise UsageError(f"kind must be one of {sorted(cat['kinds'])}")
+    phase = profile.get("phase")
+    if phase is not None and phase not in PHASES:
         raise UsageError(f"phase must be one of {sorted(PHASES)}")
-    task_key = _norm(task)
-    if task_key not in cat["tasks"]:
-        raise UsageError(f"task type must be one of {sorted(cat['tasks'])}")
-    picks = [cat["tasks"][task_key]] if phase != "p0" else []
-    for m in cat["phases"][PHASES[phase]]:
-        if m not in picks:
-            picks.append(m)
-    dominant = picks[:MAX_DOMINANT]
-    opposite, because = None, None
+    if ttype in ELEVATED and RISKS.index(risk) < RISKS.index("high"):
+        risk = "high"  # elevate, never downgrade
+    order = {m["name"]: m["n"] for m in cat["minds"]}
+    group = {m["name"]: m["group"] for m in cat["minds"]}
+    score = {n: 0 for n in order}
+    for n in cat["types"][ttype]:
+        score[n] += 2
+    for n in cat["kinds"].get(kind, []):
+        score[n] += 1
+    for flag, names in cat["flags"].items():
+        if profile.get(flag) is True:  # a string "true" does not count
+            for n in names:
+                score[n] += 1
+    for n in cat["phases"][PHASES[phase]] if phase else []:
+        score[n] += 1
+    by_weight = sorted(score, key=lambda n: (-score[n], order[n]))
+    dominant = by_weight[:MAX_DOMINANT]
+    opposite, because = None, "fallback"
     for d in dominant:
-        for doms, opps in cat["oppositions"]:
-            if d in doms:
-                opposite = next((o for o in opps if o not in dominant), None)
-                if opposite:
-                    because = d
-                    break
+        opposite = next((o for doms, opps in cat["oppositions"] if d in doms
+                         for o in opps if o not in dominant), None)
         if opposite:
+            because = d
             break
     if opposite is None:
-        opposite, because = cat["resolve"](FALLBACK_OPPOSITE), "fallback"
-    by_name = {m["name"]: m for m in cat["minds"]}
-    return {
-        "task": task_key, "phase": phase,
-        "dominant": [{"name": n, "role": by_name[n]["role"]} for n in dominant],
-        "opposite": {"name": opposite, "role": by_name[opposite]["role"], "balances": because},
-        "catalog_size": len(cat["minds"]),
-    }
+        opposite = next(o for o in map(cat["resolve"], FALLBACK_OPPOSITES) if o not in dominant)
+    chosen = list(dict.fromkeys(cat["core"] + dominant + [opposite]))
+    for g in GROUPS:  # one per group before filling by weight
+        if not any(group[n] == g for n in chosen):
+            chosen.append(next(n for n in by_weight if group[n] == g))
+    size = cat["sizes"][risk]
+    for n in by_weight:
+        if len(chosen) >= size:
+            break
+        if n not in chosen:
+            chosen.append(n)
+    chosen.sort(key=lambda n: order[n])
+    return {"type": ttype, "kind": kind, "risk": risk, "phase": phase,
+            "dominant": dominant, "opposite": {"name": opposite, "balances": because},
+            "count": len(chosen),
+            "minds": [{"n": order[n], "name": n, "group": group[n]} for n in chosen]}
+
+
+def matrix_md(catalog: dict | None = None) -> str:
+    cat = catalog or load_catalog()
+    lines = ["# Mind-selection matrix (generated by `bin/proactive_hour.py matrix`; do not edit by hand)", "",
+             "Source: `references/minds.md`. Sizes by risk: " +
+             " · ".join(f"{r} {cat['sizes'][r]}" for r in RISKS) +
+             ". Core: **" + ", ".join(cat["core"]) + "**.", "",
+             "| Type | Focus (3 + 1 opposite) | Set at medium (elevated types: high) |", "|---|---|---|"]
+    for t in cat["types"]:
+        r = select_minds({"type": t, "risk": "medium"}, cat)
+        lines.append(f"| {t} | {', '.join(r['dominant'])} + {r['opposite']['name']} | "
+                     f"{', '.join(m['name'] for m in r['minds'])} ({r['count']}) |")
+    return "\n".join(lines) + "\n"
+
+
+# ── rank (ported from initiative-pulse 0.2.0, Claude Duet, Vek side) ──────────
+QUAD_WEIGHT = {"Q1": 2.0, "Q2": 1.5, "Q3": 1.0, "Q4": 0.3}
+EFFORT_ALIASES = {"S": "S", "P": "S", "M": "M", "L": "L", "G": "L"}  # P/G = pt-BR pequeno/grande
+EFFORT = {"S": 1.0, "M": 1.5, "L": 2.5}
+GATE_ALIASES = {"merge-protegido": "merge-protected", "apply-prod": "prod-apply", "deploy-prod": "prod-apply",
+                "ddl-compartilhado": "shared-ddl", "email": "send-message", "send-email": "send-message",
+                "slack": "send-message", "whatsapp": "send-message", "message": "send-message",
+                "comentario-jira": "ticket-comment", "jira-comment": "ticket-comment",
+                "telas": "ui-refinement", "pagamento": "payment", "assinatura": "signature",
+                "termos": "terms", "seguranca-de-conta": "account-security"}
+GATES_PREP = {"merge-protected", "prod-apply", "shared-ddl", "deploy", "send-message", "ticket-comment",
+              "ui-refinement"}  # agent prepares, a human performs -> B
+GATES_HUMAN = {"payment", "signature", "terms", "account-security", "personal-taste",
+               "data-sovereignty"}  # human only -> C
+
+
+def norm_gate(g) -> str:
+    g = str(g).strip().lower().replace("_", "-")
+    if g.startswith("gate:"):
+        g = g[5:]
+    for alias, canon in GATE_ALIASES.items():
+        if g == alias or g.startswith(alias + "-"):
+            return canon
+    return g
+
+
+def clamp(v, lo=1, hi=5) -> int:
+    if isinstance(v, bool):
+        raise ValueError(f"not a number: {v!r}")
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"not a number: {v!r}") from None
+    if math.isnan(f) or math.isinf(f):
+        raise ValueError("not finite")
+    return int(max(lo, min(hi, round(f))))
+
+
+def quadrant(item: dict) -> str:
+    imp, urg = item.get("important") is True, item.get("urgent") is True
+    return "Q1" if imp and urg else "Q2" if imp else "Q3" if urg else "Q4"
+
+
+def autonomy(item: dict) -> tuple[str, str | None]:
+    """A = agent finishes · B = up to a human gate · C = human only. Fails closed."""
+    if item.get("human_only") is True:
+        return "C", "human-only item"
+    if item.get("source") == "message" and not item.get("linked_task"):
+        return "C", "raised by a message with no operator task: report, never act"
+    gates = {norm_gate(g) for g in (item.get("human_gates") or [])}
+    unknown = gates - GATES_PREP - GATES_HUMAN
+    if unknown:
+        return "C", "unknown gate(s): " + ", ".join(sorted(unknown))
+    if gates & GATES_HUMAN:
+        return "C", "human-only gate: " + ", ".join(sorted(gates & GATES_HUMAN))
+    if gates or item.get("reversible") is not True:
+        return "B", None
+    return "A", None
+
+
+def find_cycles(graph_in: dict[str, list[str]]) -> list[list[str]]:
+    """Strongly connected components with more than one node (or a self-loop), iterative Tarjan."""
+    graph = {v: [d for d in deps if d in graph_in] for v, deps in graph_in.items()}
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on: set[str] = set()
+    out: list[list[str]] = []
+    counter = 0
+    for root in sorted(graph):
+        if root in index:
+            continue
+        work = [(root, 0)]
+        while work:
+            v, i = work.pop()
+            if i == 0:
+                index[v] = low[v] = counter
+                counter += 1
+                stack.append(v)
+                on.add(v)
+            recurse = False
+            for j in range(i, len(graph[v])):
+                w = graph[v][j]
+                if w not in index:
+                    work.append((v, j + 1))
+                    work.append((w, 0))
+                    recurse = True
+                    break
+                if w in on:
+                    low[v] = min(low[v], index[w])
+            if recurse:
+                continue
+            if low[v] == index[v]:
+                comp = []
+                while True:
+                    w = stack.pop()
+                    on.discard(w)
+                    comp.append(w)
+                    if w == v:
+                        break
+                if len(comp) > 1 or v in graph[v]:
+                    out.append(sorted(comp))
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[v])
+    return sorted(out)
+
+
+def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: float = 2,
+         bleeding_only: bool = False) -> dict:
+    raw = (inventory or {}).get("items") or []
+    rows, skipped, seen = [], [], set()
+    for idx, i in enumerate(raw):
+        if not isinstance(i, dict) or not i.get("id"):
+            skipped.append({"id": f"#{idx}", "skip_reason": "invalid row: missing id"})
+            continue
+        rid = str(i["id"])
+        if rid in seen:
+            skipped.append({"id": rid, "skip_reason": "duplicate id (dedup candidate)"})
+            continue
+        seen.add(rid)
+        if i.get("done") is True:
+            continue
+        try:
+            g, u, t = (clamp(i.get(k, 1)) for k in ("gravity", "urgency", "tendency"))
+            blast = clamp(i.get("blast_radius", 1))
+            effort = EFFORT_ALIASES.get(str(i.get("effort", "M")).strip().upper())
+            if effort is None:
+                raise ValueError(f"unknown effort {i.get('effort')!r} (use S/M/L or P/M/G)")
+            kind = i.get("kind", "fix")
+            if kind not in KINDS_OF_WORK:
+                raise ValueError(f"unknown kind {kind!r}")
+        except ValueError as exc:
+            skipped.append({"id": rid, "skip_reason": f"invalid row: {exc}"})
+            continue
+        rows.append(dict(i, id=rid, _g=g, _u=u, _t=t, _blast=blast, _effort=effort, _kind=kind,
+                         _deps=[str(d) for d in (i.get("blocked_by") or [])]))
+    by_id = {r["id"]: r for r in rows}
+    bleeding = {r["id"] for r in rows if r.get("bleeding") is True}
+    frontier = sorted(bleeding)
+    while frontier:  # what blocks a bleeding item bleeds too
+        for d in by_id[frontier.pop()]["_deps"]:
+            if d in by_id and d not in bleeding:
+                bleeding.add(d)
+                frontier.append(d)
+    unblocks = {rid: 0 for rid in by_id}
+    for r in rows:
+        for d in r["_deps"]:
+            if d in unblocks:
+                unblocks[d] += 1
+    cycles = find_cycles({r["id"]: r["_deps"] for r in rows})
+    in_cycle = {n for c in cycles for n in c}
+    out = []
+    for r in rows:
+        rid = r["id"]
+        aut, aut_reason = autonomy(r)
+        gut = r["_g"] * r["_u"] * r["_t"]
+        q = quadrant(r)
+        is_bleeding = rid in bleeding
+        score = gut * QUAD_WEIGHT[q] * (1 + 0.2 * unblocks[rid]) / EFFORT[r["_effort"]] / math.sqrt(r["_blast"])
+        world = r.get("world", "?") if re.fullmatch(r"[a-z0-9-]{1,32}", str(r.get("world", "?"))) else "?"
+        row = {"id": rid, "label": f"{r['_kind']} · {world} · {rid}"[:120],  # closed vocabulary, never source text
+               "world": world, "kind": r["_kind"], "bleeding": is_bleeding, "gut": gut, "quadrant": q,
+               "effort": r["_effort"], "autonomy": aut, "unblocks": unblocks[rid], "score": round(score, 2)}
+        unknown = [d for d in r["_deps"] if d not in by_id]
+        if unknown:
+            row["unknown_deps"] = unknown
+        oah = r.get("owner_active_hours")
+        reason = None
+        if rid in in_cycle:
+            reason = "dependency cycle: break it first"
+        elif any(d in by_id for d in r["_deps"]):
+            reason = "blocked by open item"
+        elif isinstance(oah, (int, float)) and not isinstance(oah, bool) and oah < fresh_hours:
+            reason = f"another agent/person touched it < {fresh_hours:g}h ago (multi-WIP)"
+        elif r.get("decided_recently") is True and r.get("new_fact") is not True:
+            reason = "same decision < 6h without new fact (anti-loop)"
+        elif aut == "C":
+            reason = f"{aut_reason} (report once)"
+        elif bleeding_only and not is_bleeding:
+            reason = "light run: bleeding only"
+        elif not is_bleeding and gut < min_gut:
+            reason = f"below GUT threshold {min_gut}"
+        if reason:
+            row["skip_reason"] = reason
+            skipped.append(row)
+        else:
+            out.append(row)
+    out.sort(key=lambda x: (not x["bleeding"], -x["score"], x["id"]))  # bleeding is a sort key, not a bonus
+    picks, large = [], 0
+    for r in out:
+        if len(picks) >= max_picks:
+            break
+        if r["effort"] == "L":
+            if large:
+                continue
+            large += 1
+        picks.append(r)
+    picked = {p["id"] for p in picks}
+    return {"schema": "proactive-hour/rank@1", "picked": picks,
+            "queued": [r for r in out if r["id"] not in picked],
+            "skipped": skipped, "cycles": cycles, "silent": not picks and not cycles}
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -351,16 +623,39 @@ def main(argv: list[str] | None = None) -> int:
     inv.add_argument("--state-file", default=None, help="previous-cycle state (JSON)")
     inv.add_argument("--no-write-state", action="store_true", help="do not update the state")
     inv.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
-    mi = sub.add_parser("minds", help="up to 3 dominant minds + 1 opposite")
-    mi.add_argument("--task", required=True)
-    mi.add_argument("--phase", required=True, choices=sorted(PHASES))
+    inv.add_argument("--full-every", type=int, default=FULL_EVERY_HOURS, help="FULL mode every N hours")
+    rk = sub.add_parser("rank", help="rank an opportunity inventory (JSON file)")
+    rk.add_argument("inventory")
+    rk.add_argument("--max-picks", type=int, default=3)
+    rk.add_argument("--min-gut", type=int, default=8)
+    rk.add_argument("--bleeding-only", action="store_true", help="LIGHT mode")
+    mi = sub.add_parser("minds", help="focus 3+1 inside a risk-sized set")
+    mi.add_argument("profile", help='JSON, e.g. {"type":"code-change","risk":"medium","phase":"act"}')
     mi.add_argument("--catalog", default=str(MINDS_FILE))
+    mx = sub.add_parser("matrix", help="print references/minds-matrix.md")
+    mx.add_argument("--catalog", default=str(MINDS_FILE))
     args = ap.parse_args(argv)
     try:
         if args.cmd == "inventory":
-            out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout)
+            out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout,
+                            full_every=args.full_every)
+        elif args.cmd == "rank":
+            try:
+                doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise UsageError(f"inventory unreadable: {exc}") from None
+            if not isinstance(doc, dict):
+                raise UsageError("inventory must be a JSON object with 'items'")
+            out = rank(doc, args.max_picks, args.min_gut, bleeding_only=args.bleeding_only)
+        elif args.cmd == "minds":
+            try:
+                profile = json.loads(args.profile)
+            except ValueError as exc:
+                raise UsageError(f"profile is not JSON: {exc}") from None
+            out = select_minds(profile, load_catalog(Path(args.catalog)))
         else:
-            out = select_minds(args.task, args.phase, load_catalog(Path(args.catalog)))
+            sys.stdout.write(matrix_md(load_catalog(Path(args.catalog))))
+            return 0
     except UsageError as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
