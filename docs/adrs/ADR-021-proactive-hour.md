@@ -17,6 +17,14 @@
   - Rejected **Horae** because a public AI project and a self-hosted agent already use that name ([Horae AI](https://horae.ai/), [Horae agent](https://github.com/horae-dev)).
   - Rejected **Kairos** because an existing AI workspace uses that name for agents, memory and routines ([Kairos](https://www.kairos-agents.com/)).
 
+- **Adopting is a separate, explicit order.** Merging this ADR and the skill switches nothing on: no scheduler entry, routine or agent session is created. Activation is class 2 and needs the explicit order of Emilson (t443u: under spend containment nothing starts), the cost opinion of Penny Purser and an installer (Oscar).
+- **Trust boundary (red-team round 1).** Writing the world manifest means running code every hour, so it is pinned by SHA-256 and limited to a read-only executable allowlist; the mind catalog and the script are pinned too, all fail-closed. The cycle runs a `mktemp` copy already hashed (no TOCTOU). A pin mismatch means report once and exit, never a fallback to the rules from memory; only the installer moves a pin, after a merge of a reviewed SHA. The kill-switch is a file read by `inventory` before anything else. Item ids are opaque handles and skip reasons use a closed vocabulary, so source text never reaches the agent as an instruction.
+- **Autonomy stays below the human gates.** A/B/C is self-declared by the model: unattended merges are class 1 on unprotected branches only, messages to people (nudges, charges) are sending and need a draft card, and payment, signature, terms, taste and sovereignty stay human.
+
+## Cost
+
+Estimate (suposição, from the read-only dogfood): 24 wake-ups per day per agent. The 8 FULL hours always run; LIGHT hours run on a hash delta that changes almost every hour in `command` and `path` worlds. That is **8 to 24 ACT cycles per day, about 240 to 720 per month per agent**. A SILENT hour is free only if the scheduler runs `inventory` before it opens a model session (two-stage adapter, `references/operations.md`); a session-first harness pays one session per hour. Minds are postures inside the same session, never extra model calls.
+
 ## Alternatives rejected
 
 - **A fourth loop** next to `on-call-shift`, `ooda-loop` and `virtuous-spiral`: duplication. A live shift has already shown that empty hours come from missing eligible work, not from a missing loop.
