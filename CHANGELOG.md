@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `panoptes` 5.2.0 contract (reviewed candidate, not installed)
+
+- `skills/panoptes/SKILL.md`: multi-harness coordination contract (status beacon, anti-entropy
+  gate, Executor ≠ Reviewer pinned by SHA-256, single-entry bus, Rule 28). Approving or merging a
+  PR by another person is a STOP unless the operator gave express, recorded authorization for that
+  repository. The 15-thread ceiling is concurrency, not budget: each round declares its cost and
+  follows the operator's monetary cap. Activating any n8n flow is a new routine and needs an
+  explicit operator order. Installation needs a PASS by a distinct model and the operator's ok.
+
 ### Added — `cloud-iac-engineer` agent
 
 - New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
