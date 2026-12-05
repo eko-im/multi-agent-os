@@ -1,3 +1,8 @@
+# Claude Approvals config: OBSERVE only (reports, never blocks). Installing the app and any
+# switch to `mode: enforce` are operator decisions. Precondition for enforce: every seat below
+# must be fillable. Agents here may act through the maintainer's own account, which counts as
+# the PR author, so `[humans, "!pr/authors"]` can leave a PR with no eligible approver. Before
+# enforcing, name at least one non-author human (or an accepted reviewer) for each seat.
 version: 1
 mode: observe
 rules:

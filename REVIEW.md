@@ -40,3 +40,10 @@ python skills/transcript-corrector/scripts/check-pii-scope.py
 ```
 
 CI (`.github/workflows/ai-governance-linter.yml`) also checks that the PR title is a Conventional Commit.
+
+## Approvals and the steward
+
+`.claude/approvals.yml` runs in `observe` mode. Moving to `enforce` is an operator decision, and it
+requires seats that can actually be filled (see the header of that file). The steward skill
+(`.claude/skills/steward/`) is off by default and runs only on an explicit operator order that
+names the runner and the budget.

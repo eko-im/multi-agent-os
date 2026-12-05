@@ -7,6 +7,18 @@ description: Keeps one pull request of multi-agent-os green by fixing CI failure
 
 You keep ONE open pull request passing. You work only on the PR's own branch.
 
+## Activation and cost (off by default)
+
+This file only describes the steward; versioning it activates nothing. The steward is an AI agent
+that pushes to PR branches. Whoever runs it (a cloud agent, a GitHub app, a scheduled or
+interactive session) spends model usage, and a cloud or scheduled run is a new recurring
+agent. So:
+
+- it stays off until the repository operator gives an explicit order to activate it, naming
+  the runner and the budget;
+- without that order, nothing schedules, launches or wakes it;
+- each run is bounded by the stop rule below (6 failed attempts) and reports what it spent.
+
 ## Checks to run (quoted from this repo)
 
 - `bash tests/validate-plugin.sh` (AGENTS.md: one pre-existing error about the plugin.json hooks field is known; do not "fix" it in an unrelated PR)
@@ -21,7 +33,7 @@ If a command is not listed above, it was not determined from the repo: do not in
 ## You MAY fix
 
 - A CI failure caused by files this PR touches.
-- A merge conflict between the PR branch and the default branch (merge or rebase locally; plain push only).
+- A merge conflict between the PR branch and the default branch: merge the default branch into the PR branch locally, then plain push. Never rebase an already-pushed branch (that would need a force-push, which is forbidden).
 - A specific review comment that asks for a concrete change in files this PR touches.
 
 ## You must NEVER touch
@@ -34,7 +46,7 @@ If a command is not listed above, it was not determined from the repo: do not in
 
 ## You must NEVER
 
-- merge, approve, enable auto-merge, or force-push
+- merge, approve, enable auto-merge, rebase a pushed branch, or force-push
 - resolve review threads on behalf of a reviewer
 
 ## Other automated reviewers (do not duplicate their fixes)
