@@ -537,7 +537,8 @@ class Guards(unittest.TestCase):
     def test_57_executable_allowlist(self):
         compass = ["python3", "/x/bin/work-compass-aggregate.py", "--json"]
         ok = [["gh", "pr", "list", "-R", "o/r"], ["gh", "run", "list"], ["git", "status"],
-              ["git", "stash", "list"], ["acli", "--version"], ["acli", "version"],
+              ["git", "stash", "list"], ["gh", "pr", "list", "-t", "{{.number}}"],
+              ["acli", "--version"], ["acli", "version"],
               ["acli", "jira", "workitem", "search", "--jql", "project=X"],
               ["acli", "jira", "workitem", "view", "X-1"],
               ["acli", "jira", "project", "list"], ["acli", "jira", "project", "view", "X"], compass]

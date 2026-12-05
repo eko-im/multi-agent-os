@@ -8,7 +8,7 @@ under it) and the cost opinion of Penny Purser (t318u). The PR switches nothing 
 
 - **Writing the world manifest means running code every hour.** `inventory` runs only allowlisted
   read-only executables (`gh pr|issue|run list|view|status|checks`, `gh repo view`,
-  `gh auth status` (never `--web`/`-w`/`--show-token`/`-t`, in any form), read-only `git`, `ls`, `stat`, `acli --version` and `acli jira workitem search|view` / `jira project list|view` only, and
+  `gh auth status` (never `--web`/`-w` in any form, and never `--show-token`/`-t` on `auth`), read-only `git`, `ls`, `stat`, `acli --version` and `acli jira workitem search|view` / `jira project list|view` only, and
   `python3 .../work-compass-aggregate.py` for the compass world), as bare names, no shell. The
   allowlist is the second control; the first is the pin.
 - **The compass world runs a pinned copy:** its manifest entry carries `script_sha256` (the pin of

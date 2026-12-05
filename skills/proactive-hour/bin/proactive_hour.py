@@ -73,8 +73,9 @@ GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv", "--upload-pack", "--re
                    "--open-files-in-pager", "-O")  # flags that write a file or run an executable
 GIT_BRANCH_FLAGS = frozenset({"--list", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
                               "--no-color", "--color=never"})  # `git branch` mutates with -d/-D/-m/-c: list flags only
-GH_DENY_EXACT = frozenset({"-w", "-t"})  # -w opens a browser; -t on `auth status` prints the token
+GH_DENY_EXACT = frozenset({"-w"})  # opens a browser
 GH_DENY_PREFIX = ("--web", "--show-token")  # any form, including --web=true and --show-token=1
+GH_AUTH_TOKEN_FLAGS = frozenset({"-t", "--show-token"})  # only on `gh auth`: -t is --show-token there, --template on `pr list`
 ACLI_READ = frozenset({
     ("jira", "workitem", "search"), ("jira", "workitem", "view"),
     ("jira", "project", "list"), ("jira", "project", "view"),
@@ -133,9 +134,13 @@ def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
     if exe not in ALLOWED_EXECUTABLES:
         raise bad
     verb = tuple(argv[1:3])
-    if exe == "gh" and (verb not in GH_READ or any(
-            a in GH_DENY_EXACT or a.split("=", 1)[0] in GH_DENY_EXACT
-            or any(a.startswith(p) for p in GH_DENY_PREFIX) for a in argv[1:])):
+    def _gh_flag_denied(a: str) -> bool:
+        base = a.split("=", 1)[0]
+        if a in GH_DENY_EXACT or base in GH_DENY_EXACT or any(a.startswith(p) for p in GH_DENY_PREFIX):
+            return True
+        # -t is --show-token only on `auth`; on `pr list` it is --template
+        return argv[1:2] == ["auth"] and (a in GH_AUTH_TOKEN_FLAGS or base in GH_AUTH_TOKEN_FLAGS or a.startswith("--show-token"))
+    if exe == "gh" and (verb not in GH_READ or any(_gh_flag_denied(a) for a in argv[1:])):
         raise bad
     if exe == "git":
         if not (argv[1:2] and (argv[1] in GIT_READ or argv[1] == "branch" or verb in GIT_READ_PAIRS)) \
