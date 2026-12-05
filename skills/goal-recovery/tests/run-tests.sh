@@ -107,6 +107,27 @@ gate_test "wrong data.type const"                         'o["data"]["type"]="bo
 gate_test "inconclusive.reasons not a list"              'o["params"]["inconclusive"]["reasons"]="oops"'
 gate_test "recovered_from not a list"                    'o["params"]["recovered_from"]="oops"'
 
+# EKO-103 (eko-backlog#119): a goal recovered ONLY from the lower rungs (ci/tests) is a legitimate,
+# lower-confidence recovery. The validator must ACCEPT it (exit 0) when it cites those sources and sits
+# above the inconclusive threshold, and must still REFUSE the same envelope once the citation is removed.
+TMPT="$(mktemp)"
+"$PY" - "$HANDOFF" "$TMPT" <<'PY'
+import json, sys
+o = json.load(open(sys.argv[1]))
+p = o["params"]
+p["recovered_from"] = [{"source": "tests", "read": True, "ref": "skills/goal-recovery/tests/run-tests.sh"}]
+p["confidence"] = 0.65          # below a ticket-backed recovery (0.9 in the example), above the 0.60 gate
+p["hypotheses"] = [{"goal": p["goal"], "confidence": 0.65, "evidence": ["tests: suite names the contract"]}]
+json.dump(o, open(sys.argv[2], "w"))
+PY
+if "$PY" "$VALIDATE" "$TMPT" >/dev/null 2>&1; then
+  ok "handoff recovered only from tests (confidence 0.65) validates (exit 0)"
+else
+  bad "handoff recovered only from tests should validate"
+fi
+gate_test_on "$TMPT" "tests-only handoff with the tests citation removed" 'o["params"]["recovered_from"]=[]'
+rm -f "$TMPT"
+
 # --- system-as-prompt (ORIENT-b, the third envelope) ---
 if "$PY" "$VALIDATE" "$SYSTEM" >/dev/null 2>&1; then
   ok "valid system-as-prompt validates (exit 0)"
