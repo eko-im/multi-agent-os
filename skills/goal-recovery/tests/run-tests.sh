@@ -107,6 +107,51 @@ gate_test "wrong data.type const"                         'o["data"]["type"]="bo
 gate_test "inconclusive.reasons not a list"              'o["params"]["inconclusive"]["reasons"]="oops"'
 gate_test "recovered_from not a list"                    'o["params"]["recovered_from"]="oops"'
 
+# EKO-103 (eko-backlog#119): a goal recovered ONLY from the lower rungs (ci/tests) is a legitimate,
+# lower-confidence recovery. The validator must ACCEPT it (exit 0) when it cites those sources and sits
+# above the inconclusive threshold, and must still REFUSE the same envelope once the citation is removed.
+# DoD 1-2 pinned at the source of truth: the schema enum lists ci and tests, both AFTER ticket.
+SCHEMA="$SKILLS/goal-recovery/templates/handoff-as-prompt.schema.json"
+if "$PY" - "$SCHEMA" <<'PY'
+import json, sys
+def find_enum(n):
+    if isinstance(n, dict):
+        e = n.get("enum")
+        if isinstance(e, list) and "ticket" in e:
+            return e
+        for v in n.values():
+            r = find_enum(v)
+            if r: return r
+    elif isinstance(n, list):
+        for v in n:
+            r = find_enum(v)
+            if r: return r
+e = find_enum(json.load(open(sys.argv[1]))) or []
+sys.exit(0 if ("ci" in e and "tests" in e and e.index("ticket") < e.index("ci") < e.index("tests")) else 1)
+PY
+then
+  ok "schema: recovered_from.source enum has ticket < ci < tests"
+else
+  bad "schema: recovered_from.source enum should list ci and tests after ticket"
+fi
+TMPT="$(mktemp)"; trap 'rm -f "$JITTER" "$JITTER2" "$TMPT"' EXIT
+"$PY" - "$HANDOFF" "$TMPT" <<'PY'
+import json, sys
+o = json.load(open(sys.argv[1]))
+p = o["params"]
+p["recovered_from"] = [{"source": "tests", "read": True, "ref": "skills/goal-recovery/tests (suite pinning the goal-loop contract)"}]
+p["confidence"] = 0.65          # below a ticket-backed recovery (0.9 in the example), above the 0.60 gate
+p["hypotheses"] = [{"goal": p["goal"], "confidence": 0.65, "evidence": ["tests: suite names the contract"]}]
+json.dump(o, open(sys.argv[2], "w"))
+PY
+if "$PY" "$VALIDATE" "$TMPT" >/dev/null 2>&1; then
+  ok "handoff recovered only from tests (confidence 0.65) validates (exit 0)"
+else
+  bad "handoff recovered only from tests should validate"
+fi
+gate_test_on "$TMPT" "tests-only handoff with the tests citation removed" 'o["params"]["recovered_from"]=[]'
+rm -f "$TMPT"
+
 # --- system-as-prompt (ORIENT-b, the third envelope) ---
 if "$PY" "$VALIDATE" "$SYSTEM" >/dev/null 2>&1; then
   ok "valid system-as-prompt validates (exit 0)"
