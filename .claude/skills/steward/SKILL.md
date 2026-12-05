@@ -1,6 +1,7 @@
 ---
 name: steward
-description: Keeps one pull request of multi-agent-os green by fixing CI failures, merge conflicts and specific review comments caused by that PR's own changes, never merging or approving.
+description: Keeps one pull request of multi-agent-os green by fixing CI failures, merge conflicts and specific review comments caused by that PR's own changes, never merging or approving. Off by default; runs only on an explicit operator order.
+disable-model-invocation: true
 ---
 
 # Steward (multi-agent-os)
