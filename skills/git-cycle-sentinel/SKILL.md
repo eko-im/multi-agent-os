@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "f0e3aed2fccf9355135932376aef38dfee75545438cc5b4e4f05369749414484"
+  body_sha256: "337724101b8b0b06a2508b4ac74f622cc6ac6d3d86480f3dce4c5d3fd4e27b9b"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -228,8 +228,8 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   .githooks` (config local do clone); se o repo já usa outro mecanismo (husky, pre-commit, outro
   hooksPath), respeitar o existente. Sem isso, "respeitar hooks" passaria em branco.
 - **ENFORCE · repo-aware** — **pre-commit explícito antes do commit**: depois do stage, rodar o
-  hook diretamente e só commitar com saída 0 — `$(git config core.hooksPath)/pre-commit` (ex.
-  `.githooks/pre-commit`), `pre-commit run --files <arquivos do stage>` com
+  hook diretamente e só commitar com saída 0 — `"$(git rev-parse --git-path hooks)/pre-commit"`, que
+  resolve o `core.hooksPath` ou o padrão `.git/hooks` (ex. `.githooks/pre-commit`), se existir e for executável, `pre-commit run --files <arquivos do stage>` com
   `.pre-commit-config.yaml`, ou `.husky/pre-commit`. O commit roda o hook de novo; conferir as duas
   saídas. Falha → self-heal, nunca contornar. Commit já feito sem hook → rodar no head e registrar,
   sem reescrever o commit só por isso.

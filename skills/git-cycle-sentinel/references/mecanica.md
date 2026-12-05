@@ -10,17 +10,19 @@ como se o owner fosse `github.com-meualias` (o alias de host colado no owner) ou
 que remove protocolo **e host (inclusive host-alias)** antes do owner, e tira o `.git`:
 
 ```
+# Mensagens de erro nunca mostram credencial embutida na URL (user:token@): redigir antes de citar.
+redact_url() { printf '%s' "$1" | sed -E 's#^([a-z]+://)[^/@]+@#\1***@#'; }
 # URL efetiva de PUSH (remote.<name>.pushurl pode apontar para outro host); mais de uma = STOP-ERROR
 [ "$(git -C "$REPO" remote get-url --push --all "${REMOTE:-origin}" | wc -l)" -eq 1 ] || die "remote com mais de um destino de push"
 url=$(git -C "$REPO" remote get-url --push "${REMOTE:-origin}")
 # caminho local (absoluto, relativo ou file://) é recusado ANTES do parse (§A6: STOP-ERROR)
-printf '%s' "$url" | grep -Eq '^(https?://|ssh://|[^/@:]+@[^/:]+:|[^/@:]+:[^/])' || die "remote local ou fora de URL/SSH: $url"
-printf '%s' "$url" | grep -Eq '^(/|\./|\.\./|file://)' && die "remote local: $url"
+printf '%s' "$url" | grep -Eq '^(https?://|ssh://|[^/@:]+@[^/:]+:|[^/@:]+:[^/])' || die "remote local ou fora de URL/SSH: $(redact_url "$url")"
+printf '%s' "$url" | grep -Eq '^(/|\./|\.\./|file://)' && die "remote local: $(redact_url "$url")"
 # tira https://<host>/  |  ssh://<host>/  |  qualquer prefixo scp-style [user@]host: (inclusive
 # host-alias puro sem user, ex. "github.com-meualias:")  |  e o sufixo .git
 slug=$(printf '%s' "$url" | sed -E 's#^(https?://[^/]+/|ssh://[^/]+/|[^/@]+@[^:/]+:|[^/@:]+:)##; s#\.git/?$##')
 # slug == "owner/repo"; RECUSA (STOP-ERROR) se não casar ^[^/]+/[^/]+$
-printf '%s' "$slug" | grep -Eq '^[^/]+/[^/]+$' || die "owner/repo não derivável de $url"
+printf '%s' "$slug" | grep -Eq '^[^/]+/[^/]+$' || die "owner/repo não derivável de $(redact_url "$url")"
 ```
 
 As alternativas scp-style `[^/@]+@[^:/]+:` (forma **com user** `<user>@<host>:`, ex. um remote SSH
