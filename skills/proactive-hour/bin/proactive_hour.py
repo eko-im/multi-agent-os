@@ -68,8 +68,7 @@ GH_READ = frozenset({("pr", "list"), ("pr", "view"), ("pr", "status"), ("pr", "c
                      ("issue", "list"), ("issue", "view"), ("issue", "status"),
                      ("run", "list"), ("run", "view"), ("repo", "view"), ("auth", "status")})
 GIT_READ = frozenset({"status", "log", "rev-parse", "diff", "show", "ls-remote", "for-each-ref"})
-GIT_READ_PAIRS = frozenset({("stash", "list"), ("worktree", "list"), ("branch", "--list"),
-                            ("branch", "-vv"), ("branch", "-a")})
+GIT_READ_PAIRS = frozenset({("stash", "list"), ("worktree", "list")})  # `branch` has its own strict check
 GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv")
 GIT_BRANCH_FLAGS = frozenset({"--list", "-l", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
                               "--no-color", "--color=never"})  # `git branch` mutates with -d/-D/-m/-c: list flags only
@@ -133,11 +132,15 @@ def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
     if exe == "gh" and (verb not in GH_READ or GH_DENY_FLAGS & set(argv[1:])):
         raise bad
     if exe == "git":
-        if not (argv[1:2] and (argv[1] in GIT_READ or verb in GIT_READ_PAIRS)) \
+        if not (argv[1:2] and (argv[1] in GIT_READ or argv[1] == "branch" or verb in GIT_READ_PAIRS)) \
                 or any(a.startswith(GIT_DENY_FLAGS) for a in argv[1:]):
             raise bad
-        if argv[1] == "branch" and not set(argv[2:]) <= GIT_BRANCH_FLAGS:
-            raise bad
+        if argv[1] == "branch":
+            flags = [a for a in argv[2:] if a.startswith("-")]
+            operands = [a for a in argv[2:] if not a.startswith("-")]
+            # a bare operand creates a branch unless --list/-l is present (then it is a filter pattern)
+            if not set(flags) <= GIT_BRANCH_FLAGS or (operands and not {"--list", "-l"} & set(flags)):
+                raise bad
     if exe == "acli" and (argv[1:2] not in (["jira"], ["--version"], ["version"])
                           or ACLI_WRITE_VERBS & {a.lower() for a in argv[2:]}):
         raise bad
