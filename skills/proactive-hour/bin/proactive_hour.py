@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""proactive_hour.py — deterministic half of the `proactive-hour` preset (soul-name Horae).
+"""proactive_hour.py — deterministic half of the `proactive-hour` preset.
 
 Run it as `python3 -I proactive_hour.py ...`, pinned by SHA-256 in the heartbeat prompt.
 Stdlib only, JSON out, same input -> same output, no network of its own, no model call:

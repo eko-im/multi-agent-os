@@ -1,7 +1,7 @@
 ---
 name: proactive-hour
 description: >
-  Soul-name Horae. Compose-only preset for the hourly proactive heartbeat (24x7, every hour,
+  Compose-only preset for the hourly proactive heartbeat (24x7, every hour,
   weekends and holidays included): stop bleeding first, inventory every declared world as
   OK/DEGRADED/AUSENTE, hash the state and end in silence (no model call) when nothing changed,
   else rank opportunities deterministically (bleeding first, GUT x Eisenhower, fail-closed
@@ -15,15 +15,14 @@ license: MIT
 metadata:
   version: "0.1.0"
   family: orchestration-convergence
-  display_name: "Horae"
+  display_name: "A Hora da Pró-atividade"
   dogfood_status: read-only-inventory-dogfood  # one read-only box inventory; no live hourly cycle yet
 ---
 
-# Proactive Hour (Horae)
+# A Hora da Pró-atividade
 
-The Horae are the Greek Hours, keepers of the order of time and of each thing arriving in its
-turn. The five "hours" of a proactive agent (be proactive, act, wake up, produce, carry on) are
-phases of **one** hourly cycle, not five routines and not a new loop. Decision record:
+This is the single hourly proactive heartbeat preset, identified technically as `proactive-hour`;
+it is not a new agent, loop or scheduler. Decision record:
 [`docs/adrs/ADR-021-proactive-hour.md`](../../docs/adrs/ADR-021-proactive-hour.md).
 
 ## Composition (referenced, never restated)
@@ -31,7 +30,7 @@ phases of **one** hourly cycle, not five routines and not a new loop. Decision r
 `on-call-shift` holds the cycle (lease, budget, handoff) · `work-compass` aggregates work items ·
 `pulse` / `work-drain` triage and drain · `ooda-loop` runs each item to DoD · `virtuous-spiral`
 decides HOTL and prunes theater · `git-cycle-sentinel` and `red-team` close code changes.
-Horae owns only the deterministic part, one stdlib script: `bin/proactive_hour.py`.
+The skill owns only the deterministic part, one stdlib script: `bin/proactive_hour.py`.
 
 | Subcommand | Does | Costs a model call? |
 |---|---|---|
