@@ -1,0 +1,16 @@
+# Claude Approvals config: OBSERVE only (reports, never blocks). Installing the app and any
+# switch to `mode: enforce` are operator decisions. Precondition for enforce: every seat below
+# must be fillable. Agents here may act through the maintainer's own account, which counts as
+# the PR author, so `[humans, "!pr/authors"]` can leave a PR with no eligible approver. Before
+# enforcing, name at least one non-author human (or an accepted reviewer) for each seat.
+version: 1
+mode: observe
+rules:
+  - purpose: "Every change takes one reviewer who is not its author. Claude comments and never approves."
+    paths: ["**"]
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
+    advisory: ["claude/code_review"]
+  - purpose: "A change to the review rules takes one reviewer who is not its author."
+    paths: ["**/.claude/**", "**/REVIEW.md", "**/.gitattributes", "**/.gitmodules"]
+    nested: inherit
+    verdict: { claude: comments, seats: [{ count: 1, from: [humans, "!pr/authors"] }] }
