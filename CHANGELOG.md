@@ -13,9 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `findings`, and a non-zero gitleaks exit no longer aborts before the manifest (#399).
 - `preflight` SessionStart heal never rebases; a diverged branch DEFERs. Rebase is
   opt-in via `GSS_ALLOW_REBASE=1`. Fast-forward of a clean tree is unchanged.
+- `session-fission/snapshot.sh`: the gitleaks log check no longer pipes into
+  `grep -q` (SIGPIPE 141 under pipefail turned an ERR scan into `clean`); a manifest
+  whose scan did not complete (`scan-error`/`skipped`) is never reused, so a retry
+  re-scans instead of reporting `cached`.
 - `worktree-gate.sh`: an unexpected fault while gating a git command now blocks
-  (exit 2) instead of letting the command run; the AI-CLI self-heal relay is opt-in
-  (`MAOS_SELFHEAL=1`).
+  (exit 2) instead of letting the command run, including a run-log allocation
+  failure before the self-heal trap. The AI-CLI self-heal relay is opt-in
+  (`MAOS_SELFHEAL=1`, off by default) and proposal-only: verified read-only
+  harnesses (kiro-cli, claude, codex), answer saved to a proposal file, no write or
+  shell tools.
 - Test fixtures: new `tests/lib/fixture-guard.sh` stops allocation, mkdir and
   directory-entry failures and inherited `GIT_DIR` before any git mutation; applied to
   the locus, gitleaks-config, preflight-r0 and worktree-gate suites (#495).

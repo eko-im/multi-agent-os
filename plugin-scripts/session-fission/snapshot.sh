@@ -5,7 +5,7 @@
 #  * @reason Copy the source transcript to a backup dir + write a manifest + run gitleaks,
 #  *         BEFORE any archive/reseed op. The source is read-only; this only copies OUT.
 #  * @impact Writes a snapshot + manifest under the backup dir. Never touches the source.
-#  * @version 0.1.1
+#  * @version 0.1.2
 #  */
 
 set -euo pipefail
@@ -62,12 +62,21 @@ EXISTING=""
 shopt -s nullglob
 _manifests=( "$BACKUP_DIR"/*.manifest.yaml )
 shopt -u nullglob
+# Reuse only a manifest whose scan COMPLETED (gitleaks clean or findings) and whose
+# snapshot file ITSELF still exists. A scan-error/skipped manifest must never be
+# reused: a retry after fixing the scanner has to re-scan, not report "cached" over
+# an incomplete scan; a stale manifest whose .jsonl was deleted must not report a
+# phantom reuse either. Every matching manifest is checked, not just the first.
 if [ "${#_manifests[@]}" -gt 0 ] && printf '%s' "$SHA" | grep -qE '^[0-9a-f]{64}$'; then
-  EXISTING="$(grep -l "source_sha256: \"$SHA\"" "${_manifests[@]}" 2>/dev/null | head -1 || true)"
+  for _m in "${_manifests[@]}"; do
+    grep -qF "source_sha256: \"$SHA\"" "$_m" 2>/dev/null || continue
+    _gl="$(sed -n 's/^gitleaks: "\(.*\)"$/\1/p' "$_m" | head -1 || true)"
+    case "$_gl" in clean|findings) ;; *) continue ;; esac
+    [ -f "${_m%.manifest.yaml}" ] || continue
+    EXISTING="$_m"; break
+  done
 fi
-# Only reuse when the snapshot file ITSELF still exists — a stale manifest whose
-# .jsonl was deleted must NOT report a phantom reuse; fall through to re-create.
-if [ -n "$EXISTING" ] && [ -f "${EXISTING%.manifest.yaml}" ]; then
+if [ -n "$EXISTING" ]; then
   SNAP="${EXISTING%.manifest.yaml}"
   # Mirror the cache-miss envelope's key set (gitleaks + sanitized_utc) so callers
   # parse a stable schema regardless of cache hit/miss; values come from the manifest.
@@ -112,8 +121,14 @@ if command -v gitleaks >/dev/null 2>&1; then
     # stays in the private dir and is never printed.
     # NO_COLOR=1 above; ANSI codes are also stripped, since coloured zerolog output
     # writes the level as ESC[31mERR ESC[0m with no surrounding whitespace.
-    if sed 's/\x1b\[[0-9;]*m//g' "$GL_LOG" 2>/dev/null \
-        | grep -Eq '(^|[[:space:]])(ERR|FTL)([[:space:]]|$)|"level":"(error|fatal)"'; then
+    # No pipe into `grep -q`: an early match would close the pipe, the writer would
+    # take SIGPIPE (141) and, under pipefail, an ERR scan would read as "clean". The
+    # ANSI-stripped log is written to the private dir first; if that step fails, the
+    # log cannot be checked and the scan is reported as scan-error (fail closed).
+    GL_LOG_PLAIN="$GL_DIR/stderr.plain.log"
+    if ! sed 's/\x1b\[[0-9;]*m//g' "$GL_LOG" > "$GL_LOG_PLAIN" 2>/dev/null; then
+      GL="scan-error"
+    elif grep -Eq '(^|[[:space:]])(ERR|FTL)([[:space:]]|$)|"level":"(error|fatal)"' "$GL_LOG_PLAIN"; then
       GL="scan-error"
     elif [ "$GL_RC" -eq 0 ]; then
       GL="clean"

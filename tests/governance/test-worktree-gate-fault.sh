@@ -17,8 +17,9 @@ GATE="$SBX/governance/worktree-gate.sh"
 
 # Fake AI CLI: records that it was launched.
 mkdir -p "$SBX/bin"
-printf '#!/usr/bin/env bash\ntouch "%s/claude-launched"\n' "$SBX" > "$SBX/bin/claude"
-chmod +x "$SBX/bin/claude"
+printf '#!/usr/bin/env bash\ntouch "%s/claude-launched"\nprintf "%%s\\n" "$@" > "%s/claude-args"\necho "proposed diff"\n' "$SBX" "$SBX" > "$SBX/bin/claude"
+printf '#!/usr/bin/env bash\ntouch "%s/opencode-launched"\n' "$SBX" > "$SBX/bin/opencode"
+chmod +x "$SBX/bin/claude" "$SBX/bin/opencode"
 
 PASS=0; FAIL=0
 ok()  { echo "  PASS $1"; PASS=$((PASS+1)); }
@@ -42,6 +43,17 @@ rm -f "$SBX/claude-launched"
 rc="$(printf '%s' '{"tool_input":{"command":"git commit -m x"}}' | MAOS_SELFHEAL=1 MAOS_AI_HARNESS=claude PATH="$SBX/bin:$PATH" TMPDIR="$SBX" bash "$GATE" >/dev/null 2>&1; echo $?)"
 [ -e "$SBX/claude-launched" ] && ok "opt-in relay still dispatches (positive control)" || bad "opt-in relay did not dispatch"
 [ "$rc" = 2 ] && ok "opt-in relay still blocks the git command" || bad "opt-in exit=$rc (want 2)"
+# Proposal only: a governance hook must never hand write/shell tools to the harness.
+if grep -q -- '--allowedTools=Read,Grep,Glob' "$SBX/claude-args" 2>/dev/null \
+   && ! grep -Eq 'Write|Edit|Bash' "$SBX/claude-args"; then
+  ok "opt-in relay is read-only (Read,Grep,Glob; no Write/Edit/Bash)"
+else bad "opt-in relay tool set: $(tr '\n' ' ' < "$SBX/claude-args" 2>/dev/null)"; fi
+ls "$SBX"/worktree-gate.heal.*.proposal.md >/dev/null 2>&1 \
+  && ok "harness answer saved to a proposal file" || bad "no proposal file written"
+# A harness without a verified read-only mode is never launched, even when named.
+rc="$(printf '%s' '{"tool_input":{"command":"git commit -m x"}}' | MAOS_SELFHEAL=1 MAOS_AI_HARNESS=opencode PATH="$SBX/bin:$PATH" TMPDIR="$SBX" bash "$GATE" >/dev/null 2>&1; echo $?)"
+[ ! -e "$SBX/opencode-launched" ] && [ "$rc" = 2 ] && ok "unverified harness not launched; still blocks" \
+  || bad "unverified harness launched or exit=$rc"
 
 # Faults INSIDE a function or from `set -u` never fire an ERR trap (no errtrace)
 # and exit 1; the gate must still block. Evaluated in a fresh repo on main so the
@@ -65,6 +77,15 @@ for kind in fn unbound; do
 done
 rc="$(fx_enter "$REPO" && printf '%s' '{"tool_input":{"command":"git checkout -b feat/x"}}' | bash "$SRC/worktree-gate.sh" >/dev/null 2>&1; echo $?)"
 [ "$rc" = 2 ] && ok "healthy hook blocks branch creation on main (control)" || bad "healthy hook RF01 exit=$rc (want 2)"
+
+# Run-log allocation failure happens BEFORE the self-heal trap: it must not leave the
+# git command unchecked (non-0/non-2 exit). A failing mktemp stub plays the fault.
+mkdir -p "$SBX/nomk"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$SBX/nomk/mktemp"; chmod +x "$SBX/nomk/mktemp"
+rc="$(fx_enter "$REPO" && printf '%s' '{"tool_input":{"command":"git checkout -b feat/x"}}' | PATH="$SBX/nomk:$PATH" TMPDIR="$SBX" bash "$SRC/worktree-gate.sh" >/dev/null 2>&1; echo $?)"
+[ "$rc" = 2 ] && ok "mktemp failure on git command still blocks (exit 2)" || bad "mktemp failure exit=$rc (want 2)"
+rc="$(printf '%s' '{"tool_input":{"command":"ls"}}' | PATH="$SBX/nomk:$PATH" TMPDIR="$SBX" bash "$SRC/worktree-gate.sh" >/dev/null 2>&1; echo $?)"
+[ "$rc" = 0 ] || [ "$rc" = 2 ] && ok "mktemp failure never yields a non-blocking hook error ($rc)" || bad "mktemp failure on ls exit=$rc"
 
 # Positive control: the unbroken hook still allows a plain non-git command.
 rc="$(printf '%s' '{"tool_input":{"command":"ls"}}' | bash "$SRC/worktree-gate.sh" >/dev/null 2>&1; echo $?)"

@@ -16,6 +16,10 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
+# Early fail-closed guard: until the self-heal EXIT trap below is installed, any
+# exit other than an allow (0) or a block (2) is a fault and BLOCKS (exit 2), e.g.
+# a failure while allocating the run log. Replaced by `trap self_heal EXIT`.
+trap '_ec=$?; case "$_ec" in 0|2) exit "$_ec" ;; *) exit 2 ;; esac' EXIT
 
 # ─────────────────────────────────────────────────────────────────────────────
 # self-heal-relay (Anima: "self-heal-relay", soul-name "Phoenix") — pattern doc:
@@ -24,9 +28,10 @@ set -euo pipefail
 # On an UNEXPECTED fault (unbound var, require_jq failure, a `source` failing, an
 # unexpected non-0/non-2 exit under `set -e`) this hook captures a run log + writes
 # an UNTRUSTED-labelled prompt file, then RELAYS the error to an AI harness through
-# a harness-agnostic fallback chain (kiro-cli → claude → codex → opencode → gemini →
-# crush → amp), most-qualified-first, each with its OWN headless syntax + a SCOPED
-# (never trust-all) tool set. The human still reviews the diff.
+# the VERIFIED read-only chain (kiro-cli → claude → codex). PROPOSAL ONLY: this is a
+# governance hook, so the harness gets read-only tools (SHR_TIER_LOCK=propose, see
+# docs/self-heal-relay.md), never write or shell, and its answer is saved to a
+# proposal file for a human to review. Unverified harnesses are never launched.
 #
 # FAIL CLOSED: an unexpected fault while gating a git command (or an unreadable
 # input) exits 2 = BLOCK. A non-2 exit is a non-blocking hook error in Claude Code,
@@ -34,9 +39,9 @@ set -euo pipefail
 # Commands that do not start with `git` (the gate's own scope, e.g. `cd x && git commit`)
 # are outside it and keep the original exit code.
 #
-# Relay is OPT-IN (MAOS_SELFHEAL=1). It launches an installed AI CLI with file and
-# shell tools on a prompt that embeds the run log; doing that by default from a
-# PreToolUse hook, on every fault, is not acceptable for a guardrail.
+# Relay is OPT-IN (MAOS_SELFHEAL=1, default 0 = off). Even when enabled it launches
+# an installed AI CLI with READ-ONLY tools on a prompt that embeds the (untrusted)
+# run log, and writes nothing but a proposal file.
 #
 # CRITICAL — fires ONLY on an UNEXPECTED fault, NEVER on the legitimate `exit 2`
 # BLOCK or `exit 0` allow (valid gate verdicts). It is an EXIT trap, not ERR: bash
@@ -58,7 +63,7 @@ _MAOS_DEGRADED=0   # never inherited from the environment; set below only when j
 # then a $$ fallback — identical technique to bin/kirocrew-extras.
 _MAOS_TMP="${TMPDIR:-/tmp}"; _MAOS_TMP="${_MAOS_TMP%/}"
 RUNLOG="$(mktemp "${_MAOS_TMP}/worktree-gate.run.XXXXXX" 2>/dev/null \
-          || mktemp -t worktree-gate.run 2>/dev/null)"
+          || mktemp -t worktree-gate.run 2>/dev/null)" || RUNLOG=""
 : "${RUNLOG:=${_MAOS_TMP}/worktree-gate.run.$$.log}"
 SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
@@ -66,37 +71,28 @@ SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOUR
 # verdict on stdout is never touched by the tee.
 exec 2> >(tee -a "$RUNLOG" >&2)
 
-AI_HARNESS_ORDER_DEFAULT="kiro-cli claude codex opencode gemini crush amp"
+# Only harnesses with a verified READ-ONLY headless mode (docs/self-heal-relay.md).
+AI_HARNESS_ORDER_DEFAULT="kiro-cli claude codex"
 
 harness_available() { command -v "$1" >/dev/null 2>&1; }
 
 run_harness() {
-  # $1 = harness name, $2 = prompt file. Each uses its OWN headless syntax; a
-  # SCOPED tool set where the CLI supports it — never trust-all.
-  local h="$1" pf="$2" prompt
-  prompt="$(cat "$pf")"
+  # $1 = harness name, $2 = prompt file, $3 = proposal file. PROPOSAL ONLY: each
+  # harness runs with READ-ONLY tools (the verified propose tier of
+  # docs/self-heal-relay.md), prompt on stdin, answer saved to the proposal file
+  # (never to stdout, which carries the hook's JSON-RPC verdict). No fallback to a
+  # broader tool set; a harness without a verified read-only mode is not run.
+  local h="$1" pf="$2" out="$3"
   case "$h" in
-    kiro-cli) kiro-cli chat --no-interactive \
-                --trust-tools=fs_read,fs_write,execute_bash "$prompt" ;;
-    claude)   claude -p "$prompt" \
-                --allowedTools "Read,Edit,Write,Bash" 2>/dev/null \
-              || claude -p "$prompt" ;;
-    codex)    codex exec "$prompt" 2>/dev/null \
-              || codex --quiet "$prompt" ;;
-    opencode) opencode run "$prompt" 2>/dev/null \
-              || opencode -p "$prompt" ;;
-    gemini)   gemini -p "$prompt" 2>/dev/null \
-              || gemini prompt "$prompt" ;;
-    crush)    crush run "$prompt" 2>/dev/null \
-              || crush -p "$prompt" ;;
-    amp)      amp -x "$prompt" 2>/dev/null \
-              || amp run "$prompt" ;;
-    *)        return 127 ;;
+    kiro-cli) kiro-cli chat --no-interactive --trust-tools=fs_read < "$pf" > "$out" ;;
+    claude)   claude -p --allowedTools=Read,Grep,Glob < "$pf" > "$out" ;;
+    codex)    codex exec --skip-git-repo-check --sandbox read-only - < "$pf" > "$out" ;;
+    *)        echo "    $h has no verified read-only mode; not launched" >&2; return 127 ;;
   esac
 }
 
 dispatch_ai_harness() {
-  local pf="$1"
+  local pf="$1" out="$2"
   local order="${MAOS_AI_HARNESS:-$AI_HARNESS_ORDER_DEFAULT}"
   local tried=() h
   set -f
@@ -104,8 +100,8 @@ dispatch_ai_harness() {
     harness_available "$h" || continue
     tried+=("$h")
     echo "    trying harness: $h" >&2
-    if run_harness "$h" "$pf"; then
-      echo "    ✓ repair dispatched via: $h" >&2
+    if run_harness "$h" "$pf" "$out"; then
+      echo "    ✓ repair proposal written via $h: $out" >&2
       set +f
       return 0
     fi
@@ -183,15 +179,16 @@ self_heal() {
     echo '```'
     echo
     echo "## Task"
-    echo "Root-cause the fault and fix \`$SELF_PATH\`. DO NOT weaken the gate's block"
-    echo "semantics: exit 2 must remain an intentional BLOCK, exit 0 an allow, and the"
-    echo "hook's stdout JSON-RPC verdict must stay uncorrupted. Follow the"
-    echo "executable-scripts standard in ~/.kiro/steering/. Keep changes minimal"
-    echo "and show a diff."
+    echo "PROPOSAL ONLY: you have read-only tools. Do NOT edit, write or run anything."
+    echo "Root-cause the fault and PROPOSE a minimal fix to \`$SELF_PATH\` as a unified"
+    echo "diff for a human to review. The fix must not weaken the gate's block semantics:"
+    echo "exit 2 must remain an intentional BLOCK, exit 0 an allow, and the hook's stdout"
+    echo "JSON-RPC verdict must stay uncorrupted. Follow the executable-scripts standard"
+    echo "in ~/.kiro/steering/."
   } > "$prompt_file"
 
-  echo "  → dispatching an AI harness for auto-repair (prompt: $prompt_file)" >&2
-  dispatch_ai_harness "$prompt_file" || \
+  echo "  → asking an AI harness (read-only) for a repair proposal (prompt: $prompt_file)" >&2
+  dispatch_ai_harness "$prompt_file" "$prompt_file.proposal.md" || \
     echo "  no AI harness could run the repair; review $prompt_file and $RUNLOG" >&2
   exit "$verdict"
 }

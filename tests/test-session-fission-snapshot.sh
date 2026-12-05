@@ -29,6 +29,9 @@ case "${GL_STUB_MODE:?}" in
   errclean) echo "8:33PM ERR failed to scan file error=\"permission denied\"" >&2; exit 0 ;;
   errcolor) printf '8:33PM \033[31mERR\033[0m failed to scan file\n' >&2; exit 0 ;;
   warnonly) echo "8:33PM WRN partial scan of large file skipped" >&2; exit 0 ;;
+  errbig)   { echo "8:33PM ERR failed to scan file error=\"permission denied\""
+              i=0; while [ "$i" -lt 200000 ]; do echo "8:33PM INF scanning chunk $i"; i=$((i+1)); done; } >&2
+            exit 0 ;;
 esac
 STUB
 chmod +x "$SBX/bin/gitleaks"
@@ -54,6 +57,33 @@ check partial  scan-error
 check errclean scan-error
 check errcolor scan-error
 check warnonly clean
+# SIGPIPE regression: ERR on the first line of a 200k-line log must not read as clean
+# (a `| grep -q` consumer exits early, the writer gets 141 and pipefail hid the match).
+check errbig   scan-error
+
+# Cache regression: a manifest whose scan did not complete (scan-error) must never be
+# reused; a retry with the same transcript re-scans. A completed scan IS reused.
+cache_case() {
+  local dir="$SBX/out-cache" t="$SBX/t-cache.jsonl" out n
+  printf '{"n":1,"mode":"cache"}\n' > "$t"
+  GL_STUB_MODE=errclean PATH="$SBX/bin:$PATH" bash "$SNAPSHOT" "$t" "$dir" >/dev/null
+  sleep 1   # distinct UTC timestamp for the second snapshot file
+  out="$(GL_STUB_MODE=clean PATH="$SBX/bin:$PATH" bash "$SNAPSHOT" "$t" "$dir")"
+  case "$out" in
+    *'"idempotent":true'*) echo "  FAIL cache: scan-error manifest was reused ($out)"; FAIL=$((FAIL+1)) ;;
+    *'"gitleaks":"clean"'*) echo "  PASS cache: retry after scan-error re-scans -> clean"; PASS=$((PASS+1)) ;;
+    *) echo "  FAIL cache: unexpected envelope ($out)"; FAIL=$((FAIL+1)) ;;
+  esac
+  out="$(GL_STUB_MODE=clean PATH="$SBX/bin:$PATH" bash "$SNAPSHOT" "$t" "$dir")"
+  n="$(find "$dir" -name '*.manifest.yaml' | wc -l | tr -d ' ')"
+  case "$out" in
+    *'"idempotent":true'*'"gitleaks":"cached"'*)
+      if [ "$n" = 2 ]; then echo "  PASS cache: completed scan reused (2 manifests)"; PASS=$((PASS+1))
+      else echo "  FAIL cache: want 2 manifests, got $n"; FAIL=$((FAIL+1)); fi ;;
+    *) echo "  FAIL cache: completed scan not reused ($out)"; FAIL=$((FAIL+1)) ;;
+  esac
+}
+cache_case
 
 echo "session-fission snapshot: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
