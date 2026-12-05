@@ -253,7 +253,7 @@ class Inventory(unittest.TestCase):
         first = ph.inventory(m, self.state, True)
         self.assertTrue(first["delta"])
         self.assertEqual(first["verdict"], "ACT")
-        second = ph.inventory(m, self.state, True)
+        second = ph.inventory(m, self.state, True, now=datetime(2026, 12, 5, 1, tzinfo=timezone.utc))  # LIGHT hour
         self.assertFalse(second["delta"])
         self.assertEqual(second["verdict"], "SILENT")
         self.assertEqual(second["previous_hash"], first["state_hash"])
@@ -420,6 +420,12 @@ class Inventory(unittest.TestCase):
             w = [{"id": "c", "kind": "compass", "argv": [PY, "-c", f"print({out!r})"]}]
             self.assertEqual(ph.inventory(_manifest(self.d, w), None, False)["worlds"][0]["status"],
                              "DEGRADED", out)
+
+    def test_53_git_stash_selectors_keep_their_routable_id(self):
+        self.assertEqual(ph.safe_id("stash:stash@{0}"), "stash:stash@{0}")
+        self.assertEqual(ph.safe_id("stash:stash@{12}"), "stash:stash@{12}")
+        for bad in ("stash:stash@{x}", "stash:stash@{0}$(id)", "branch:a{0}"):
+            self.assertTrue(ph.safe_id(bad).startswith("h:"), bad)
 
     def test_49_untrusted_ids_are_hashed(self):
         self.assertEqual(ph.safe_id("pr:r#12"), "pr:r#12")

@@ -108,7 +108,7 @@ flagged items are eligible; `meta.unavailable` → DEGRADED), `path` (names, siz
 never read), `declared` (the operator states DEGRADED/AUSENTE honestly). Output
 `proactive-hour/inventory@1`: `state_hash`, `previous_hash`, `delta`, `changed_worlds`, `mode`,
 `counts`, `worlds[]`, `eligible_items[]` (≤ 50 per world), `new_items[]` (`world:id`), `verdict`.
-Item ids are restricted to a closed charset; anything else becomes `h:<sha256 prefix>`. Raw output
+Item ids are restricted to a closed charset (plus git stash selectors `stash:stash@{N}`, so work-compass can still route them); anything else becomes `h:<sha256 prefix>`. Raw output
 and source titles never leave the probe. `--no-write-state` keeps a run strictly read-only.
 
 ## Floor and anti-patterns

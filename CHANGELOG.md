@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `minds`: 3 dominant + 1 opposite inside a 9/15/23/33 set with the core six and all 7 groups.
   - `matrix`: drift-tested.
 - `references/minds.md` is the single 45-mind catalog. It reconciles the earlier catalogs through aliases. `references/heartbeat-prompt.md` is the only prompt, vendor-neutral with `{{slots}}`, so each harness adapter stays thin.
-- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (Claude Duet, Vek side). 50 unittest scenarios.
+- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (Claude Duet, Vek side). 51 unittest scenarios.
 
 ### Added — `cloud-iac-engineer` agent
 

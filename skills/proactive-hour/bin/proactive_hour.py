@@ -134,12 +134,15 @@ def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
 
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9._:/#@+-]{1,80}")
+_STASH_ID = re.compile(r"stash:stash@\{[0-9]{1,4}\}")  # work-compass routes stashes by this exact id
 
 
 def safe_id(value) -> str:
     """Item ids reach an unattended agent: keep only a closed charset, else a hash (never source text)."""
     text = str(value)
-    return text if _SAFE_ID.fullmatch(text) else "h:" + _sha(text.encode())[:12]
+    if _SAFE_ID.fullmatch(text) or _STASH_ID.fullmatch(text):
+        return text
+    return "h:" + _sha(text.encode())[:12]
 
 
 def _pick_items(world_id: str, rows, id_key: str) -> list[dict]:
