@@ -74,7 +74,9 @@ REDACTIONS: List[Tuple[str, re.Pattern, int]] = [
     # value: a quoted string (escapes kept inside), a string quoted with escaped quotes as it sits inside a
     # raw JSON line (taken up to the next delimiter, so an embedded \" cannot end it early), or a bare word
     ("assignment", re.compile(r"(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*?(?:" + _KW + r"))([\"']?\s*[:=]\s*)"
-                              r"(\"(?:[^\"\\\r\n]|\\.)+\"|'(?:[^'\\\r\n]|\\.)+'|\\[\"'][^\s,;{}\[\]]*|[^\s\"',;\\]+)"), 2),
+                              r"(\"(?:[^\"\\\r\n]|\\.)+\"|'(?:[^'\\\r\n]|\\.)+'|"
+                              r"\\\"(?:(?!\\\")[^\r\n])*\\\"|\\'(?:(?!\\')[^\r\n])*\\'|"
+                              r"\\[\"'][^\s,;{}\[\]]*|[^\s\"',;\\]+)"), 2),
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), 0),
     ("cpf", re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), 0),
     ("opaque-blob", re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}"), 0),
@@ -448,6 +450,7 @@ class Ctx:
             self.matchers.append((t, tb, rx))
             self.forms[t] = [f.decode("utf-8") for f in forms]
         self.pids = {p.pid for p in self.procs} if self.procs is not None else set()
+        self.by_pid = {p.pid: p for p in self.procs} if self.procs is not None else {}
 
     def p(self, *parts: str) -> str:
         return os.path.join(self.home, *parts)
@@ -465,7 +468,11 @@ class Ctx:
         return self.since is not None and when is not None and when < self.since
 
     def alive(self, pid) -> bool:
-        return isinstance(pid, int) and pid in self.pids
+        """A registry/lease/lock PID counts only if that process is running AND is this harness's binary:
+        a stale file whose PID was reused by an unrelated process must not read as live."""
+        if not isinstance(pid, int) or pid not in self.pids:
+            return False
+        return proc_is_harness(self.by_pid[pid], self.stat.harness)
 
 
 @dataclass
@@ -474,23 +481,47 @@ class Hit:
     context: str
 
 
+SCAN_CHUNK = 4 * 1024 * 1024  # a larger buffer is matched chunk by chunk so the deadline can interrupt it
+
+
+def _count_term(buf: bytes, tb: bytes, rx, maxlen: int, ctx: Ctx) -> Tuple[int, int, int]:
+    """-> (count, first position, first match length) for one term. Buffers over SCAN_CHUNK are matched in
+    chunks (with a maxlen-1 overlap, counting a match only in the chunk where it starts) and the deadline is
+    checked between chunks: on expiry the partial result is returned and stat.timed_out is set."""
+    n, pos, ln = 0, -1, len(tb)
+    size = len(buf)
+    for start in range(0, max(size, 1), SCAN_CHUNK):
+        if start and ctx.expired():
+            break
+        end = min(start + SCAN_CHUNK, size)
+        seg = buf if size <= SCAN_CHUNK else buf[start:min(end + maxlen - 1, size)]
+        if rx is None:
+            p = seg.find(tb)
+            while p >= 0 and n < COUNT_CAP and start + p < end:
+                if pos < 0:
+                    pos = start + p
+                n += 1
+                p = seg.find(tb, p + len(tb))
+        else:
+            for m in rx.finditer(seg):
+                if start + m.start() >= end:
+                    break
+                if pos < 0:
+                    pos, ln = start + m.start(), m.end() - m.start()
+                n += 1
+                if n >= COUNT_CAP:
+                    break
+        if n >= COUNT_CAP:
+            break
+    return n, pos, ln
+
+
 def scan_buffer(buf: bytes, ctx: Ctx) -> Optional[Hit]:
     counts: Dict[str, int] = {}
     first, first_len, first_term = -1, 0, ""
     for term, tb, rx in ctx.matchers:
-        n, pos, ln = 0, -1, len(tb)
-        if rx is None:
-            p = pos = buf.find(tb)
-            while p >= 0 and n < COUNT_CAP:
-                n += 1
-                p = buf.find(tb, p + ln)
-        else:
-            for m in rx.finditer(buf):
-                if pos < 0:
-                    pos, ln = m.start(), m.end() - m.start()
-                n += 1
-                if n >= COUNT_CAP:
-                    break
+        maxlen = max(len(f.encode("utf-8")) for f in ctx.forms[term])
+        n, pos, ln = _count_term(buf, tb, rx, maxlen, ctx)
         if n:
             counts[term] = n
             if first < 0 or pos < first:
@@ -559,7 +590,7 @@ def read_session(path: str, ctx: Ctx) -> Tuple[Optional[bytes], str]:
     return data, ("unreadable" if why == "absent" else why)  # vanished after stat: a race, not absence
 
 
-def scan_path(path: str, ctx: Ctx, meta_fn=None):
+def scan_path(path: str, ctx: Ctx, meta_fn=None, since: bool = True):
     """-> (status, hit, meta, stat_result). status: hit|scanned|old|empty|large|absent|unreadable|timeout."""
     try:
         st = os.stat(path)
@@ -569,7 +600,9 @@ def scan_path(path: str, ctx: Ctx, meta_fn=None):
         return "unreadable", None, None, None
     if not S_ISREG(st.st_mode):
         return "unreadable", None, None, st
-    if ctx.old(st.st_mtime):
+    # since=False: a file of a multi-file session (Kiro, Grok, Copilot) is never cut by its own mtime; the
+    # session as a whole is filtered by its last activity in run()
+    if since and ctx.old(st.st_mtime):
         return "old", None, None, st
     if st.st_size == 0:
         return "empty", None, None, st
@@ -582,7 +615,7 @@ def scan_path(path: str, ctx: Ctx, meta_fn=None):
         return why, None, None, st
     hit = scan_buffer(buf, ctx)
     if hit is None:
-        return "scanned", None, None, st
+        return ("timeout" if ctx.expired() else "scanned"), None, None, st
     return "hit", hit, (meta_fn(buf, path, st) if meta_fn else {}), st
 
 
@@ -627,10 +660,8 @@ def scan_many(ctx: Ctx, paths: List[str], meta_fn, workers: int = 1):
 
 
 def _wal_mode(path: str) -> bool:
-    try:
-        with open(path, "rb") as fh:
-            head = fh.read(20)
-    except OSError:
+    head, _why = read_regular(path, 20, prefix=True)  # non-blocking, regular files only (a FIFO is refused)
+    if head is None:
         return False
     return len(head) == 20 and head[:16] == b"SQLite format 3\x00" and head[18] == 2
 
@@ -639,6 +670,14 @@ def sqlite_ro(path: str, ctx: Ctx) -> Optional[sqlite3.Connection]:
     """Read-only open that never creates files next to the store. mode=ro on a WAL database without its
     -wal/-shm sidecars would create them, so then the store is opened immutable: with no -wal file there is
     no uncheckpointed data to miss, and a lone -wal (no -shm) is reported as a coverage note."""
+    try:
+        regular = S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        regular = False
+    if not regular:  # a FIFO, socket or device must never reach open()/sqlite: coverage gap instead
+        ctx.stat.skipped_unreadable += 1
+        ctx.stat.note("sqlite store is not a regular file: " + path)
+        return None
     uri = "file:" + urllib.parse.quote(os.path.abspath(path)) + "?mode=ro"
     suffixes: Tuple[str, ...] = ("", "&immutable=1")
     if _wal_mode(path) and not (os.path.exists(path + "-wal") and os.path.exists(path + "-shm")):
@@ -720,8 +759,9 @@ def omp_lifecycle(buf: bytes) -> str:
     return "unknown"
 
 
-def cc_lifecycle(buf: bytes) -> str:
-    """Claude Code: last non-meta, non-sidechain user/assistant entry."""
+def cc_lifecycle(buf: bytes, subagent: bool = False) -> str:
+    """Claude Code: last non-meta, non-sidechain user/assistant entry. In a subagent's own file every entry
+    is a sidechain entry and describes the subagent itself, so there they count."""
     for line in tail_lines(buf):
         if b'"type"' not in line:  # the parsed `type` below decides; formatting may add whitespace
             continue
@@ -730,7 +770,7 @@ def cc_lifecycle(buf: bytes) -> str:
         except ValueError:
             continue
         t = o.get("type") if isinstance(o, dict) else None
-        if t not in ("user", "assistant") or o.get("isMeta") or o.get("isSidechain"):
+        if t not in ("user", "assistant") or o.get("isMeta") or (o.get("isSidechain") and not subagent):
             continue
         m = o.get("message") if isinstance(o.get("message"), dict) else {}
         c = m.get("content")
@@ -805,7 +845,8 @@ def meta_claude(buf: bytes, path: str, st) -> dict:
     title = last_field(buf, b'"customTitle"', "customTitle") or last_field(buf, b'"aiTitle"', "aiTitle")
     cwd, branch = cc_context(buf)
     return {"title": title, "cwd": cwd, "branch": branch,
-            "first_ts": head_str(buf, _TS_RX), "lifecycle": cc_lifecycle(buf)}
+            "first_ts": head_str(buf, _TS_RX),
+            "lifecycle": cc_lifecycle(buf, subagent=os.path.basename(os.path.dirname(path)) == "subagents")}
 
 
 def _cc_records(ctx: Ctx, files, harness: str, variant: Optional[str], live: Dict[str, int]) -> List[dict]:
@@ -986,9 +1027,13 @@ def adapter_codex(ctx: Ctx) -> List[dict]:
             meta.setdefault("first_ts", th.get("created_at"))
             meta.setdefault("last_ts", th.get("updated_at"))
         child = meta.get("variant") == "subagent"
+        untyped = bool(meta.pop("_untyped", False))  # found by the index only, transcript header not read
+        if untyped:
+            tags = tags + ["resume-suppressed:session-type-unknown"]
+        no_resume = child or untyped
         out.append(record("codex", sid, hit, st=st, path=path, title=th.get("title"), tags=tags,
-                          resume_cmd=None if child else "codex resume " + sid,
-                          resume_cwd=None if child else meta.get("cwd"), **meta))
+                          resume_cmd=None if no_resume else "codex resume " + sid,
+                          resume_cwd=None if no_resume else meta.get("cwd"), **meta))
 
     seen = set()
     for path, hit, meta, st in scan_many(ctx, paths, meta_codex, workers=8):
@@ -1001,7 +1046,7 @@ def adapter_codex(ctx: Ctx) -> List[dict]:
     for sid, hit in idx_hits.items():
         if sid in seen or ctx.expired():
             continue
-        path, meta, st = by_sid.get(sid), {"lifecycle": "unknown"}, None
+        path, meta, st = by_sid.get(sid), {"lifecycle": "unknown", "_untyped": True}, None
         if path:
             try:
                 st = os.stat(path)
@@ -1009,7 +1054,7 @@ def adapter_codex(ctx: Ctx) -> List[dict]:
                 st = None
             buf = read_session(path, ctx)[0] if st is not None and st.st_size <= ctx.max_bytes else None
             if buf is not None:
-                meta = meta_codex(buf, path, st)
+                meta = meta_codex(buf, path, st)  # header read: the session type (subagent or not) is known
         elif dbs:
             path = dbs[-1] + "#threads/" + sid
         if ctx.old(st.st_mtime if st is not None else _epoch(iso(threads[sid].get("updated_at")))):
@@ -1162,7 +1207,27 @@ def adapter_vscode(ctx: Ctx) -> List[dict]:
         return []
     info = {f: (c, v) for f, c, v in files}
     out = []
+    # the workspace folder is searched too: a term found only there (the chat never names the folder) still
+    # finds the session
+    cwd_hits = {f: scan_buffer(c.encode("utf-8", "replace"), ctx) for f, c, _ in files if c}
+    seen = set()
     for path, hit, meta, st in scan_many(ctx, [f for f, _, _ in files], meta_vscode):
+        seen.add(path)
+        sid = meta.pop("session_id", None) or os.path.splitext(os.path.basename(path))[0]
+        cwd, variant = info[path]
+        out.append(record("vscode", sid, merge(hit, cwd_hits.get(path)), st=st, path=path, variant=variant,
+                          cwd=cwd, **meta))
+    for path, hit in cwd_hits.items():
+        if hit is None or path in seen or ctx.expired():
+            continue
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        if not S_ISREG(st.st_mode) or ctx.old(st.st_mtime):
+            continue
+        buf = read_regular(path, ctx.max_bytes)[0] if st.st_size <= ctx.max_bytes else None
+        meta = meta_vscode(buf, path, st) if buf else {}
         sid = meta.pop("session_id", None) or os.path.splitext(os.path.basename(path))[0]
         cwd, variant = info[path]
         out.append(record("vscode", sid, hit, st=st, path=path, variant=variant, cwd=cwd, **meta))
@@ -1260,7 +1325,7 @@ def adapter_kiro(ctx: Ctx) -> List[dict]:
                     return out
                 hit, st = None, None
                 for name in ("messages.jsonl", "session.json"):
-                    status, h1, _m, st1 = scan_path(os.path.join(s.path, name), ctx)
+                    status, h1, _m, st1 = scan_path(os.path.join(s.path, name), ctx, since=False)
                     tally(ctx.stat, status)
                     hit = merge(hit, h1)
                     st = st if st is not None and (st1 is None or st.st_mtime >= st1.st_mtime) else (st1 or st)
@@ -1274,6 +1339,8 @@ def adapter_kiro(ctx: Ctx) -> List[dict]:
                 rec = record("kiro", s.name, hit, st=st, path=s.path, variant=o.get("agentMode"),
                              title=o.get("title"), cwd=ws[0] if ws and isinstance(ws[0], str) else None,
                              first_ts=o.get("createdAt"), last_ts=o.get("lastModifiedAt"), lifecycle=life)
+                if session_stale(ctx, rec, st):
+                    continue
                 if s.name in leases:
                     rec["_live"] = (leases[s.name], "~/.kiro/session-leases/%s.lease" % s.name)
                 out.append(rec)
@@ -1380,7 +1447,7 @@ def adapter_grok(ctx: Ctx) -> List[dict]:
         hit, st = None, None
         for name in ("updates.jsonl", "chat_history.jsonl", "summary.json"):
             if name in filenames:
-                status, h1, _m, st1 = scan_path(os.path.join(dirpath, name), ctx)
+                status, h1, _m, st1 = scan_path(os.path.join(dirpath, name), ctx, since=False)
                 tally(ctx.stat, status)
                 hit = merge(hit, h1)
                 if st1 is not None and (st is None or st1.st_mtime > st.st_mtime):
@@ -1398,6 +1465,8 @@ def adapter_grok(ctx: Ctx) -> List[dict]:
                      title=s.get("session_summary"), cwd=cwd, first_ts=s.get("created_at"),
                      last_ts=s.get("updated_at"), resume_cmd=None if parent else "grok -r " + sid,
                      resume_cwd=None if parent else cwd)
+        if session_stale(ctx, rec, st):
+            continue
         # the registry proves membership, not which process holds the session: no PID is linked here, the
         # cwd fallback decides liveness and the tag records the registry entry
         if sid in active:
@@ -1418,7 +1487,7 @@ def adapter_copilot_cli(ctx: Ctx) -> List[dict]:
             break
         hit, st = None, None
         for name in ("events.jsonl", "workspace.yaml"):
-            status, h1, _m, st1 = scan_path(os.path.join(s.path, name), ctx)
+            status, h1, _m, st1 = scan_path(os.path.join(s.path, name), ctx, since=False)
             tally(ctx.stat, status)
             hit = merge(hit, h1)
             if st1 is not None and (st is None or st1.st_mtime > st.st_mtime):
@@ -1435,6 +1504,8 @@ def adapter_copilot_cli(ctx: Ctx) -> List[dict]:
         rec = record("copilot-cli", sid, hit, st=st, path=s.path, title=ws.get("summary"), cwd=ws.get("cwd"),
                      first_ts=ws.get("created_at"), last_ts=ws.get("updated_at"),
                      resume_cmd="copilot --resume " + sid, resume_cwd=ws.get("cwd"))
+        if session_stale(ctx, rec, st):
+            continue
         for e in scandir(s.path, ctx):
             m = re.fullmatch(r"inuse\.(\d+)\.lock", e.name)
             if m and ctx.alive(int(m.group(1))):
@@ -1476,8 +1547,8 @@ def exe_names(args: str) -> frozenset:
 
 def process_table() -> Optional[List[Proc]]:
     try:
-        out = subprocess.run(["ps", "-axo", "pid=,tty=,args="], capture_output=True, text=True,
-                             timeout=10, check=False).stdout
+        out = subprocess.run(["ps", "-axo", "pid=,tty=,args="], capture_output=True,
+                             timeout=10, check=False).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return None
     procs = []
@@ -1486,6 +1557,13 @@ def process_table() -> Optional[List[Proc]]:
         if len(parts) == 3 and parts[0].isdigit():
             procs.append(Proc(int(parts[0]), parts[1], parts[2], exe_names(parts[2])))
     return procs
+
+
+def proc_is_harness(p: "Proc", harness: str) -> bool:
+    if harness in APP_MARKERS:
+        return any(m in p.args for m in APP_MARKERS[harness])
+    names = CLI_BINARIES.get(harness)
+    return bool(names and p.names & names)
 
 
 def harness_procs(harness: str, procs: Optional[List[Proc]]) -> Optional[List[Proc]]:
@@ -1502,7 +1580,7 @@ def fill_cwds(procs: List[Proc]) -> None:
         return
     try:
         out = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", ",".join(str(p.pid) for p in procs)],
-                             capture_output=True, text=True, timeout=15, check=False).stdout
+                             capture_output=True, timeout=15, check=False).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):
         return
     by, cur = {p.pid: p for p in procs}, None
@@ -1660,6 +1738,13 @@ def guard_resume(rec: dict) -> None:
     if not ok:
         rec["resume_cmd"] = None
         rec["tags"] = rec["tags"] + ["resume-suppressed:unsafe-id"]
+
+
+def session_stale(ctx: Ctx, rec: dict, st) -> bool:
+    """--since for a multi-file session: its last activity is the newest of its files' mtimes and the
+    recorded last_ts (a transcript can be old while the metadata file was just updated, or the reverse)."""
+    stamps = [t for t in (_epoch(rec.get("last_ts")), st.st_mtime if st is not None else None) if t is not None]
+    return bool(stamps) and ctx.old(max(stamps))
 
 
 def _epoch(stamp: Optional[str]) -> Optional[float]:

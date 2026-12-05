@@ -572,8 +572,6 @@ class TestLiveness(unittest.TestCase):
         self.assertEqual(r["liveness"], "unknown")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestFalseNegatives(unittest.TestCase):
@@ -623,3 +621,143 @@ class TestFalseNegatives(unittest.TestCase):
         recs = hss.adapter_kiro_cli(self.ctx(["café"], ignore_case=True, harness="kiro-cli"))
         self.assertEqual(sorted(r["cwd"] for r in recs), ["/w/a", "/w/b"])
 
+
+class TestReviewRound3(unittest.TestCase):
+    """Regressions for the third bot-review round on PR #632."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix="hss-r3-")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def ctx(self, harness="t", procs=None, since=None, timeout=30.0, terms=None):
+        return hss.Ctx(self.tmp, terms or [TERM], False, since, 1 << 30, time.monotonic() + timeout, procs,
+                       hss.Stat(harness))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs FIFOs")
+    def test_fifo_named_like_a_sqlite_store_never_blocks(self):
+        fifo = os.path.join(self.tmp, "state_5.sqlite")
+        os.mkfifo(fifo)
+        ctx = self.ctx("codex")
+        t0 = time.monotonic()
+        self.assertIsNone(hss.sqlite_ro(fifo, ctx))
+        self.assertFalse(hss._wal_mode(fifo))
+        self.assertLess(time.monotonic() - t0, 2)
+        self.assertEqual(ctx.stat.skipped_unreadable, 1)  # a coverage gap, not a hang
+
+    def test_reused_pid_of_an_unrelated_process_is_not_live(self):
+        procs = [hss.Proc(31337, "ttys001", "/usr/bin/vim notes.txt", frozenset({"vim"})),
+                 hss.Proc(4242, "ttys002", "claude --resume", frozenset({"claude"}))]
+        proj = os.path.join(self.tmp, ".claude")
+        sid = "0bbb0002-0000-4000-8000-0000000000aa"
+        put(os.path.join(proj, "projects", "-w", sid + ".jsonl"),
+            jl(cc_entry("user", sid, "ask %s" % TERM), cc_entry("assistant", sid, [{"type": "text", "text": "ok"}])))
+        put(os.path.join(proj, "sessions", "31337.json"), json.dumps({"pid": 31337, "sessionId": sid}))
+        ctx = self.ctx("claude-code", procs)
+        rec = hss.adapter_claude_code(ctx)[0]
+        self.assertNotIn("_live", {k for k, v in rec.items() if v})  # PID 31337 is vim, not claude
+        self.assertTrue(ctx.alive(4242))
+        self.assertFalse(ctx.alive(31337))
+        put(os.path.join(proj, "sessions", "4242.json"), json.dumps({"pid": 4242, "sessionId": sid}))
+        rec = hss.adapter_claude_code(self.ctx("claude-code", procs))[0]
+        self.assertEqual(rec["_live"][0], 4242)
+
+    def test_large_buffer_is_scanned_in_chunks_and_honours_the_deadline(self):
+        old = hss.SCAN_CHUNK
+        hss.SCAN_CHUNK = 1024
+        try:
+            body = (b"x" * 1000 + b"\n") * 40
+            edge = TERM.encode()
+            # one match straddling a chunk boundary counts once, plus one in the last chunk
+            buf = body[:1020] + edge + body[1020 + len(edge):] + edge
+            hit = hss.scan_buffer(buf, self.ctx())
+            self.assertEqual(hit.counts[TERM], 2)
+            ctx = self.ctx(timeout=0)
+            ctx.deadline = time.monotonic() - 1  # already expired
+            self.assertIsNone(hss.scan_buffer(b"x" * 5000 + edge, ctx))
+            self.assertTrue(ctx.stat.timed_out)  # a partial scan is flagged, not reported as clean
+        finally:
+            hss.SCAN_CHUNK = old
+
+    def test_timed_out_scan_is_not_counted_as_scanned(self):
+        old = hss.SCAN_CHUNK
+        hss.SCAN_CHUNK = 1024
+        try:
+            path = put(os.path.join(self.tmp, "big.jsonl"), "y" * 5000 + TERM + "\n")
+            ctx = self.ctx()
+            ctx.deadline = time.monotonic() - 1
+            self.assertEqual(hss.scan_path(path, ctx)[0], "timeout")
+        finally:
+            hss.SCAN_CHUNK = old
+
+    def test_since_keeps_a_multi_file_session_with_a_recent_metadata_file(self):
+        base = os.path.join(self.tmp, ".kiro", "sessions", "h1", "sess_a")
+        msgs = put(os.path.join(base, "messages.jsonl"), jl({"m": "talk about %s" % TERM}))
+        put(os.path.join(base, "session.json"), json.dumps(
+            {"status": "idle", "workspacePaths": ["/w"], "lastModifiedAt": "2099-01-01T00:00:00Z"}))
+        os.utime(msgs, (1, 1))  # the transcript is ancient, the session was touched recently
+        recs = hss.adapter_kiro(self.ctx("kiro", since=time.time() - 86400))
+        self.assertEqual([r["session_id"] for r in recs], ["sess_a"])
+        # and a session whose files AND metadata are all old is still cut by --since
+        for f in os.listdir(base):
+            os.utime(os.path.join(base, f), (1, 1))
+        put(os.path.join(base, "session.json"), json.dumps({"status": "idle", "lastModifiedAt": "2001-01-01T00:00:00Z"}))
+        os.utime(os.path.join(base, "session.json"), (1, 1))
+        self.assertEqual(hss.adapter_kiro(self.ctx("kiro", since=time.time() - 86400)), [])
+
+    def test_vscode_workspace_folder_is_searched(self):
+        ws = os.path.join(self.tmp, "Library", "Application Support", "Code", "User", "workspaceStorage", "abc")
+        put(os.path.join(ws, "workspace.json"), json.dumps({"folder": "file:///work/.%s/proj" % TERM}))
+        put(os.path.join(ws, "chatSessions", "s1.json"), json.dumps(
+            {"sessionId": "s1", "requests": [{"message": "no mention of the folder here"}]}))
+        recs = hss.adapter_vscode(self.ctx("vscode"))
+        self.assertEqual([(r["session_id"], r["cwd"]) for r in recs], [("s1", "/work/.%s/proj" % TERM)])
+
+    def test_claude_subagent_lifecycle_counts_its_own_sidechain(self):
+        sub = jl(cc_entry("user", "s", "do it", isSidechain=True),
+                 cc_entry("assistant", "s", [{"type": "text", "text": "done"}], isSidechain=True))
+        self.assertEqual(hss.cc_lifecycle(sub.encode(), subagent=True), "complete")
+        self.assertEqual(hss.cc_lifecycle(sub.encode()), "unknown")  # in a main transcript they stay ignored
+        path = put(os.path.join(self.tmp, "p", "S", "subagents", "agent-1.jsonl"), sub)
+        self.assertEqual(hss.meta_claude(sub.encode(), path, None)["lifecycle"], "complete")
+
+    def test_codex_index_only_hit_has_no_resume_command(self):
+        sid = "0ccc0003-0000-7000-8000-0000000000d1"
+        base = os.path.join(self.tmp, ".codex")
+        os.makedirs(os.path.join(base, "sessions"))
+        con = sqlite3.connect(os.path.join(base, "state_5.sqlite"))
+        con.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, git_branch TEXT, "
+                    "archived INTEGER, created_at INTEGER, updated_at INTEGER)")
+        con.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 0, 1793606400, ?)",
+                    (sid, "title %s" % TERM, "/work/codex", "main", int(time.time())))
+        con.commit()
+        con.close()
+        r = hss.adapter_codex(self.ctx("codex"))[0]  # no rollout file: child or not cannot be told
+        self.assertEqual((r["session_id"], r["resume_cmd"], r["resume_cwd"]), (sid, None, None))
+        self.assertIn("resume-suppressed:session-type-unknown", r["tags"])
+
+    def test_redactor_covers_a_spaced_password_in_escaped_quotes(self):
+        word = "pass" + "word"
+        secret = "my sec" + "ret phrase"
+        line = json.dumps({"text": "%s: \"%s\" and more" % (word, secret)})
+        out = hss.redact(line)
+        self.assertNotIn("secret", out)
+        self.assertNotIn("phrase", out)
+        self.assertIn("[REDACTED:assignment]", out)
+        self.assertIn("and more", out)
+
+    def test_undecodable_process_listing_does_not_crash(self):
+        class R:
+            stdout = b"  77 ttys001 codex --name caf\xe9 \xff\n"
+        orig = hss.subprocess.run
+        hss.subprocess.run = lambda *a, **k: R()
+        try:
+            procs = hss.process_table()
+        finally:
+            hss.subprocess.run = orig
+        self.assertEqual([(p.pid, "codex" in p.names) for p in procs], [(77, True)])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,7 +29,8 @@ binary reads Codex `*.jsonl.zst`).
 1. Run it with the narrowest literal terms (each ≥ 3 characters; several terms are OR-ed):
 
    ```bash
-   python3 skills/harness-session-search/scripts/harness_session_search.py \
+   # SKILL_DIR = the folder that holds this SKILL.md (an installed skill is not under the project's root)
+   python3 "$SKILL_DIR/scripts/harness_session_search.py" \
      .wt-demo wt-demo chore/demo            # optional: --since 7d  --harness omp,codex  -i
    ```
 
