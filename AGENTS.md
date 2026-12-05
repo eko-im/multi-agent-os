@@ -84,6 +84,7 @@ Before committing any changes:
 - **Sentinel**: 10 detection rules, enforcement modes (soft/moderate/strict)
 - **Skills are Agent Skills standard**: compatible with Claude Code, Cursor, Codex, Gemini CLI, Kiro, VS Code, Goose, and 25+ other tools
 - **No `maos-` prefix** in filenames for skills+agents (Claude Code runtime auto-namespaces via plugin name `maos`). For commands, runtime auto-namespace is unreliable; prefix declaration lives in `.claude-plugin/plugin.json` `command_namespace` block (Sandwich Namespacing Layer 2), not in filename. Defense-in-depth: vendor-reserved-words lint reference at sister-repo `OWNER/user-dotfiles:docs/vendor-reserved-words.md` (Layer 4)
+- **Proactive hour (ADR-021)**: the hourly proactive wake-up is the compose-only preset [`skills/proactive-hour`](skills/proactive-hour/SKILL.md) (Kairos), never a new loop
 - **Framework Consumption Model**: this repo is source of truth; consumers reference, don't duplicate
 
 ## Security

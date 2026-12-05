@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `proactive-hour` 0.1.0 (Kairos): hourly proactive wake-up preset
+
+- New skill `skills/proactive-hour/` (class 2, ADR-021): a compose-only preset for a 24x7 hourly cycle — stop bleeding, world inventory (OK/DEGRADED/AUSENTE) with a state hash and silent end when nothing changed, GUT x Eisenhower choice, execution to UDV. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral` and reimplements none.
+- `bin/proactive_hour.py` (stdlib): `inventory` (read-only probes from an operator manifest; never prints raw output or reads file contents; consumes `bin/work-compass-aggregate.py --json` as a world) and `minds` (up to 3 dominant + 1 opposite from `references/minds.md`, the 38-mind SSOT). 23 unittest scenarios.
+- `references/routine-prompt.md` is the SSOT of the hourly routine: outside the human's hours only autonomous, reversible work, no priority wake-ups and no HITL except P0.
+
 ### Added — `cloud-iac-engineer` agent
 
 - New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.

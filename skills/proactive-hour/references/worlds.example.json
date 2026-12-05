@@ -1,0 +1,16 @@
+{
+  "_comment": "Example world manifest for `proactive_hour.py inventory`. The operator owns this file; every argv runs read-only, without a shell, with a timeout. Replace OWNER/REPO and paths. Worlds with no scriptable probe are declared honestly (DEGRADED or AUSENTE), never faked.",
+  "worlds": [
+    {"id": "github-prs", "kind": "command", "items": true, "id_key": "number", "title_key": "title",
+     "argv": ["gh", "pr", "list", "-R", "OWNER/REPO", "--state", "open", "--json", "number,title,updatedAt"]},
+    {"id": "github-issues", "kind": "command", "items": true,
+     "argv": ["gh", "issue", "list", "-R", "OWNER/REPO", "--state", "open", "--json", "number,title,updatedAt"]},
+    {"id": "ci-main", "kind": "command",
+     "argv": ["gh", "run", "list", "-R", "OWNER/REPO", "--branch", "main", "--limit", "5", "--json", "databaseId,conclusion,status"]},
+    {"id": "work-compass", "kind": "compass", "timeout": 120,
+     "argv": ["python3", "PATH/TO/multi-agent-os/bin/work-compass-aggregate.py", "--json", "--repo-dir", "PATH/TO/REPO"]},
+    {"id": "routine-logs", "kind": "path", "path": "PATH/TO/reports"},
+    {"id": "email", "kind": "declared", "status": "DEGRADED", "reason": "read only through the host's mail connector; no scriptable probe"},
+    {"id": "chat-without-connector", "kind": "declared", "status": "AUSENTE", "reason": "no connector"}
+  ]
+}
