@@ -99,7 +99,7 @@ rm -f .git/index.lock              # SÓ se stale + seu sign-off
 # 1) mover o trabalho raiz → worktree (C04). main==origin/main (#176) → stash pop sem conflito
 git stash push -u -m maos-agora-loop-closure
 git worktree add .worktrees/loop-closure -b feature/TICKET-XX-maos-agora-loop-closure origin/main
-cd .worktrees/loop-closure && git stash pop
+(cd .worktrees/loop-closure && git stash pop)   # subshell: the shell stays at the repo root
 
 # 2) gates C07 verdes ANTES do commit
 gitleaks detect --no-banner && openspec validate --specs && bash tests/validate-plugin.sh

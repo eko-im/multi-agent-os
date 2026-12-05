@@ -1,6 +1,6 @@
 # Security Tabletop Exercise — Multi-Agent OS
 
-> **Mirror**: [VKS-1956](https://example.atlassian.net/browse/PROJ-1956) — Wave 3 supply-chain hardening
+> **Mirror**: tracker reference redacted in the community copy — Wave 3 supply-chain hardening
 > **Last reviewed**: 2026-05-16
 > **Owner**: @maintainer
 > **Cadence**: every 6 months, or after any HIGH/CRITICAL advisory affecting a direct dependency
@@ -103,7 +103,7 @@ Each scenario describes an attacker action, the expected detection signal, the r
 **Response**:
 1. Revoke the leaked Acme token via Acme devops-admins channel.
 2. Confirm no Acme scopes are still bound to this repo's secrets (`gh secret list`).
-3. File coordination note on the Jira mirror (VKS-1956).
+3. File coordination note on the tracker mirror (reference redacted in this copy).
 
 **Residual gap**: Cross-org boundary enforcement relies on convention. **Mitigation**: ADR-020 input to Acme marketplace will codify reciprocity rules.
 

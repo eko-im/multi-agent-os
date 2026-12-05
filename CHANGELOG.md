@@ -11,10 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Skills, commands, docs, research, tips and audit notes use neutral placeholders instead of maintainer-, employer- or client-specific identifiers. `.gitleaks.toml` rule ids become `app-*` (title "MAOS Secret Scanning Rules"); `tests/test-gitleaks-config.sh` follows. Downstream repositories that copy `.gitleaks.toml` must update allowlists or baselines that reference the previous rule ids.
 - `scripts/check-name-hygiene.py` (stdlib only): flags org/person identifiers from a hashed denylist (`.github/name-hygiene/denylist.txt`, no plain names in the repo), real-looking e-mail, CPF/CNPJ with valid check digits, local home paths and SSH host aliases. Every exception lives in `.github/name-hygiene/allow.json` with a reason. Unit test: `tests/test-name-hygiene.sh`.
-- No CI job yet: run `python3 scripts/check-name-hygiene.py --report-only` locally. Wiring a report-only CI job, then a blocking one once the tree is clean, is a follow-up.
+- No CI job: run `python3 scripts/check-name-hygiene.py --report-only` locally. An optional helper, `scripts/name-hygiene-pre-commit.sh`, checks the staged files (advisory; `NAME_HYGIENE_BLOCK=1` makes it block). It is not installed anywhere: a contributor opts in on their own clone. Making the check a CI gate is tracked in #641.
 - "Neutral" is partial: on this branch the check still reports about 170 findings (hashed identifiers, e-mails and home paths, mostly test fixtures and signed fixtures), listed for follow-up.
 - Allow rules are scoped: the CHANGELOG-history, PR #515 and signed-fixture exemptions cover name detectors only, so e-mail, CPF, CNPJ, home-path and SSH-alias detectors still scan those paths. The blanket exemption for the privacy-pending paths was removed, and the third-party role address is matched on the address itself. Temporary rules expire on 2026-12-31 with a tracking reference.
 - The file name of a binary file is scanned too.
+- The report no longer prints a flagged name inside a file path: a path component that carries one is shown as `[masked:<hash>]` (text and JSON).
+- Temporary allow rules now cite real issues: #638 (regenerate the signed almanac fixture), #639 (review or remove rules before 2026-12-31), #640 (maintainer-identity leftovers); #641 tracks the CI gate and #642 the role-based wording of the placeholder organization name.
+- Review fixes in docs: redacted tracker references no longer pair a stale label with a dead link, the secret-prefix pre-flight no longer searches by a company name, and the loop-closure worktree commands keep the shell at the repo root.
 - Anima naming examples and the wacli dogfood note get neutral file names.
 
 ### Added — `cloud-iac-engineer` agent

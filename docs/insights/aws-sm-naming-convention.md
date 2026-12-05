@@ -67,7 +67,7 @@ APP_DB_PASSWORD = "aws:///example-app/env/hml#APP_DB_PASSWORD"
 
 ```yaml
 before_creating_aws_sm_secret:
-  - [ ] Check existing: aws secretsmanager list-secrets --filters Key=name,Values=acme
+  - [ ] Check existing: aws secretsmanager list-secrets --filters Key=name,Values=<documented-prefix>
   - [ ] Identify scope: global, env, app, or aqn?
   - [ ] Follow naming pattern: /{project}/{scope}/{identifier}
   - [ ] For CI/CD (example-app): use /example-app/ prefix (with leading /)

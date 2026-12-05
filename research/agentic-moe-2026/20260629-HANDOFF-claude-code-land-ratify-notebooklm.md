@@ -70,7 +70,7 @@ O script **já corrigido** vive em `research/agentic-moe-2026/20260628-goal-loop
 cd ~/Projects/multi-agent-os
 git stash push -u -m maos-agora-loop-closure
 git worktree add .worktrees/loop-closure -b feature/TICKET-XX-maos-agora-land origin/main
-cd .worktrees/loop-closure && git stash pop
+(cd .worktrees/loop-closure && git stash pop)   # subshell: the shell stays at the repo root
 # gates C07 verdes ANTES do commit:
 gitleaks detect --no-banner && openspec validate --specs && bash tests/validate-plugin.sh
 # (rode também a suíte do gateway p/ confirmar 0-regressão:)

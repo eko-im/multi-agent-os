@@ -22,7 +22,7 @@ Additionally, parameter naming is inconsistent across operations on the same res
 
 Finally, `createJiraIssue` rejects the `priority` field when issue type is `Intervenção Técnica - I.A.` (id 10407), forcing 2 round-trips (create + edit) to set priority. This was empirically reproduced in VKS-1851 and VKS-1853 creation sessions.
 
-Tracking ticket: **[VKS-1853](https://example.atlassian.net/browse/PROJ-1853)**.
+Tracking ticket: reference redacted in the community copy.
 
 ### Decision Space
 

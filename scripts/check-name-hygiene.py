@@ -25,7 +25,8 @@ matched token, so allow rules never spell the name either).
 
 Exit codes: 0 clean (or --report-only), 1 findings, 2 usage/config error.
 Output is file:line, the rule id and a 12-hex prefix of sha256(salt + token).
-No part of a matched term is printed. The salt and the sha256(salt + token)
+No part of a matched term is printed, and a path component that carries one is
+shown as [masked:<hash>]. The salt and the sha256(salt + token)
 scheme are unchanged; only the displayed digest is truncated.
 A temporary allow rule whose `expires` date is in the past warns once.
 """
@@ -215,6 +216,26 @@ def scan(root, files, salt, deny, rules, self_paths):
                     break
         cache[low] = e
         return e
+    def comp_flagged(comp: str) -> bool:
+        tok_line = ESCAPE_RE.sub(" ", comp)
+        for m in TOKEN_RE.finditer(tok_line):
+            tok = m.group(0)
+            parts = [tok]
+            camel = CAMEL_RE.findall(tok)
+            if len(camel) > 1:
+                parts += camel
+            if any(lookup(x.lower()) for x in parts):
+                return True
+        if "@" in comp and any(not email_ignored(m.group(0)) for m in EMAIL_RE.finditer(comp)):
+            return True
+        return any(cpf_ok(re.sub(r"\D", "", m.group(0))) for m in CPF_RE.finditer(comp)) or \
+            any(cnpj_ok(re.sub(r"\D", "", m.group(0))) for m in CNPJ_RE.finditer(comp))
+
+    def shown(path: str) -> str:
+        """The path as printed: a component that carries a flagged identifier is replaced by a
+        salted-hash placeholder, so the report never republishes the name it exists to keep out."""
+        return "/".join(("[masked:%s]" % short_hash(salt, c.lower())) if comp_flagged(c) else c
+                        for c in path.split("/"))
     for path in files:
         if path in self_paths:
             continue
@@ -266,7 +287,7 @@ def scan(root, files, salt, deny, rules, self_paths):
                 if allowed(rules, path, det, line, tok):
                     continue
                 findings.append({
-                    "file": path,
+                    "file": shown(path),
                     "line": lineno,
                     "detector": det,
                     "hash": short_hash(salt, tok),

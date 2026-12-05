@@ -111,5 +111,21 @@ bout="$(python3 "$CHECK" --root "$T" --json --paths docs/zorblax-blob.dat 2>/dev
 bn="$(printf '%s' "$bout" | python3 -c "import json,sys; print(sum(1 for f in json.load(sys.stdin)['findings'] if f['detector']=='d1'))" 2>/dev/null || echo err)"
 [ "$bn" = 1 ] && ok "binary file name scanned" || bad "binary file name scanned (got $bn)"
 
+# The printed path must not republish the flagged name (text and JSON), only a salted-hash placeholder.
+mout="$(python3 "$CHECK" --root "$T" --paths docs/zorblax-blob.dat 2>&1)"
+mjson="$(python3 "$CHECK" --root "$T" --json --paths docs/zorblax-blob.dat 2>&1)"
+if printf '%s\n%s' "$mout" "$mjson" | grep -qi 'zorblax'; then bad "file path printed unmasked"; else ok "file path name not printed"; fi
+printf '%s' "$mout" | grep -q '^docs/\[masked:[0-9a-f]\{12\}\]' && ok "flagged path component is a hash placeholder" || bad "no placeholder in path ($mout)"
+
+# Optional pre-commit helper: advisory by default, blocking only with NAME_HYGIENE_BLOCK=1.
+HOOK="$ROOT/scripts/name-hygiene-pre-commit.sh"
+mkdir -p scripts && cp "$CHECK" scripts/check-name-hygiene.py
+printf 'Talk to Zorblax today\n' > docs/staged.md; git add docs/staged.md
+hout="$(bash "$HOOK" 2>&1)"; hrc=$?
+[ "$hrc" -eq 0 ] && printf '%s' "$hout" | grep -q 'd1' && ok "pre-commit helper is advisory by default" || bad "pre-commit helper advisory (rc=$hrc: $hout)"
+NAME_HYGIENE_BLOCK=1 bash "$HOOK" >/dev/null 2>&1; brc=$?
+[ "$brc" -eq 1 ] && ok "pre-commit helper blocks with NAME_HYGIENE_BLOCK=1" || bad "pre-commit helper block mode (rc=$brc)"
+git reset -q docs/staged.md; rm -f docs/staged.md
+
 echo "test-name-hygiene: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

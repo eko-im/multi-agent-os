@@ -41,7 +41,8 @@
         "d9",
         "d10"
       ],
-      "reason": "Copyright, README and plugin authorship names are a maintainer decision handled outside this hygiene change (pending). Name detectors only, so e-mail and other PII detectors still scan these paths."
+      "reason": "Copyright, README and plugin authorship names are a maintainer decision handled outside this hygiene change (pending). Name detectors only, so e-mail and other PII detectors still scan these paths.",
+      "tracking": "#640"
     },
     {
       "id": "changelog-history",
@@ -65,7 +66,7 @@
     {
       "id": "sentinel-pr-515",
       "expires": "2026-12-31",
-      "tracking": "#515",
+      "tracking": "#515 (remove when it merges; expiry review in #639)",
       "paths": [
         "skills/git-cycle-sentinel/*",
         "commands/git-cycle-sentinel.md"
@@ -87,7 +88,7 @@
     {
       "id": "signed-wacli-fixture",
       "expires": "2026-12-31",
-      "tracking": "#519 (follow-up: regenerate the fixture with synthetic accounts)",
+      "tracking": "#638",
       "paths": [
         "agents/fixtures/wacli-*-almanac/*"
       ],
@@ -108,7 +109,7 @@
     {
       "id": "signed-wacli-fixture-refs",
       "expires": "2026-12-31",
-      "tracking": "#519 (follow-up: regenerate the fixture with synthetic accounts)",
+      "tracking": "#638",
       "paths": [
         "*"
       ],
