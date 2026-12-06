@@ -837,8 +837,8 @@ def floor_gate(item: dict, engine=None, today=None) -> str | None:
     action = _ffold(item.get("action", ""))
     if action not in ALLOWED_ACTIONS:
         if _FLOOR_ACTION.match(action):
-            return f"operator floor: action {action!r}"
-        return f"action {action or 'missing'!r} is not allowlisted ({', '.join(sorted(ALLOWED_ACTIONS))})"
+            return "operator floor: action names a floor act"
+        return "action missing or not allowlisted (" + ", ".join(sorted(ALLOWED_ACTIONS)) + ")"
     if action in REPO_ACTIONS:
         target = item.get("target")
         if not (isinstance(target, dict) and isinstance(target.get("repo"), str)
@@ -849,7 +849,7 @@ def floor_gate(item: dict, engine=None, today=None) -> str | None:
         # another ref (`HEAD:main`, `+x:main`); refuse it.
         if (re.search(r"[:+^~?*\[\\\s\x00-\x1f\x7f]|\.\.|@\{|//", branch) or branch.startswith(("-", "/"))
                 or branch.endswith(("/", ".", ".lock"))):
-            return f"operator floor: branch {target['branch']!r} is not a plain branch name"
+            return "operator floor: target branch is not a plain branch name"
         bare = re.sub(r"^refs/(heads/|remotes/[^/]+/)?", "", branch)
         last = bare.rsplit("/", 1)[-1]
         head, _, rest = bare.partition("/")
@@ -858,7 +858,7 @@ def floor_gate(item: dict, engine=None, today=None) -> str | None:
         # pointers; a remote-qualified trunk (`origin/main`, `origin/release/1`) is the trunk.
         if (TRUNK.match(bare) or TRUNK.match(unqualified) or branch == "@"
                 or last.lower() == "head" or re.fullmatch(r"[A-Z][A-Z_]*", last)):
-            return f"operator floor: branch {target['branch']!r} is a trunk/release branch"
+            return "operator floor: target branch is a trunk/release branch"
     if action == "label" and MERGE_LABELS.search(str(item.get("label", "")) + " " + raw):
         return "operator floor: label may trigger a merge or release bot"
     if action in READ_ACTIONS:
