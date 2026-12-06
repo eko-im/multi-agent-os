@@ -7,16 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added — `proactive-hour` 0.1.0 (Horae): hourly proactive heartbeat preset
+### Added — `proactive-hour` 0.1.0: A Hora da Pró-atividade, hourly proactive heartbeat preset
 
-- New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed. FULL sweeps run every 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Before class A or B, `rank` applies the operator floor (deny by default: allowlisted action × non-trunk target, a normalized verb+object net over every string, `decision-engine` routing); reviewer corpora are kept as test fixtures and the heartbeat prompt states the executor requirements. One entity for four parallel forges (ADR-021, Consolidation).
-- `bin/proactive_hour.py` (stdlib, run as `python3 -I`, pinned by SHA-256) has four subcommands:
-  - `inventory`: read-only probes from an operator manifest. It consumes `bin/work-compass-aggregate.py --json` as one world and never prints raw output or source titles.
-  - `rank`: bleeding is a sort key and propagates to blockers. Score = GUT × quadrant × unblocks ÷ effort ÷ √blast, with at most 3 picks and at most 1 L. Cycles, blocked, busy and recently decided items are skipped. Autonomy is A/B/C and fails closed; a message-only item is C. Labels use a closed vocabulary.
-  - `minds`: 3 dominant + 1 opposite inside a 9/15/23/33 set with the core six and all 7 groups.
+- New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed (free only when the scheduler runs `inventory` before it opens a session). FULL sweeps run every 3 h and are forced when the last one is older than 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Merging it switches nothing on: activation needs the explicit order of Emilson (t443u) and a cost opinion. Before class A or B, `rank` applies the operator floor (deny by default: allowlisted action × non-trunk target, a normalized verb+object net over every string, `decision-engine` routing); reviewer corpora are kept as test fixtures and the heartbeat prompt states the executor requirements.
+- `bin/proactive_hour.py` (stdlib, run as `python3 -I`) has four subcommands:
+  - `inventory`: read-only probes from an operator manifest, pinned by SHA-256 and limited to a read-only executable allowlist (`--worlds-sha256`, fail-closed); the compass script is pinned and run from a verified copy. It reads a kill-switch file first, between probes and before ACT (exit 3). It consumes `bin/work-compass-aggregate.py --json` as one world and never prints raw output, only hashes, counts and opaque, size-limited ids.
+  - `rank`: bleeding is a sort key and propagates to blockers. Score = GUT × quadrant × unblocks ÷ effort ÷ √blast, with at most 3 picks and at most 1 L. Autonomy A/B/C fails closed. Skip reasons use a closed vocabulary.
+  - `minds`: 3 dominant + 1 opposite inside an 11/15/23/33 set with the core six and all 7 groups; the catalog is pinned (`--catalog-sha256`). A mind is a posture, not an extra model call.
   - `matrix`: drift-tested.
-- `references/minds.md` is the single 45-mind catalog. It reconciles the earlier catalogs through aliases. `references/heartbeat-prompt.md` is the only prompt, vendor-neutral with `{{slots}}`, so each harness adapter stays thin.
-- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (another agent of the operator, separate account). 53 unittest scenarios (16 of them for the operator floor).
+- `references/minds.md` is the single 45-mind catalog. `references/heartbeat-prompt.md` is the only prompt (vendor-neutral slots; pin mismatch means report once and exit). `references/operations.md` holds the trust boundary, the two-stage adapter, the kill-switch and the cost estimate (8–24 ACT cycles/day per agent).
+- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (Claude Duet, Vek side). 65 unittest scenarios.
+
+### Fixed — goal-recovery provenance gate refuses unread-only citations
+
+- `skills/goal-recovery/bin/validate_envelope.py`: a handoff or DoD envelope with `confidence>0`, `inconclusive.flag=false` and no `recovered_from` entry with `read: true` (only `read:false`, non-boolean `read`, `read` missing or non-object entries) is now a SpecError (exit 3), the same as an empty list. Setting `inconclusive.flag=true` still defers it. Schemas and SKILL.md list the new case. Tests in `skills/goal-recovery/tests/run-tests.sh`; mutation-checked manually (the new gates fail on main) (ekson73/eko-backlog#364).
 
 ### Added — `cloud-iac-engineer` agent
 

@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-"""proactive_hour.py — deterministic half of the `proactive-hour` preset (soul-name Horae).
+"""proactive_hour.py — deterministic half of the `proactive-hour` preset.
 
 Run it as `python3 -I proactive_hour.py ...`, pinned by SHA-256 in the heartbeat prompt.
-Stdlib only, JSON out, same input -> same output, no network of its own, no model call:
+Stdlib only, JSON out, same input -> same output, no network of its own, no model call of its own.
+SILENT is free only when the scheduler runs `inventory` BEFORE it opens a model session (stage 1 in
+references/heartbeat-prompt.md); otherwise every hour still costs one session.
 
   inventory  Probe the declared worlds (read-only), mark each OK / DEGRADED / AUSENTE, hash the
              state against the last cycle, pick the mode (FULL every 3 h, else LIGHT) and the
              verdict (SILENT costs no model call).
   rank       Validate, propagate bleeding, skip cycles/blocked/busy/recent/class C, score
              (GUT x quadrant x unblocks / effort / sqrt(blast)), pick <= 3 (<= 1 L-sized).
-  minds      Focus (3 dominant + 1 opposite) inside a risk-sized set (9/15/23/33, core six,
-             all 7 groups), read from references/minds.md (the SSOT).
+  minds      Focus (3 dominant + 1 opposite) inside a risk-sized set (11/15/23/33, core six,
+             all 7 groups), read from references/minds.md (the SSOT). A mind is a posture inside
+             the same session, never an extra model call.
   matrix     Regenerate references/minds-matrix.md (a test fails when it drifts).
 
-Safety: inventory commands come only from the operator's world manifest, run as argv (never a
-shell) with a timeout; raw output is never printed, only a sha256, counts and item ids. Labels
-use a closed vocabulary, never source text. Paths are fingerprinted by name, size and mtime;
-file contents are never read. The state file is written atomically, only with --state-file.
+Safety: writing the world manifest means running code every hour, so `inventory` needs the
+manifest's SHA-256 (`--worlds-sha256`, fail-closed) and runs only allowlisted read-only
+executables as argv (never a shell) with a timeout; `minds` needs the catalog's SHA-256. The
+kill-switch file is read first, before anything else. Raw output is never printed, only a sha256,
+counts and item ids; ids are opaque handles of limited size and shape, and every message the
+script emits uses a closed vocabulary, never source text. Paths are fingerprinted by name, size
+and mtime; file contents are never read. The state file is written atomically.
 
-Exit codes: 0 success · 2 usage/manifest/catalog error (fails closed).
+Exit codes: 0 success · 2 usage/manifest/catalog/pin error (fails closed) · 3 kill-switch.
 """
 from __future__ import annotations
 
@@ -53,23 +59,112 @@ RISKS = ("low", "medium", "high", "critical")
 ELEVATED = ("bleeding", "security", "prod-incident")
 KINDS_OF_WORK = ("fix", "organize", "dedup", "harmonize", "sanitize", "improve", "housekeeping")
 FULL_EVERY_HOURS = 3
+FULL_SLACK_SECONDS = 300  # a cron tick may fire a little early; the overdue test tolerates it
 MAX_PICKS = 3
+ENFORCE_EXEC_POLICY = True  # tests may switch it off in-process; the CLI cannot
+ALLOWED_EXECUTABLES = frozenset({"gh", "git", "acli", "ls", "stat"})  # read-only tools, bare names; no jq (it reads env and files)
+COMPASS_INTERPRETERS = frozenset({"python3", "python"})
+COMPASS_SCRIPT = "work-compass-aggregate.py"
+GH_READ = frozenset({("pr", "list"), ("pr", "view"), ("pr", "status"), ("pr", "checks"),
+                     ("issue", "list"), ("issue", "view"), ("issue", "status"),
+                     ("run", "list"), ("run", "view"), ("repo", "view"), ("auth", "status")})
+GIT_READ = frozenset({"status", "log", "rev-parse", "diff", "show", "for-each-ref"})  # local reads only: no ls-remote
+GIT_READ_PAIRS = frozenset({("stash", "list"), ("worktree", "list")})  # `branch` has its own strict check
+GIT_DENY_FLAGS = ("--output", "--ext-diff", "--textconv", "--upload-pack", "--receive-pack", "--exec",
+                   "--open-files-in-pager", "-O")  # flags that write a file or run an executable
+GIT_BRANCH_FLAGS = frozenset({"--list", "-v", "-vv", "-a", "-r", "--all", "--remotes", "--verbose",
+                              "--no-color", "--color=never"})  # `git branch` mutates with -d/-D/-m/-c: list flags only
+GH_DENY_EXACT = frozenset({"-w"})  # opens a browser
+GH_DENY_PREFIX = ("--web", "--show-token")  # any form, including --web=true and --show-token=1
+GH_AUTH_TOKEN_FLAGS = frozenset({"-t", "--show-token"})  # only on `gh auth`: -t is --show-token there, --template on `pr list`
+ACLI_READ = frozenset({
+    ("jira", "workitem", "search"), ("jira", "workitem", "view"),
+    ("jira", "project", "list"), ("jira", "project", "view"),
+})  # read-only prefixes; version flags are handled separately
 
 
 class UsageError(Exception):
-    """Bad manifest, catalog or argument: exit 2, never a partial answer."""
+    """Bad manifest, catalog, pin or argument: exit 2, never a partial answer."""
+
+
+class KillSwitch(Exception):
+    """The operator's stop file exists: exit 3, zero probes."""
 
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-# ── inventory ────────────────────────────────────────────────────────────────
-def load_manifest(path: str) -> list[dict]:
+def read_pinned(path, sha256: str | None, what: str) -> bytes:
+    """Read the bytes once and verify them against the pin; parse only these bytes (no TOCTOU)."""
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise UsageError(f"manifest unreadable: {exc}") from None
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise UsageError(f"{what} unreadable: {exc.strerror}") from None
+    if sha256 is not None and _sha(data) != str(sha256).strip().lower():
+        raise UsageError(f"{what} pin mismatch: report once and stop, never fall back to the rules from memory")
+    return data
+
+
+def check_kill_switch(path: str | None) -> None:
+    """Fail closed: the stop file exists, or cannot be checked, means stop."""
+    if not path:
+        return
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        pass
+    raise KillSwitch()
+
+
+def check_argv(world_id: str, kind: str, argv: list[str]) -> None:
+    """Allowlist of read-only executables; the manifest pin is the main control, this is the second."""
+    if not ENFORCE_EXEC_POLICY:
+        return
+    exe = argv[0]
+    bad = UsageError(f"world {world_id}: command not allowed (read-only allowlist)")
+    if os.sep in exe or (os.altsep and os.altsep in exe):
+        raise bad  # bare names only: no planted binary by path
+    if kind == "compass":
+        if exe not in COMPASS_INTERPRETERS or len(argv) < 2 or argv[1].startswith("-") \
+                or os.path.basename(argv[1]) != COMPASS_SCRIPT:
+            raise bad
+        return
+    if exe not in ALLOWED_EXECUTABLES:
+        raise bad
+    verb = tuple(argv[1:3])
+    def _gh_flag_denied(a: str) -> bool:
+        base = a.split("=", 1)[0]
+        if a in GH_DENY_EXACT or base in GH_DENY_EXACT or any(a.startswith(p) for p in GH_DENY_PREFIX):
+            return True
+        # -t is --show-token only on `auth`; on `pr list` it is --template
+        return argv[1:2] == ["auth"] and (a in GH_AUTH_TOKEN_FLAGS or base in GH_AUTH_TOKEN_FLAGS or a.startswith("--show-token"))
+    if exe == "gh" and (verb not in GH_READ or any(_gh_flag_denied(a) for a in argv[1:])):
+        raise bad
+    if exe == "git":
+        if not (argv[1:2] and (argv[1] in GIT_READ or argv[1] == "branch" or verb in GIT_READ_PAIRS)) \
+                or any(a.startswith(GIT_DENY_FLAGS) for a in argv[1:]):
+            raise bad
+        if argv[1] == "branch":
+            flags = [a for a in argv[2:] if a.startswith("-")]
+            operands = [a for a in argv[2:] if not a.startswith("-")]
+            # a bare operand creates a branch unless --list is present (then it is a filter pattern);
+            # `-l` is refused: on git < 2.20 it means --create-reflog
+            if not set(flags) <= GIT_BRANCH_FLAGS or (operands and "--list" not in flags):
+                raise bad
+    if exe == "acli" and argv[1:2] not in (["--version"], ["version"]) and tuple(argv[1:4]) not in ACLI_READ:
+        raise bad
+
+
+# ── inventory ────────────────────────────────────────────────────────────────
+def load_manifest(path: str, sha256: str | None = None) -> list[dict]:
+    data = read_pinned(path, sha256, "manifest")
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except ValueError as exc:
+        raise UsageError(f"manifest is not JSON: {exc}") from None
     worlds = doc.get("worlds") if isinstance(doc, dict) else None
     if not isinstance(worlds, list) or not worlds:
         raise UsageError("manifest needs a non-empty 'worlds' list")
@@ -86,6 +181,11 @@ def load_manifest(path: str) -> list[dict]:
             argv = w.get("argv")
             if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
                 raise UsageError(f"world {w['id']}: 'argv' must be a non-empty list of strings")
+            check_argv(w["id"], w["kind"], argv)
+            if w["kind"] == "compass" and ENFORCE_EXEC_POLICY and not (
+                    isinstance(w.get("script_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", w["script_sha256"])):
+                raise UsageError(f"world {w['id']}: a compass world needs 'script_sha256' (the pin of "
+                                 f"{COMPASS_SCRIPT})")
         if w["kind"] == "path" and not (isinstance(w.get("path"), str) and w["path"].strip()):
             raise UsageError(f"world {w['id']}: non-empty 'path' required")
         t = w.get("timeout", DEFAULT_TIMEOUT)
@@ -117,14 +217,14 @@ def _probe_path(w: dict) -> dict:
         return {"status": "DEGRADED", "reason": f"unreadable: {exc.strerror}", "fingerprint": ""}
 
 
-def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
+def _run(argv: list[str], timeout: int, env: dict | None = None) -> tuple[str, int, bytes, str]:
     """Return (status, rc, stdout, reason). Never raises for a missing or failing tool."""
     path_like = os.sep in argv[0] or (os.altsep or os.sep) in argv[0]
     if (not path_like and shutil.which(argv[0]) is None) or (path_like and not Path(argv[0]).is_file()):
         return "AUSENTE", -1, b"", f"{argv[0]} not installed"
     try:
         r = subprocess.run(argv, capture_output=True, timeout=timeout, check=False,
-                           stdin=subprocess.DEVNULL, shell=False)
+                           stdin=subprocess.DEVNULL, shell=False, env=env)
     except subprocess.TimeoutExpired:
         return "DEGRADED", -1, b"", f"timeout after {timeout}s"
     except OSError as exc:
@@ -134,14 +234,22 @@ def _run(argv: list[str], timeout: int) -> tuple[str, int, bytes, str]:
     return "OK", 0, r.stdout, "ok"
 
 
-_SAFE_ID = re.compile(r"[A-Za-z0-9._:/#@+-]{1,80}")
+_ID_CHARS = re.compile(r"[A-Za-z0-9._:/#@+-]+")
+MAX_ID_LEN = 48
+MAX_ID_WORDS = 3  # words of 4+ letters: `pr:owner/repo#12` and `branch:feat/x-y` pass, a sentence does not
+MAX_ID_RUN = 20  # longest continuous letter run: concatenated imperatives become h:
 _STASH_ID = re.compile(r"stash:stash@\{[0-9]{1,4}\}")  # work-compass routes stashes by this exact id
 
 
 def safe_id(value) -> str:
-    """Item ids reach an unattended agent: keep only a closed charset, else a hash (never source text)."""
+    """Ids reach an unattended agent as opaque handles: a short, closed-charset, non-sentence id stays,
+    anything else becomes `h:<sha256 prefix>` (never source text). An id is never an instruction."""
     text = str(value)
-    if _SAFE_ID.fullmatch(text) or _STASH_ID.fullmatch(text):
+    if _STASH_ID.fullmatch(text):
+        return text
+    if (len(text) <= MAX_ID_LEN and _ID_CHARS.fullmatch(text)
+            and len(re.findall(r"[A-Za-z]{4,}", text)) <= MAX_ID_WORDS
+            and all(len(run) <= MAX_ID_RUN for run in re.findall(r"[A-Za-z]+", text))):
         return text
     return "h:" + _sha(text.encode())[:12]
 
@@ -173,7 +281,24 @@ def _probe_command(w: dict, timeout: int) -> dict:
 
 def _probe_compass(w: dict, timeout: int) -> dict:
     """Compose work-compass (`bin/work-compass-aggregate.py --json`); reimplement none of it."""
-    status, _, out, reason = _run(w["argv"], int(w.get("timeout", timeout)))
+    argv, env, tmp = list(w["argv"]), None, None
+    if ENFORCE_EXEC_POLICY:  # run a pinned copy of the aggregator, never the checkout in place
+        try:
+            code = Path(argv[1]).read_bytes()
+        except OSError:
+            return {"status": "AUSENTE", "reason": "compass script not found", "fingerprint": ""}
+        if _sha(code) != w["script_sha256"]:
+            raise UsageError(f"world {w['id']}: compass script pin mismatch: report once and stop")
+        tmp = tempfile.TemporaryDirectory(prefix="proactive-hour-compass-")
+        copy = Path(tmp.name) / COMPASS_SCRIPT
+        copy.write_bytes(code)
+        argv[1] = str(copy)
+        env = {**os.environ, "MAOS_SELFHEAL": "0"}  # an unattended probe never launches a repair
+    try:
+        status, _, out, reason = _run(argv, int(w.get("timeout", timeout)), env)
+    finally:
+        if tmp:
+            tmp.cleanup()
     if status != "OK":
         return {"status": status, "reason": reason, "fingerprint": ""}
     try:
@@ -242,10 +367,25 @@ def write_state(path: str, doc: dict) -> None:
         raise
 
 
+def _parse_ts(value) -> datetime | None:
+    try:
+        ts = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else None
+
+
 def inventory(manifest: str, state_file: str | None, write: bool,
               timeout: int = DEFAULT_TIMEOUT, now: datetime | None = None,
-              full_every: int = FULL_EVERY_HOURS) -> dict:
-    worlds = [probe(w, timeout) for w in load_manifest(manifest)]
+              full_every: int = FULL_EVERY_HOURS, worlds_sha256: str | None = None,
+              kill_switch: str | None = None) -> dict:
+    check_kill_switch(kill_switch)  # first, before the manifest and every probe
+    declared_worlds = load_manifest(manifest, worlds_sha256)
+    worlds = []
+    for w in declared_worlds:
+        check_kill_switch(kill_switch)  # a stop created mid-run halts the remaining probes
+        worlds.append(probe(w, timeout))
+    check_kill_switch(kill_switch)  # ...and an ACT verdict is never emitted after a stop
     prev = read_state(state_file)
     prev_fp = prev.get("fingerprints", {}) if isinstance(prev.get("fingerprints"), dict) else {}
     h = state_hash(worlds)
@@ -259,7 +399,11 @@ def inventory(manifest: str, state_file: str | None, write: bool,
     keys = sorted({f"{i['world']}:{i['id']}" for i in eligible})
     counts = {s: sum(1 for w in worlds if w["status"] == s) for s in STATUSES}
     now = now or datetime.now(timezone.utc)
-    mode = "FULL" if (not prev or full_every <= 1 or now.hour % full_every == 0) else "LIGHT"
+    last_full = _parse_ts(prev.get("last_full_at"))
+    overdue = last_full is None or (now - last_full).total_seconds() >= full_every * 3600 - FULL_SLACK_SECONDS
+    # FULL on the aligned hour, and forced when the last FULL is older than N h (a missed tick must not
+    # stretch the sweep of connector-only worlds to 2N hours)
+    mode = "FULL" if (not prev or full_every <= 1 or now.hour % full_every == 0 or overdue) else "LIGHT"
     new_items = [k for k in keys if k not in seen] if prev else keys
     # LIGHT hour: SILENT unless the hash moved (no model call). FULL hour (every N h): always ACT, because
     # connector-only worlds (declared) and LIGHT-hour changes are swept only there.
@@ -268,6 +412,7 @@ def inventory(manifest: str, state_file: str | None, write: bool,
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
         "mode": mode,
+        "last_full_at": prev.get("last_full_at"),
         "state_hash": h,
         "previous_hash": prev.get("state_hash"),
         "delta": delta,
@@ -280,7 +425,9 @@ def inventory(manifest: str, state_file: str | None, write: bool,
         "verdict": "ACT" if act else "SILENT",
     }
     if state_file and write:
-        write_state(state_file, {"state_hash": h, "fingerprints": {
+        write_state(state_file, {"state_hash": h,
+                                 "last_full_at": now.isoformat(timespec="seconds") if mode == "FULL"
+                                 else prev.get("last_full_at"), "fingerprints": {
             w["id"]: f"{w['status']}\t{w['fingerprint']}" for w in worlds}, "item_keys": keys})
     return doc
 
@@ -312,11 +459,8 @@ def _tables(text: str) -> dict[str, list[list[str]]]:
     return tables
 
 
-def load_catalog(path: Path = MINDS_FILE) -> dict:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise UsageError(f"catalog unreadable: {exc}") from None
+def load_catalog(path: Path = MINDS_FILE, sha256: str | None = None) -> dict:
+    text = read_pinned(path, sha256, "catalog").decode("utf-8", "replace")
     t = _tables(text)
     for need in ("#", "dominante", "fase", "nucleo", "risco", "tipo", "natureza", "flag"):
         if need not in t:
@@ -754,11 +898,11 @@ def norm_gate(g) -> str:
 
 def clamp(v, lo=1, hi=5) -> int:
     if isinstance(v, bool):
-        raise ValueError(f"not a number: {v!r}")
+        raise ValueError("not a number")
     try:
         f = float(v)
     except (TypeError, ValueError):
-        raise ValueError(f"not a number: {v!r}") from None
+        raise ValueError("not a number") from None
     if math.isnan(f) or math.isinf(f):
         raise ValueError("not finite")
     return int(max(lo, min(hi, round(f))))
@@ -781,7 +925,7 @@ def autonomy(item: dict) -> tuple[str, str | None]:
     gates = {norm_gate(g) for g in raw_gates}
     unknown = gates - GATES_PREP - GATES_HUMAN
     if unknown:
-        return "C", "unknown gate(s): " + ", ".join(sorted(unknown))
+        return "C", f"unknown gate ({len(unknown)})"  # count only: gate names are source text
     if gates & GATES_HUMAN:
         return "C", "human-only gate: " + ", ".join(sorted(gates & GATES_HUMAN))
     # Only exact canonical gate names (or their exact aliases) are left out of the scan: they
@@ -866,10 +1010,10 @@ def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: flo
             blast = clamp(i.get("blast_radius", 1))
             effort = EFFORT_ALIASES.get(str(i.get("effort", "M")).strip().upper())
             if effort is None:
-                raise ValueError(f"unknown effort {i.get('effort')!r} (use S/M/L or P/M/G)")
+                raise ValueError("invalid effort (use S/M/L or P/M/G)")
             kind = i.get("kind", "fix")
             if kind not in KINDS_OF_WORK:
-                raise ValueError(f"unknown kind {kind!r}")
+                raise ValueError("invalid kind")
         except ValueError as exc:
             skipped.append({"id": rid, "skip_reason": f"invalid row: {exc}"})
             invalid_open.add(rid)  # still open: its dependents stay blocked
@@ -950,6 +1094,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     inv = sub.add_parser("inventory", help="world inventory + delta (read-only probes)")
     inv.add_argument("--worlds", required=True, help="world manifest JSON")
+    inv.add_argument("--worlds-sha256", required=True, help="pinned SHA-256 of the manifest (fail-closed)")
+    inv.add_argument("--kill-switch-file", default=os.environ.get("PROACTIVE_HOUR_KILL_SWITCH_FILE"),
+                     help="stop file: if it exists, exit 3 before any probe (or env PROACTIVE_HOUR_KILL_SWITCH_FILE)")
     inv.add_argument("--state-file", default=None, help="previous-cycle state (JSON)")
     inv.add_argument("--no-write-state", action="store_true", help="do not update the state")
     inv.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
@@ -962,15 +1109,20 @@ def main(argv: list[str] | None = None) -> int:
     mi = sub.add_parser("minds", help="focus 3+1 inside a risk-sized set")
     mi.add_argument("profile", help='JSON, e.g. {"type":"code-change","risk":"medium","phase":"act"}')
     mi.add_argument("--catalog", default=str(MINDS_FILE))
+    mi.add_argument("--catalog-sha256", required=True, help="pinned SHA-256 of references/minds.md (fail-closed)")
     mx = sub.add_parser("matrix", help="print references/minds-matrix.md")
     mx.add_argument("--catalog", default=str(MINDS_FILE))
+    mx.add_argument("--catalog-sha256", default=None, help="optional pin")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "inventory" and not (1 <= args.timeout <= MAX_TIMEOUT and args.full_every >= 1):
             raise UsageError(f"--timeout must be 1..{MAX_TIMEOUT} and --full-every >= 1")
         if args.cmd == "inventory":
+            if not args.kill_switch_file:
+                raise UsageError("--kill-switch-file (or PROACTIVE_HOUR_KILL_SWITCH_FILE) is required")
             out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout,
-                            full_every=args.full_every)
+                            full_every=args.full_every, worlds_sha256=args.worlds_sha256,
+                            kill_switch=args.kill_switch_file)
         elif args.cmd == "rank":
             try:
                 doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
@@ -984,10 +1136,13 @@ def main(argv: list[str] | None = None) -> int:
                 profile = json.loads(args.profile)
             except ValueError as exc:
                 raise UsageError(f"profile is not JSON: {exc}") from None
-            out = select_minds(profile, load_catalog(Path(args.catalog)))
+            out = select_minds(profile, load_catalog(Path(args.catalog), args.catalog_sha256))
         else:
-            sys.stdout.write(matrix_md(load_catalog(Path(args.catalog))))
+            sys.stdout.write(matrix_md(load_catalog(Path(args.catalog), args.catalog_sha256)))
             return 0
+    except KillSwitch:
+        print(json.dumps({"schema": SCHEMA, "verdict": "STOP", "reason": "kill-switch file present"}))
+        return 3
     except UsageError as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
