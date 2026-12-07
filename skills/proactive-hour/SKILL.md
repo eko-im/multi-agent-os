@@ -144,6 +144,6 @@ operator retracts it, or after 3 false-positive picks that caused rework.
 `rank` scenarios start from the 15 of `initiative-pulse` 0.2.0.
 | Version | Date | Change |
 |---|---|---|
-| 0.2.1 | 2026-12-07 | Cadence hardening: the record step applies the usage bands like the gate (fail-closed, writes nothing when blocked); event dedup by `--event-id` and a configurable minimum gap between ACTs (`--min-act-gap-min`, default 60; P0 bypasses the gap); naive or unreadable `last_full_at` never grants FULL; clock gate without slack. Script SHA changes, so the pin moves after review. |
+| 0.2.1 | 2026-12-07 | Cadence hardening: the record step applies the usage bands like the gate (fail-closed, writes nothing when blocked); event dedup by `--event-id` and a configurable minimum gap between ACTs (`--min-act-gap-min`, default 60; P0 bypasses the gap); naive or unreadable `last_full_at` never grants FULL; explicit 5-min clock-gate slack; deferred events picked up by the next record; state lock for overlapping ticks. Script SHA changes, so the pin moves after review. |
 | 0.2.0 | 2026-12-07 | `cadence` subcommand for the pulse family (one state file: `inventory` keeps the `cadence` key); `references/pulse-contract.md`; 23 new scenarios. Script SHA changes, so the pin moves after review. |
 | 0.1.0 | 2026-12-05 | First preset: inventory + delta, rank, minds, matrix, heartbeat prompt (24x7 hourly); red-team round 1 hardening (pins, allowlist, kill-switch file, closed messages, forced FULL). |

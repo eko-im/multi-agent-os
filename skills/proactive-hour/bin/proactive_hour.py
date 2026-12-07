@@ -35,6 +35,8 @@ Exit codes: 0 success · 2 usage/manifest/catalog/pin error (fails closed) · 3 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import math
@@ -68,7 +70,8 @@ FULL_SLACK_SECONDS = 300  # a cron tick may fire a little early; the overdue tes
 MAX_PICKS = 3
 CADENCE_SCHEMA = "proactive-hour/cadence@1"
 CADENCE_BASE_MIN, CADENCE_MAX_MIN, CADENCE_NOOPS = 60, 240, 3
-CADENCE_GATE_SLACK_SECONDS = 0  # R4: the clock gate has no slack (a tick is due only when the interval elapsed)
+CADENCE_GATE_SLACK_SECONDS = 300  # R4: explicit 5-min tolerance: a fixed hourly schedule wakes a little early
+                                  # (probe time, scheduler jitter); the 24 h FULL cap has no slack
 MIN_ACT_GAP_MIN_DEFAULT = 60  # R2: minimum minutes between two ACTs, except P0 and a re-delivered event id
 MAX_SEEN_EVENT_IDS = 50
 CADENCE_DAYTIME_MIN = 120  # band >= 60%: clock ticks every 2 h, daytime only
@@ -357,6 +360,24 @@ def state_hash(worlds: list[dict]) -> str:
     return _sha("\n".join(rows).encode())
 
 
+@contextlib.contextmanager
+def state_lock(path: str | None):
+    """Exclusive flock on `<state>.lock` around a read-modify-write, so overlapping pulse ticks
+    (an event and the clock) serialize instead of both authorizing a session or losing an event id."""
+    if not path:
+        yield
+        return
+    lock = Path(str(path) + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
 def read_state(path: str | None) -> dict:
     if not path or not Path(path).exists():
         return {}
@@ -400,6 +421,11 @@ def inventory(manifest: str, state_file: str | None, write: bool,
         check_kill_switch(kill_switch)  # a stop created mid-run halts the remaining probes
         worlds.append(probe(w, timeout))
     check_kill_switch(kill_switch)  # ...and an ACT verdict is never emitted after a stop
+    with state_lock(state_file if write else None):
+        return _inventory_state(worlds, state_file, write, now, full_every)
+
+
+def _inventory_state(worlds, state_file, write, now, full_every) -> dict:
     prev = read_state(state_file)
     prev_fp = prev.get("fingerprints", {}) if isinstance(prev.get("fingerprints"), dict) else {}
     h = state_hash(worlds)
@@ -831,7 +857,10 @@ def _cad_state(prev: dict) -> dict:
             "last_hash": c.get("last_hash") if isinstance(c.get("last_hash"), str) else None,
             "last_act_at": c.get("last_act_at"),
             "seen_event_ids": [e for e in c.get("seen_event_ids", []) if isinstance(e, str)][-MAX_SEEN_EVENT_IDS:]
-            if isinstance(c.get("seen_event_ids"), list) else []}
+            if isinstance(c.get("seen_event_ids"), list) else [],
+            "deferred_events": [e for e in c.get("deferred_events", []) if isinstance(e, str)][-MAX_SEEN_EVENT_IDS:]
+            if isinstance(c.get("deferred_events"), list) else [],
+            "deferred_event_pending": c.get("deferred_event_pending") is True}
 
 
 def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | None = None,
@@ -852,6 +881,17 @@ def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | Non
         raise UsageError("--min-act-gap-min must be an integer >= 0")
     if event_id is not None and trigger == "clock":
         raise UsageError("--event-id applies to event and p0 triggers only")
+    check_kill_switch(kill_switch)  # before waiting on the lock
+    with state_lock(state_file if write else None):
+        return _cadence(state_file, trigger, usage_pct, novelty, local_hour, write, now, access_failed,
+                        kill_switch, inventory_hash, event_id, min_act_gap_min)
+
+
+def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | None = None,
+             local_hour: int | None = None, write: bool = True, now: datetime | None = None,
+             access_failed: bool = False, kill_switch: str | None = None,
+             inventory_hash: str | None = None, event_id: str | None = None,
+             min_act_gap_min: int = MIN_ACT_GAP_MIN_DEFAULT) -> dict:
     now = now or datetime.now(timezone.utc)
     if local_hour is None:
         local_hour = now.astimezone().hour
@@ -897,10 +937,18 @@ def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | Non
     last_act = _parse_ts(st["last_act_at"])
     act_recent = last_act is None or (now - last_act).total_seconds() < min_act_gap_min * 60
     if trigger == "event" and st["last_act_at"] not in (None, "") and act_recent:  # invalid = recent
-        return doc | {"decision": "NOOP", "reason": "min-act-gap", "mode": "NONE", "max_subagents": 0} | st
+        # Deferred, not dropped: the next clock or event record after the gap turns it into ACT.
+        if eid is not None:
+            st["deferred_events"] = (st["deferred_events"] + [eid])[-MAX_SEEN_EVENT_IDS:]
+        else:
+            st["deferred_event_pending"] = True
+        if state_file and write:
+            write_state(state_file, prev | {"cadence": st})
+        return doc | {"decision": "NOOP", "reason": "min-act-gap-deferred", "mode": "NONE", "max_subagents": 0} | st
     if eid is not None:
         st["seen_event_ids"] = (st["seen_event_ids"] + [eid])[-MAX_SEEN_EVENT_IDS:]
-    novel = (trigger in ("event", "p0") or novelty is True
+    deferred = bool(st["deferred_events"]) or st["deferred_event_pending"]
+    novel = (trigger in ("event", "p0") or novelty is True or deferred
              or (inventory_hash is not None and inventory_hash != st["last_hash"]))
     if inventory_hash is not None:
         st["last_hash"] = inventory_hash
@@ -912,7 +960,10 @@ def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | Non
         full = raw_full in (None, "") or (last_full is not None
                                           and (now - last_full).total_seconds() >= FULL_GAP_HOURS * 3600)
         st["last_act_at"] = now.isoformat(timespec="seconds")
-        st |= {"interval_min": CADENCE_BASE_MIN, "noop_streak": 0}
+        st["seen_event_ids"] = (st["seen_event_ids"] + [e for e in st["deferred_events"]
+                                                        if e not in st["seen_event_ids"]])[-MAX_SEEN_EVENT_IDS:]
+        st |= {"interval_min": CADENCE_BASE_MIN, "noop_streak": 0,
+               "deferred_events": [], "deferred_event_pending": False}
         if full:
             st["last_full_at"] = now.isoformat(timespec="seconds")
         decision, mode = "ACT", "FULL" if full else "LIGHT"

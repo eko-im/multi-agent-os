@@ -63,13 +63,20 @@ cp "$SCRIPT" "$W/bin/proactive_hour.py"; cp "$CATALOG" "$W/references/minds.md";
 h() { sha256sum "$1" | cut -d' ' -f1; }                   # 2. pins, checked on the copies
 [ "$(h "$W/bin/proactive_hour.py")" = "$SCRIPT_SHA256" ] && [ "$(h "$W/references/minds.md")" = "$CATALOG_SHA256" ] \
   || exit 4
-PH="python3 -I $W/bin/proactive_hour.py cadence --state-file $STATE_FILE --kill-switch-file $KILL_SWITCH_FILE"
-PH="$PH --trigger ${TRIGGER:-clock} --usage-pct ${USAGE_PCT:-unknown} --local-hour $LOCAL_HOUR"
-$PH > "$W/gate.json" || exit $?                          # 3. cadence gate (never writes)
+ph() {                                                   # a function keeps each path as one argument
+  python3 -I "$W/bin/proactive_hour.py" cadence --state-file "$STATE_FILE" \
+    --kill-switch-file "$KILL_SWITCH_FILE" --trigger "${TRIGGER:-clock}" \
+    --usage-pct "${USAGE_PCT:-unknown}" --local-hour "$LOCAL_HOUR" "$@"
+}
+ph > "$W/gate.json" || exit $?                           # 3. cadence gate (never writes)
 grep -q '"decision": "RUN"' "$W/gate.json" || exit 0      # SKIP: no session
 python3 -I "$W/bin/proactive_hour.py" inventory --worlds "$W/worlds.json" --worlds-sha256 "$WORLDS_SHA256" \
   --kill-switch-file "$KILL_SWITCH_FILE" --state-file "$STATE_FILE" --full-every 24 > "$W/inventory.json" || exit $?
-$PH --inventory "$W/inventory.json" ${EVENT_ID:+--event-id "$EVENT_ID"} > "$W/record.json" || exit $?   # 4-5
+if [ -n "${EVENT_ID:-}" ]; then                          # 4-5. cadence record
+  ph --inventory "$W/inventory.json" --event-id "$EVENT_ID" > "$W/record.json" || exit $?
+else
+  ph --inventory "$W/inventory.json" > "$W/record.json" || exit $?
+fi
 grep -q '"decision": "ACT"' "$W/record.json" || exit 0    # NOOP: no session
 WORK_DIR="$W" run-model-session "$PULSE_PROMPT"           # stage 2
 ```
