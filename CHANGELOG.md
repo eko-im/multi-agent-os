@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour` 0.2.2: pulse wrapper keeps `record.json` for the stage 2 session
+
+- `references/operations.md`, pulse adapter: the capped-P0 summary is still delivered before any exit. `record.json` is now removed only on NOOP (after the decision) and, on ACT, only after the stage 2 session, so the session reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The `EXIT` trap still cleans `$W` at the end.
+- Wrapper tests no longer depend on the caller's environment (`PULSE_PROMPT` is set by the test). New wrapper scenario w03 (ACT keeps the record for stage 2). `proactive_hour.py` unchanged.
+
 ### Fixed — `proactive-hour` 0.2.2: capped-P0 summary delivered by the pulse wrapper
 
 - `references/operations.md`, pulse adapter: after every clock record and before any exit or the `EXIT` trap, the wrapper reads `p0_capped_pending` from `record.json`; if `count` > 0 it appends one JSON line to the operator's `PULSE_OUTBOX` (or prints it to stdout), even when the clock record is `NOOP`. Only then it removes `record.json` and decides ACT/NOOP. Documentation only: `proactive_hour.py` is unchanged.

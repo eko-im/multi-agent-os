@@ -1194,13 +1194,17 @@ class PulseWrapper(unittest.TestCase):
         script = SKILL_DIR / "bin" / "proactive_hour.py"
         catalog = SKILL_DIR / "references" / "minds.md"
         env = {k: v for k, v in os.environ.items()
-               if k not in ("PROACTIVE_HOUR_MAX_P0_PER_DAY", "EVENT_ID", "TRIGGER", "PULSE_OUTBOX")}
+               if k not in ("PROACTIVE_HOUR_MAX_P0_PER_DAY", "EVENT_ID", "TRIGGER", "PULSE_OUTBOX", "PULSE_PROMPT")}
         env |= {"SCRIPT": str(script), "CATALOG": str(catalog), "WORLDS": self.worlds,
                 "SCRIPT_SHA256": _sha_file(script), "CATALOG_SHA256": _sha_file(catalog),
                 "WORLDS_SHA256": _sha_file(self.worlds), "KILL_SWITCH_FILE": str(Path(self.d) / "STOP"),
                 "STATE_FILE": self.state, "LOCAL_HOUR": "12", "USAGE_PCT": "10",
-                "PULSE_OUTBOX": self.outbox, "TRIGGER": trigger, "EVENT_ID": event_id}
-        stub = 'run-model-session() { echo "SESSION"; }\n'
+                "PULSE_OUTBOX": self.outbox, "TRIGGER": trigger, "EVENT_ID": event_id,
+                "PULSE_PROMPT": "test-pulse-prompt"}  # set here: the suite never depends on the caller's env
+        # The stage 2 stub reports what the session would see in $WORK_DIR/record.json.
+        stub = ('run-model-session() { echo "SESSION $1"; python3 -I -c \'import json, sys; '
+                'r = json.load(open(sys.argv[1])); print("RECORD", json.dumps({k: r[k] for k in '
+                '("decision", "mode", "max_subagents")}, sort_keys=True))\' "$WORK_DIR/record.json"; }\n')
         return subprocess.run(["bash", "-c", stub + 'source "$0"', str(self.wrapper)],
                               env=env, capture_output=True, text=True, timeout=60)
 
@@ -1218,8 +1222,10 @@ class PulseWrapper(unittest.TestCase):
         return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
 
     def test_w01_capped_p0_summary_is_delivered_when_the_clock_record_is_noop(self):
-        self.assertEqual(self._run("p0", "p1").returncode, 0)          # P0 ACT
-        self.assertEqual(self._run("p0", "p2").returncode, 0)          # P0 over the cap
+        first = self._run("p0", "p1")                                   # P0 ACT
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self._run("p0", "p2")                                  # P0 over the cap
+        self.assertEqual(second.returncode, 0, second.stderr)
         capped = json.loads(Path(self.state).read_text(encoding="utf-8"))["cadence"]["p0_capped"]
         self.assertEqual(capped, {"count": 1, "ids": ["p2"]})
         self._age_clock()                                               # the hourly clock is due
@@ -1231,6 +1237,20 @@ class PulseWrapper(unittest.TestCase):
         self._age_clock()
         self._run("clock")                                              # next clock: nothing pending
         self.assertEqual(len(self._outbox()), 1)
+
+    def test_w03_act_keeps_the_record_for_stage_2(self):
+        out = self._run("p0", "p1")                                     # first P0: ACT, stage 2 runs
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("SESSION test-pulse-prompt", out.stdout)
+        self.assertIn("RECORD ", out.stdout)                            # record.json still in $WORK_DIR
+        rec = json.loads(out.stdout.split("RECORD ", 1)[1].splitlines()[0])
+        self.assertEqual(rec["decision"], "ACT")
+        self.assertIn(rec["mode"], ("FULL", "LIGHT"))
+        self.assertIn(rec["max_subagents"], (0, 1))
+        capped = self._run("p0", "p2")                                  # over the cap: NOOP, no session
+        self.assertEqual(capped.returncode, 0, capped.stderr)
+        self.assertNotIn("SESSION", capped.stdout)
+
 
     def test_w02_summary_falls_back_to_stdout_without_an_outbox(self):
         self._run("p0", "p1")

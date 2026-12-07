@@ -94,9 +94,12 @@ if isinstance(pending.get("count"), int) and pending["count"] > 0:
 ' "$W/record.json" "${PULSE_OUTBOX:-}" || exit $?        # unreadable record: stop (record.json stays until the trap)
 fi
 decision=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("decision", ""))' "$W/record.json") || exit $?
-rm -f "$W/record.json"                                   # 7. only after the summary was delivered
-[ "$decision" = ACT ] || exit 0                          # 8. NOOP: no session (summary already delivered)
-WORK_DIR="$W" run-model-session "$PULSE_PROMPT"           # stage 2
+if [ "$decision" != ACT ]; then                          # 7. NOOP: no session; drop the record only here
+  rm -f "$W/record.json"                                 #    (summary already delivered in step 6)
+  exit 0
+fi
+WORK_DIR="$W" run-model-session "$PULSE_PROMPT" || exit $?  # 8. stage 2 reads record.json (mode, max_subagents)
+rm -f "$W/record.json"                                   # 9. ACT: removed only after the session; the EXIT trap cleans $W
 ```
 
 `TRIGGER` is `clock`, `event` or `p0`; `USAGE_PCT` comes from the orchestrator's usage reading
@@ -110,7 +113,9 @@ even when its decision is `NOOP`. So the wrapper reads `p0_capped_pending` from 
 every clock record and before any exit or the `EXIT` trap. If `count` > 0, it appends one JSON line
 (`kind: "p0-capped"`, with `count` and `ids`) to the pulse outbox set by the operator in `PULSE_OUTBOX`
 (a file the orchestrator reads), or prints that line to stdout when `PULSE_OUTBOX` is unset or not
-writable. Only then does it remove `record.json` and decide ACT/NOOP, so a quiet clock tick (NOOP) still
+writable. It removes `record.json` only on NOOP, after deciding, and on ACT only after the stage 2
+session, so the session still reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The summary
+is always delivered before the ACT/NOOP decision, so a quiet clock tick (NOOP) still
 delivers the summary. Event and P0 records do not carry the summary.
 
 Effective P0 cap: at activation, the operator logs the effective daily P0 cap of the pulse (the explicit
