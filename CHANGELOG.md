@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour` 0.2.2: capped-P0 summary delivered by the pulse wrapper
+
+- `references/operations.md`, pulse adapter: after every clock record and before any exit or the `EXIT` trap, the wrapper reads `p0_capped_pending` from `record.json`; if `count` > 0 it appends one JSON line to the operator's `PULSE_OUTBOX` (or prints it to stdout), even when the clock record is `NOOP`. Only then it removes `record.json` and decides ACT/NOOP. Documentation only: `proactive_hour.py` is unchanged.
+- `references/operations.md`: at activation, the operator logs the effective daily P0 cap (flag, else env, else default 1) and checks it against the private overlay.
+- `references/pulse-contract.md`: the script does not sum across pulses; the fleet P0 cap is enforced by the sum of the per-pulse caps in the private overlay and by cost control.
+- 2 new wrapper scenarios (w01, w02).
+
 ### Added — `proactive-hour` 0.2.2: daily cap of P0 ACTs per pulse
 
 - `cadence` caps P0 ACTs per pulse in a rolling 24 h window: `--max-p0-per-day` (env `PROACTIVE_HOUR_MAX_P0_PER_DAY`), default 1 (most conservative); 0 disables P0 ACTs. A negative value is a usage error.

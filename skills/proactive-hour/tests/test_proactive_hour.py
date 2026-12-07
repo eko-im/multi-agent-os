@@ -1170,5 +1170,77 @@ class Cadence(unittest.TestCase):
             self._p0(0, "p1", cap=-1)
 
 
+class PulseWrapper(unittest.TestCase):
+    """The documented pulse adapter (references/operations.md) delivers the capped-P0 summary."""
+
+    def setUp(self):
+        import subprocess  # noqa: F401
+        self.d = tempfile.mkdtemp(prefix="ph-wrapper-")
+        ops = (SKILL_DIR / "references" / "operations.md").read_text(encoding="utf-8")
+        sec = ops[ops.index("## Pulse adapter"):ops.index("## Routing a hashed handle")]
+        self.wrapper = Path(self.d) / "pulse-wrapper.sh"
+        self.wrapper.write_text(re.search(r"```sh\n(.*?)```", sec, re.S).group(1), encoding="utf-8")
+        self.worlds = _manifest(self.d, [{"id": "w", "kind": "declared", "status": "AUSENTE", "reason": "none"}])
+        self.state = str(Path(self.d) / "state.json")
+        self.outbox = str(Path(self.d) / "outbox.jsonl")
+
+    def tearDown(self):
+        for p in Path(self.d).iterdir():
+            p.unlink()
+        os.rmdir(self.d)
+
+    def _run(self, trigger, event_id=""):
+        import subprocess
+        script = SKILL_DIR / "bin" / "proactive_hour.py"
+        catalog = SKILL_DIR / "references" / "minds.md"
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PROACTIVE_HOUR_MAX_P0_PER_DAY", "EVENT_ID", "TRIGGER", "PULSE_OUTBOX")}
+        env |= {"SCRIPT": str(script), "CATALOG": str(catalog), "WORLDS": self.worlds,
+                "SCRIPT_SHA256": _sha_file(script), "CATALOG_SHA256": _sha_file(catalog),
+                "WORLDS_SHA256": _sha_file(self.worlds), "KILL_SWITCH_FILE": str(Path(self.d) / "STOP"),
+                "STATE_FILE": self.state, "LOCAL_HOUR": "12", "USAGE_PCT": "10",
+                "PULSE_OUTBOX": self.outbox, "TRIGGER": trigger, "EVENT_ID": event_id}
+        stub = 'run-model-session() { echo "SESSION"; }\n'
+        return subprocess.run(["bash", "-c", stub + 'source "$0"', str(self.wrapper)],
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def _age_clock(self, hours=3):
+        from datetime import timedelta
+        data = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        old = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+        for key in ("last_tick_at", "last_act_at"):
+            if data["cadence"].get(key):
+                data["cadence"][key] = old
+        Path(self.state).write_text(json.dumps(data), encoding="utf-8")
+
+    def _outbox(self):
+        p = Path(self.outbox)
+        return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+
+    def test_w01_capped_p0_summary_is_delivered_when_the_clock_record_is_noop(self):
+        self.assertEqual(self._run("p0", "p1").returncode, 0)          # P0 ACT
+        self.assertEqual(self._run("p0", "p2").returncode, 0)          # P0 over the cap
+        capped = json.loads(Path(self.state).read_text(encoding="utf-8"))["cadence"]["p0_capped"]
+        self.assertEqual(capped, {"count": 1, "ids": ["p2"]})
+        self._age_clock()                                               # the hourly clock is due
+        clock = self._run("clock")
+        self.assertEqual(clock.returncode, 0)
+        self.assertNotIn("SESSION", clock.stdout)                       # clock record was NOOP
+        self.assertEqual(self._outbox(), [{"schema": "proactive-hour/pulse-summary@1", "kind": "p0-capped",
+                                           "p0_capped_pending": {"count": 1, "ids": ["p2"]}}])
+        self._age_clock()
+        self._run("clock")                                              # next clock: nothing pending
+        self.assertEqual(len(self._outbox()), 1)
+
+    def test_w02_summary_falls_back_to_stdout_without_an_outbox(self):
+        self._run("p0", "p1")
+        self._run("p0", "p2")
+        self.outbox = ""
+        self._age_clock()
+        clock = self._run("clock")
+        lines = [json.loads(x) for x in clock.stdout.splitlines() if x.startswith("{")]
+        self.assertEqual(lines[0]["p0_capped_pending"], {"count": 1, "ids": ["p2"]})
+
+
 if __name__ == "__main__":
     unittest.main()
