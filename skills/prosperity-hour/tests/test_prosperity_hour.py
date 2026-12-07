@@ -97,8 +97,18 @@ class Rank(TmpCase):
             row("fut", stage="validate", since="2026-11-01", evidence=[ev("problem", "2099-01-01")]),
             row("thin", stage="validate", since="2026-11-01",
                 evidence=[{"kind": "problem", "source": ".", "date": "2026-12-01"}])]}
-        props = {p["id"] for p in ph.rank(led, TODAY)["close_proposals"]}
-        self.assertEqual(props, {"fut", "thin"})
+        led["ventures"].append(row("nodate", stage="validate", since="2026-11-01",
+                                   evidence=[{"kind": "problem", "source": "interview note x"}]))
+        out = ph.rank(led, TODAY)
+        props = {p["id"] for p in out["close_proposals"]}
+        self.assertEqual(props, {"fut", "thin", "nodate"})  # ignored items, row still ranked/killed
+        self.assertNotIn("nodate", {s["id"] for s in out["skipped"]})
+
+    def test_bad_history_date_fails_closed(self):
+        r = row("hist", stage="validate", since="2026-12-06",
+                stage_history=[{"stage": "validate", "date": "garbage"}])
+        out = ph.rank({"ventures": [r]}, TODAY)
+        self.assertIn({"id": "hist", "reason": "invalid-row"}, out["bleeding"])
 
     def test_stage_history_cannot_be_reset_by_moving_stage_since(self):
         r = row("reset", stage="validate", since="2026-12-06",

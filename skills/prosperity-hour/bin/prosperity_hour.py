@@ -149,7 +149,11 @@ def _evidence(row: dict, today: date) -> set:
     for e in items:
         if (isinstance(e, dict) and e.get("kind") in EVIDENCE_KINDS
                 and isinstance(e.get("source"), str) and len(e["source"].strip()) >= 8):
-            if _date(e.get("date")) <= today:  # future-dated evidence does not count
+            try:
+                d = _date(e.get("date"))
+            except UsageError:
+                continue  # a missing or malformed date: the item does not count
+            if d <= today:  # future-dated evidence does not count
                 kinds.add(e["kind"])
     return kinds
 
