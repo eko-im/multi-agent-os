@@ -47,7 +47,8 @@ adds ritual may be skipped with a log line. The floor is never a ritual and is n
   only in the pulse's private state file, never in a public repository.
 - **Pushes can deploy.** A repository write is A or B only on a private repository, on a feature
   branch, with no CI, deploy or IaC config in the diff and no Git-connected deploy or preview;
-  otherwise it is C, because CI and Git deploys run with secrets and reach production.
+  otherwise it is C, because CI and Git deploys run with secrets and reach production. Issues and
+  comments have no branch: in a private repository they are B, in a public or unknown one C.
 - **Cards come in packs** ([`references/gates.md`](references/gates.md)): G0 charter once, G1 go
   public, G2 start charging, G3 raise the cap or scale; `gate` names the pack. Each pack is also
   one `hitl` issue in the private backlog (dedup by type + object + target), and revenue counts

@@ -59,8 +59,9 @@ Follow the pulse core at {{CORE_PATH}} with these slot values.
   requesting money (paid credits, domains, prices, payment links, invoices); payment, merchant or
   bank accounts; any account, subscription or new cloud resource, free tiers included; OAuth apps
   and permissions; accepting terms; signing; anything public (posts, public repositories or
-  issues, preview URLs, pricing pages); any repository write that is not private, not on a
-  feature branch, touches CI, deploy or IaC config, or lands in a repo with a Git-connected deploy;
+  issues, preview URLs, pricing pages); any branch write that is not private, not on a feature
+  branch, touches CI, deploy or IaC config, or lands in a repo with a Git-connected deploy (issues
+  and comments have no branch: B in a private repository, C in a public or unknown one);
   live prices; contacting anyone; collecting personal data from real users; legal entity and tax;
   secrets; deletes; merges; production deploys.
   class X (never, not even with a yes): trading or market bets, gambling, sending or swapping
