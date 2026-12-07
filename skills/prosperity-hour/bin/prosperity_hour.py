@@ -430,7 +430,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.catalog:
                 with open(args.catalog, "rb") as fh:
                     raw = fh.read()
-                if args.catalog_sha256 and hashlib.sha256(raw).hexdigest() != args.catalog_sha256:
+                if (args.catalog_sha256 is not None  # an empty pin is a mismatch, never a skip
+                        and hashlib.sha256(raw).hexdigest() != args.catalog_sha256):
                     raise UsageError("catalog pin mismatch")
                 names = catalog_names(raw.decode("utf-8"))
             out = floor(json.load(sys.stdin), names)

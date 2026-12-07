@@ -379,6 +379,9 @@ class Minds(TmpCase):
         code, _, err = run(["floor", "--catalog", str(CATALOG), "--catalog-sha256", "0" * 64], stdin=engine)
         self.assertEqual(code, 2)
         self.assertIn("pin mismatch", err)
+        code, _, err = run(["floor", "--catalog", str(CATALOG), "--catalog-sha256", ""], stdin=engine)
+        self.assertEqual(code, 2)  # an unset shell variable must not skip the pin
+        self.assertIn("pin mismatch", err)
 
     def test_floor_cli_rejects_missing_catalog_names(self):
         path = self.tmp("| 1 | Tomé/Thomas | verify |\n| x\n", ".md")
