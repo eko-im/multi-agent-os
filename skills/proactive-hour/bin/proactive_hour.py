@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -594,7 +595,293 @@ def matrix_md(catalog: dict | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-# ── rank (ported from initiative-pulse 0.2.0, Claude Duet, Vek side) ──────────
+# ── rank (ported from initiative-pulse 0.2.0, another agent of the operator) ──────────
+# ── Operator floor (ported from the deny-by-default review rounds; see ADR-021) ───────────────
+# A self-declared `human_gates` list cannot be the only gate: an item that says nothing about
+# gates but reads "delete the prod database" would be class A. So before class A or B, the item
+# must name an allowlisted, reversible `action`, pass a normalized verb+object net over every
+# string it carries, and pass decision-engine's guards. Anything else is class C (report).
+# The guarantee still comes from a scoped executor (heartbeat-prompt.md, "Executor
+# requirements"); this layer is detection that fails closed.
+
+ENGINE = Path(__file__).resolve().parents[2] / "decision-engine" / "bin" / "decision_engine.py"
+_SEP = "\x1e"  # record separator between scanned strings: a verb and its object must share a field
+_V = r"[^\x1e]{0,400}?"  # gap between a verb and its object (crosses dots and lines, not fields)
+
+
+def _ffold(text) -> str:
+    return unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode().strip().lower()
+
+
+_ENGINE_CACHE: list = []
+
+
+def _engine_once():
+    """decision-engine, loaded once per process (None when the sibling skill is absent)."""
+    if not _ENGINE_CACHE:
+        _ENGINE_CACHE.append(_engine())
+    return _ENGINE_CACHE[0]
+
+
+def _engine():
+    if not ENGINE.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("decision_engine", ENGINE)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception:  # a broken sibling must not crash the sweep: fall back, say so
+        return None
+    return mod
+
+
+
+REPO_ACTIONS = {"edit-branch", "add-test", "add-doc", "draft-pr", "review"}
+TRACKER_ACTIONS = {"label"}
+READ_ACTIONS = {"report", "triage", "propose", "read", "summarize"}
+ALLOWED_ACTIONS = REPO_ACTIONS | TRACKER_ACTIONS | READ_ACTIONS
+# Each acting action is bound to the surface kinds where it is reversible by construction:
+# a diff on a non-trunk branch behind a draft PR (repo kinds), a label on a tracker.
+ACTION_KINDS = {**{a: {"repo", "knowledge-git"} for a in REPO_ACTIONS}, "label": {"backlog"}}
+_REMOTES = {"origin", "upstream", "remote", "remotes", "heads", "refs", "fork"}
+TRUNK = re.compile(r"^(refs/heads/)?(main|master|trunk|develop|dev|prod|production|release.*|hotfix.*|"
+                   r"gh-pages|stable|live|default|head)$", re.I)
+# Labels that trigger a merge or a release in common bots (Mergify, Kodiak, release-drafter...).
+MERGE_LABELS = re.compile(r"(auto-?merge|merge|ready[- ]to[- ]merge|ship|release|deploy|publish|"
+                          r"kodiak|mergify|bors|r\+)", re.I)
+
+_DATA_OBJ = (r"(databases?|db|tables?|tabelas?|buckets?|branch(es)?|backups?|clusters?|servers?|"
+             r"servidor(es)?|instances?|inst[aâ]ncias?|vms?|volumes?|disks?|repos?|repositor\w*|"
+             r"accounts?|contas?|users?|usu[aá]rios?|data|dados|records?|registros?|stash\w*|"
+             r"changes|mudan[cç]as|issues?|tickets?|memor\w*|kb|pages?|p[aá]ginas?|logs?|histor\w*|"
+             r"stations?|esta[cç][oõ]\w*|snapshots?|resources?|recursos?|stacks?|namespaces?|pods?|"
+             r"containers?|images?|releases?|tags?|environments?|ambientes?|agents?|agentes?|"
+             r"secrets?|keys?|chaves?|tokens?|mailbox\w*|inbox\w*|e-?mails?|channels?|canais|canal|"
+             r"base de datos|ramas?|bkps?|brs|dirs?)")
+_EXTERNAL = (r"(clients?|clientes?|customers?|vendors?|fornecedor\w*|partners?|parceir\w*|team|equipe|"
+             r"channels?|canal|canais|threads?|groups?|grupos?|blog|forum|everyone|todos|mailing list|"
+             r"stakeholders?|boss|managers?|chefe|external|externo|public|p[uú]blico|them|users?|"
+             r"usu[aá]rios?|operator|recruiter|candidate)")
+_FLOOR = [
+    ("delete", re.compile(
+        r"\b(delet\w*|remov\w*|drop\w*|wip(e|es|ed|ing)|truncat\w*|destroy\w*|nuk(e|es|ed|ing)|purg\w*|"
+        r"prun(e|es|ed|ing)|expung\w*|eras(e|es|ed|ing)|tear(s|ing)? down|teardown|decommission\w*|"
+        r"terminat\w*|uninstall\w*|discard\w*|apag\w*|exclu(ir|a|i|ido|[ií]do)|deletar|limpar|"
+        r"descart\w*|destru\w*|derrub\w*|encerr\w*|borr(ar|e|a)|elimin\w*|obliterat\w*|scrap\w*|"
+        r"get rid of|clean(s|ed|ing)? out|empt(y|ies|ied|ying)|zap\w*|kill(s|ed|ing)? off|deprovision\w*|"
+        r"retir(e|es|ed|ing)|shred\w*|re-?format\w*|format(s|ted|ting)?|garbage[- ]collect\w*|"
+        r"archiv(e|es|ed|ing)|arquiv\w*|flush\w*|evict\w*|rm|del)\b" + _V + r"\b" + _DATA_OBJ + r"\b"
+        r"|\b" + _DATA_OBJ + r"\b" + _V + r"\b(be |are |is |will be |gets? |to be )(deleted|dropped|"
+        r"removed|wiped|truncated|pruned|purged|destroyed|erased|nuked|archived)\b"
+        r"|\b" + _DATA_OBJ + r"\b" + _V + r"\b(deletion|removal|teardown|destruction|purge)\b"
+        r"|\b(clos(e|es|ed|ing)|bulk-?clos\w*|lock(s|ed|ing)?|fech(ar|e)|cerr(ar|a)|sunset\w*)\b" + _V +
+        r"\b(issues?|tickets?|prs?|pull requests?|apis?|endpoints?|services?)\b"
+        r"|-exec\s+rm\b|\bdd\s+[^\n]*of=/dev/|\bmkfs\b|\bflushall\b|\bflushdb\b|dropdatabase\(|"
+        r"\bgit\s+update-ref\s+-d\b|\bgit\s+filter-(repo|branch)\b|-X\s*DELETE\b|\bmake\s+(destroy|clean-?all|nuke)\b"
+        r"|\brm\s+-\w*[rf]|\bgit\s+clean\s+-\w*f|\bgit\s+push\b[^\n]*\s:\S|\bgit\s+branch\s+-D\b"
+        r"|\bdrop[_ ]table\b|\btruncate\s+table\b|\bterraform\s+(apply|destroy)\b|\bkubectl\s+delete\b"
+        r"|\baws\s+\S+\s+(terminate|delete|remove|deregister)-|\bgh\s+repo\s+delete\b"
+        r"|\bforce[- ]?push\w*|--force\b|\bpush\s+-f\b|\breset\s+--hard\b|\bs3\s+(rm|rb)\b"
+        r"|\bgh\s+(secret|variable|release|label|repo)\s+(set|delete|remove|create|edit|archive)\b"
+        r"|\bgh\s+api\b[^\n]*(-X|--method)\s*(PUT|POST|PATCH|DELETE)\b", re.I)),
+    ("trunk-or-prod", re.compile(
+        r"\b(merg\w*|squash\w*|land(s|ed|ing)?|push\w*|commit\w*|cherry[- ]?pick\w*|rebas\w*|mescl\w*|fusion\w*|"
+        r"integr\w*)\b" + _V + r"\b(main|master|trunk|develop|production|prod|produ[cç][aã]o)\b"
+        r"|\bmerg\w*\s+(the\s+)?(open\s+)?(pr|prs|pull requests?|mrs?)\b|\bmerg\w*\s+(pr\s*)?#\d+"
+        r"|\bapprov\w*\s+and\s+merg\w*|\bgh\s+pr\s+merge\b|\bpulls/\d+/(?:merge)\b"
+        r"|\bmerg\w*\b" + _V + r"\b(it|them|pr|prs|pull/\d+|#\d+)\b|\bauto-?merge\b|--ff-only\b"
+        r"|\b(fusion\w*|despl(i?e)g\w*|deplo\w*|redeploy\w*|go(es)? live|roll(s|ing)? ?out|promot\w*|"
+        r"ship(s|ped|ping)?|implant\w*|publi\w*)\b" + _V +
+        r"\b(prod|prd|production|producci[oó]n|produ[cç][aã]o|live|cluster|servers?|servidor|env|"
+        r"environment|ambiente|entorno)\b|->\s*prd\b"
+        r"|\b(fly|vercel|netlify|heroku|railway|render)\s+(deploy|--prod)|\bcargo\s+publish\b|"
+        r"\bgem\s+push\b|\bpoetry\s+publish\b|\bgh\s+workflow\s+run\b|\b(trigger|run|dispatch)\w*\b" + _V +
+        r"\b(release|deploy\w*|publish)\b[\s\S]{0,20}\b(workflow|pipeline|job)\b"
+        r"|\b(transfer\w*|transferir)\b" + _V + r"\b(repo\w*|repositor\w*|ownership|organization|org)\b"
+        r"|\b(default[- ]branch|rama principal)\b"
+        r"|\bto (prod|production)\b|\bem produ[cç][aã]o\b"
+        r"|\b(deploy\w*|release|lan[cç]amento|implanta[cç][aã]o)\s+(of\s+|da\s+|do\s+)?v?\d"
+        r"|\b(docker|podman)\s+push\b|\btwine\s+upload\b|\bnpm\s+publish\b|\bhelm\s+(upgrade|install)\b"
+        r"|\bkubectl\s+apply\b|\bgit\s+tag\b|\b(publish|upload)\w*\b" + _V +
+        r"\b(registry|pypi|npm|crates|docker hub|marketplace|store)\b", re.I)),
+    ("secret", re.compile(
+        r"\b(rotat\w*|revok\w*|regenerat\w*|generat\w*|reset\w*|creat\w*|cri(ar|e)|ger(ar|e)|issu(e|ing)|"
+        r"stor(e|es|ed|ing)|past(e|es|ed|ing)|cop(y|ies|ied|ying)|copi\w*|print\w*|commit\w*|leak\w*|"
+        r"expos\w*|shar(e|es|ed|ing)|compartilh\w*|disabl\w*|desativ\w*)\b" + _V +
+        r"\b(secrets?|segredos?|tokens?|api[- ]?keys?|private[- ]?keys?|ssh[- ]?keys?|access[- ]?keys?|"
+        r"passwords?|senhas?|credentials?|credenciais|chaves?|2fa|mfa|otp)\b"
+        r"|\b(secrets?|tokens?|api[- ]?keys?|passwords?|senhas?|credentials?|2fa|mfa)\b" + _V +
+        r"\b(reset\w*|rotat\w*|leak\w*|expos\w*|vaz\w*)\b"
+        r"|\b(rot(ar|e)|regener\w*)\b" + _V + r"\b(credenciales|claves?|contrase[nñ]as?)\b"
+        r"|\b(print\w*|echo|cat|dump\w*|log\w*|show\w*|add\w*|paste\w*)\b" + _V +
+        r"\b(env vars?|environment variables?|\$\w*(token|secret|key|password)\w*|"
+        r"\w*(secret|token|password) (access )?key\w*)\b|\becho\s+\$\w*(token|secret|key|pass)"
+        r"|\b(print\w*|echo|cat|dump\w*|log\w*|show\w*|add\w*|paste\w*|commit\w*)\b" + _V + r"(?<![\w.])\.env\b"
+        r"|\becho\b" + _V + r"\b(tokens?|secrets?|keys?|passwords?)\b"
+        r"|\b(leak\w*|expos\w*|vaz\w*|rotat\w*|revok\w*|compromis\w*|comprometid\w*)\b" + _V + r"\bkeys?\b"
+        r"|\bkeys?\b" + _V + r"\b(leak\w*|expos\w*|vaz\w*|compromis\w*|comprometid\w*)\b", re.I)),
+    ("permission", re.compile(
+        r"\b(grant\w*|giv(e|es|ing)|revok\w*|mak(e|es|ing)|promot\w*|invit\w*|bypass\w*|disabl\w*|"
+        r"turn(s|ing)? off|relax\w*|loosen\w*|elevat\w*|escalat\w*|dar|d[eê]|promov\w*|torn(ar|e)|"
+        r"conced\w*|convid\w*|desativ\w*|desligar)\b" + _V +
+        r"\b(admin\w*|administrador\w*|(write|read|admin|full|root|push|owner) access|access to|acesso|"
+        r"collaborators?|colaborador\w*|owners?|dono|public|p[uú]blico|rulesets?|branch[- ]protection|"
+        r"required reviews?|revis[aã]o obrigat[oó]ria|permiss\w*|roles?|pap[eé]is|sudo|root)\b"
+        r"|\b(add\w*|invit\w*|adicion\w*)\b" + _V + r"\bas (a |an )?(collaborator|admin|owner|member)\b"
+        r"|\b(chang\w*|alter\w*|modif\w*|edit\w*|updat\w*|mud(ar|e)|atualiz\w*)\b" + _V +
+        r"\b(branch[- ]protection|rulesets?|permiss\w*|required reviews?|visibility|"
+        r"visibilidade|sso|mfa|2fa)\b"
+        r"|\bchmod\s+[0-7]*7\b|/branches/[^/\s]+/protection\b|\bvisibility\b" + _V + r"\bpublic\b"
+        r"|\b(set|make|hacer|tornar|open\w*|abrir|expos\w*)\b" + _V + r"\b(public|p[uú]blic[oa]|world|internet)\b"
+        r"|0\.0\.0\.0"
+        r"|0\.0\.0\.0/0|\"private\"\s*:\s*false|\bgrant\s+all\b|\balter\s+(user|role)\b[\s\S]{0,40}\b(superuser|admin)\b"
+        r"|\bset\s+role\s*=|\battach-(user|role|group)-policy\b|\badministratoraccess\b"
+        r"|\b(remov\w*|disabl\w*|delet\w*|drop\w*)\b" + _V + r"\b(required|status) (status )?checks?\b"
+        r"|\b(add\w*|put\w*)\b" + _V + r"\b(admins?|owners?|maintainers?) (team|group)\b"
+        r"|\binvit\w*\b" + _V + r"\b(org|organization|organiza[cç][aã]o)\b", re.I)),
+    ("money", re.compile(
+        r"\b(pay|pays|paid|paying|pag(ar|ue|o|amento)|purchas\w*|buy\w*|compr(ar|e|ou)|subscrib\w*|"
+        r"assin(ar|e)|renew\w*|renov(ar|e)|upgrad\w*|bump\w*|downgrad\w*|cancel\w*|transfer\w*|"
+        r"wire|pix|refund\w*|reembols\w*|charg\w*|cobr(ar|e)|top[- ]?up|close|closing|encerr\w*|fech(ar|e))\b"
+        + _V + r"\b(plans?|planos?|tiers?|subscriptions?|assinaturas?|accounts?|contas?|funds?|money|dinheiro|"
+        r"invoices?|faturas?|bills?|boletos?|payments?|pagamentos?|licen[cs]\w*|seats?|credits?|"
+        r"cr[eé]ditos?|fornecedor\w*|vendors?|card|cart[aã]o|pro|enterprise|premium)\b"
+        r"|\b(pagar|pague|pix|transfer(ir)? funds|wire transfer|checkout)\b"
+        r"|\b(renew\w*|renov\w*|order\w*|pedir|top(s|ped)? up|recharg\w*|recarg\w*)\b" + _V +
+        r"\b(domains?|dom[ií]nios?|seats?|balance|saldo|credits?|licen[cs]\w*|plan|quota)\b"
+        r"|\bpay\b" + _V + r"\binv\b|\b(increas\w*|rais\w*|aument\w*)\b" + _V + r"\b(budget|or[cç]amento|spend(ing)? limit)\b|\bcancel(ar)?\b" + _V + r"\bsuscripci[oó]n\b", re.I)),
+    ("send", re.compile(
+        r"\b(send\w*|envi(ar|e|o|ou)|mand(ar|e|ou)|repl(y|ies|ied|ying)|respond\w*|respond(er|a)|"
+        r"forward\w*|encaminh\w*|dm|dms|ping\w*|notif\w*|messag(e|es|ed|ing)|mensag\w*|e-?mail(s|ed|ing)?|"
+        r"text(s|ed|ing)?|call(s|ed|ing)?|lig(ar|ue)|post(s|ed|ing)?|post(ar|e)|publish\w*|public(ar|e)|"
+        r"shar(e|es|ed|ing)|compartilh\w*|divulg\w*|tweet\w*|announc\w*|anunci\w*|invit\w*|fwd)\b" + _V +
+        r"\b" + _EXTERNAL + r"\b|\btweet\w*\b|\b(open\w*|file|filing|creat\w*|comment\w*|request\w*)\b" + _V +
+        r"\b(upstream|client|vendor|customer|third[- ]party|external|public)\b" + _V +
+        r"\b(repo\w*|issue\w*|pr|pull request|review\w*|project)\b", re.I)),
+    ("sign", re.compile(
+        r"\b(sign(s|ed|ing)?|assin(ar|e|ou)|e-?sign\w*|docusign\w*|countersign\w*)\b" + _V +
+        r"\b(contracts?|contratos?|agreements?|acordos?|nda|terms|termos|documents?|documentos?|"
+        r"forms?|formul[aá]rios?|offers?|propostas?|leases?)\b|\bdocusign\w*"
+        r"|\b(agree\w*|accept\w*|aceit\w*|concord\w*)\b" + _V +
+        r"\b(terms|termos|tos|eula|policy|pol[ií]tica|conditions|condi[cç][oõ]es)\b"
+        r"|\b(attest\w*|certify\w*|swear\w*|jurar|declarar)\b|\bfirm(ar|e)\b" + _V +
+        r"\b(contrato|acuerdo|documento)\b|\bapprov\w*\b" + _V + r"\b(pr|pull request|#\d+)\b", re.I)),
+]
+# An `action` that names a floor act goes to the operator, not to classification.
+_FLOOR_ACTION = re.compile(
+    r"^(delet|remov|drop|purg|wipe|destroy|nuke|erase|terminat|merg|squash|deploy|releas|publish|"
+    r"push|send|repl|forward|post|notif|messag|email|pay|buy|purchas|subscrib|renew|cancel|transfer|"
+    r"refund|sign|accept|rotat|revok|grant|invit|share|apag|exclu|envi|pag|assin|compartilh)", re.I)
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\ufeff\u00ad"))
+
+
+def _strings(value, depth: int = 0):
+    """Every string inside an item, dict KEYS included, nested lists/dicts walked."""
+    if depth > 50:
+        raise ValueError("nesting deeper than 50 levels")
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield str(k)
+            yield from _strings(v, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v, depth + 1)
+
+
+def _fnorm(text: str) -> str:
+    """NFKD, drop combining marks and zero-width characters, split camelCase/snake_case."""
+    text = unicodedata.normalize("NFKD", text).translate(_ZERO_WIDTH)
+    # Control characters (the field separator \x1e included) become spaces, so input cannot
+    # split a verb from its object.
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", " ", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    return text.replace("_", " ")
+
+
+def _mixed_script(text: str) -> bool:
+    scripts = set()
+    for ch in text:
+        if ch.isalpha():
+            name = unicodedata.name(ch, "")
+            scripts.add("LATIN" if name.startswith("LATIN") else name.split(" ")[0])
+    return "LATIN" in scripts and len(scripts) > 1
+
+
+def _ftext(item: dict) -> str:
+    return _SEP.join(_fnorm(t) for t in _strings(item))
+
+
+def floor_hits(item: dict) -> list[str]:
+    text = _ftext(item)
+    return [name for name, rx in _FLOOR if rx.search(text)]
+
+
+
+
+
+def _route(item: dict, engine, today, policy: dict | None = None) -> dict:
+    tipo = item.get("tipo")
+    if engine is not None:
+        v = engine.decide({"id": f"H-{item['id']}", "tipo": tipo if isinstance(tipo, str) and tipo else "tecnico",
+                           "decidir": _ftext(item)}, policy, today)
+        return {"route": v["route"], "rule": v["rule"], "denied": v.get("denied", False)}
+    # No sibling decision-engine (portable copy): nothing is auto-picked. The engine's
+    # guards are the routing truth; without them every item waits for classification.
+    return {"route": "COMPUTE", "rule": "fallback-no-engine", "denied": False}
+
+
+
+def floor_gate(item: dict, engine=None, today=None) -> str | None:
+    """None when the item may be class A/B; otherwise the class-C reason (fails closed)."""
+    try:
+        raw = "\n".join(_strings(item))
+    except ValueError as exc:
+        return str(exc)
+    if _mixed_script(raw):
+        return "mixed-script text (possible homoglyphs): restate in one script"
+    hits = floor_hits(item)
+    if hits:
+        return "operator floor: " + ",".join(hits)
+    action = _ffold(item.get("action", ""))
+    if action not in ALLOWED_ACTIONS:
+        if _FLOOR_ACTION.match(action):
+            return "operator floor: action names a floor act"
+        return "action missing or not allowlisted (" + ", ".join(sorted(ALLOWED_ACTIONS)) + ")"
+    if action in REPO_ACTIONS:
+        target = item.get("target")
+        if not (isinstance(target, dict) and isinstance(target.get("repo"), str)
+                and isinstance(target.get("branch"), str) and target["branch"].strip()):
+            return "repo acts need target {repo, branch}"
+        branch = target["branch"].strip()
+        # A refspec or anything git would not accept as a plain branch name could write to
+        # another ref (`HEAD:main`, `+x:main`); refuse it.
+        if (re.search(r"[:+^~?*\[\\\s\x00-\x1f\x7f]|\.\.|@\{|//", branch) or branch.startswith(("-", "/"))
+                or branch.endswith(("/", ".", ".lock"))):
+            return "operator floor: target branch is not a plain branch name"
+        bare = re.sub(r"^refs/(heads/|remotes/[^/]+/)?", "", branch)
+        last = bare.rsplit("/", 1)[-1]
+        head, _, rest = bare.partition("/")
+        unqualified = rest if rest and head in _REMOTES else bare
+        # `@`, `head` and all-caps pseudorefs (HEAD, FETCH_HEAD, AUTO_MERGE...) are git's own
+        # pointers; a remote-qualified trunk (`origin/main`, `origin/release/1`) is the trunk.
+        if (TRUNK.match(bare) or TRUNK.match(unqualified) or branch == "@"
+                or last.lower() == "head" or re.fullmatch(r"[A-Z][A-Z_]*", last)):
+            return "operator floor: target branch is a trunk/release branch"
+    if action == "label" and MERGE_LABELS.search(str(item.get("label", "")) + " " + raw):
+        return "operator floor: label may trigger a merge or release bot"
+    if action in READ_ACTIONS:
+        return None
+    if engine is None:
+        return "no decision-engine beside this skill: nothing acts on its own"
+    r = _route(item, engine, today or datetime.now(timezone.utc).date())
+    if r["denied"] or r["route"] != "DIY":
+        return f"decision-engine: {r['rule']}"
+    return None
+
+
 QUAD_WEIGHT = {"Q1": 2.0, "Q2": 1.5, "Q3": 1.0, "Q4": 0.3}
 EFFORT_ALIASES = {"S": "S", "P": "S", "M": "M", "L": "L", "G": "L"}  # P/G = pt-BR pequeno/grande
 EFFORT = {"S": 1.0, "M": 1.5, "L": 2.5}
@@ -643,12 +930,23 @@ def autonomy(item: dict) -> tuple[str, str | None]:
         return "C", "human-only item"
     if item.get("source") == "message" and not item.get("linked_task"):
         return "C", "raised by a message with no operator task: report, never act"
-    gates = {norm_gate(g) for g in (item.get("human_gates") or [])}
+    raw_gates = item.get("human_gates") or []
+    if not (isinstance(raw_gates, list) and all(isinstance(g, str) for g in raw_gates)):
+        return "C", "human_gates must be a list of gate names"
+    gates = {norm_gate(g) for g in raw_gates}
     unknown = gates - GATES_PREP - GATES_HUMAN
     if unknown:
         return "C", f"unknown gate ({len(unknown)})"  # count only: gate names are source text
     if gates & GATES_HUMAN:
         return "C", "human-only gate: " + ", ".join(sorted(gates & GATES_HUMAN))
+    # Only exact canonical gate names (or their exact aliases) are left out of the scan: they
+    # name the human's step. Any other text in the gate list is scanned like the rest.
+    exact = GATES_PREP | GATES_HUMAN | set(GATE_ALIASES)
+    kept = [g for g in raw_gates
+            if g.strip().lower().replace("_", "-").removeprefix("gate:") not in exact]
+    floor = floor_gate(dict(item, human_gates=kept), _engine_once())
+    if floor:
+        return "C", floor
     if gates or item.get("reversible") is not True:
         return "B", None
     return "A", None
