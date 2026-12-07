@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour` 0.2.1: pulse cadence hardening
+
+- `cadence` record (with `--inventory`) now applies the same weekly-usage bands as the gate, fail-closed (unknown usage = P0 only); a blocked record writes nothing, so the novelty stays pending.
+- Event dedup: `--event-id` (opaque, stored through `safe_id`, last 50) makes a repeated event `NOOP duplicate-event`; an `event` trigger within `--min-act-gap-min` (default 60) of the last ACT is `NOOP min-act-gap`; P0 bypasses the gap, not the id dedup.
+- `last_full_at` that is naive or unreadable is invalid and fails closed to LIGHT (missing still allows the first FULL).
+- The clock gate has no slack (`CADENCE_GATE_SLACK_SECONDS = 0`).
+- `references/operations.md`: a pulse adapter wrapper in the order kill-switch → pins → cadence gate → inventory → cadence record, deciding by `cadence.decision` of the record step.
+- `tests/test_pulse_contract.py`: the private-term list (and its unsalted hash prefixes) is removed from the repository; the scan reads an operator file outside the repository via `PULSE_PRIVATE_TERMS_FILE` and skips with a notice when unset; the scan's self-test uses synthetic terms. `skills/README.md` count aligned to the 118 top-level skills tracked by git.
+- 6 new cadence scenarios (94 in the suite). The script SHA changes; the pin moves only after review.
+
 ### Added — pulse family: `project-push-pulse`, `prosperity-pulse` 0.1.0 and the `self-evolution-pulse` mode
 
 - Event-first pulses, one owner per front: `skills/project-push-pulse/` ("A Hora da Entrega", one parameterized skill instantiated per project; woken by GitHub push, PR, issue and CI events), `skills/prosperity-pulse/` ("A Hora da Prosperidade"; woken by opportunity, metric or feedback signals; its DoD is a ready package — value thesis, prototype, unpublished landing page, proposed price — handed to the human owner, and it stops at the last reversible step: no charging, contracting, announcing or publishing on their behalf) and `skills/virtuous-spiral/references/self-evolution-pulse.md` ("A Hora da Autoevolução", a mode of `virtuous-spiral` §9 woken by "delivery completed"; `virtuous-spiral` 0.5.0, floor hash unchanged). No soul-names. The `-pulse` suffix names the family and is not derived from the `pulse` skill; each pulse composes it.

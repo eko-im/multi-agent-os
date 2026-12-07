@@ -10,10 +10,10 @@ description: >
   with priority or opens HITL, except P0. Use for "hourly proactive cycle", "proactive
   heartbeat", "hora da proatividade", "acordar e agir de hora em hora", "/proactive-hour".
   Composes on-call-shift, work-compass, pulse, work-drain, ooda-loop and virtuous-spiral.
-version: "0.2.0"
+version: "0.2.1"
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
   family: orchestration-convergence
   display_name: "A Hora da Pró-atividade"
   dogfood_status: read-only-inventory-dogfood  # one read-only box inventory; no live hourly cycle yet
@@ -142,8 +142,8 @@ operator retracts it, or after 3 false-positive picks that caused rework.
 
 `python3 -I -m unittest discover -s skills/proactive-hour/tests -v` (stdlib, no network). The
 `rank` scenarios start from the 15 of `initiative-pulse` 0.2.0.
-
 | Version | Date | Change |
 |---|---|---|
+| 0.2.1 | 2026-12-07 | Cadence hardening: the record step applies the usage bands like the gate (fail-closed, writes nothing when blocked); event dedup by `--event-id` and a configurable minimum gap between ACTs (`--min-act-gap-min`, default 60; P0 bypasses the gap); naive or unreadable `last_full_at` never grants FULL; clock gate without slack. Script SHA changes, so the pin moves after review. |
 | 0.2.0 | 2026-12-07 | `cadence` subcommand for the pulse family (one state file: `inventory` keeps the `cadence` key); `references/pulse-contract.md`; 23 new scenarios. Script SHA changes, so the pin moves after review. |
 | 0.1.0 | 2026-12-05 | First preset: inventory + delta, rank, minds, matrix, heartbeat prompt (24x7 hourly); red-team round 1 hardening (pins, allowlist, kill-switch file, closed messages, forced FULL). |

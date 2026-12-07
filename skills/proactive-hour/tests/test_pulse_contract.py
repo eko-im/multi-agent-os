@@ -1,5 +1,4 @@
 """Contract tests for the pulse family (references/pulse-contract.md): fields, floor, genericity."""
-import hashlib
 import os
 import re
 import unittest
@@ -17,43 +16,29 @@ DISPLAY = {"project-push-pulse": "A Hora da Entrega", "prosperity-pulse": "A Hor
 FIELDS = ("owner", "reviewers", "trigger", "safety_net_clock", "state_file", "cost_budget")
 CONTRACT_WORDS = (r"\bdor\b|\*\*DoR\*\*", r"\bdod\b|\*\*DoD\*\*", r"deliverable", r"motivation", r"intention")
 # Public repository: no client, company, account, private repo or own-agent names, message ids,
-# e-mails or tax ids. Private terms are kept only as sha256 prefixes so the list leaks no name;
-# an operator may add more via PULSE_PRIVATE_TERMS_FILE (one term per line, outside the repo).
-PRIVATE_TERM_HASHES = frozenset({
-    "03d04f7fcebc3c44",
-    "0c2df3ef30a39d59",
-    "5420b6f2ec7ab118",
-    "71b41d6dd48dc58e",
-    "7695806e659f3acb",
-    "7b2b547ab5377906",
-    "8c2dda2f006c7c4f",
-    "90050f991dc0ecbc",
-    "b0d51c58c8b9c1f4",
-    "c7f6d322bc205f26",
-    "cbdd10d72000b3a4",
-    "e0e2087b3efad83c",
-    "e157d068e3919006",
-    "f5a1971c2ef02a5a",
-})
+# e-mails or tax ids. The list of private terms is never stored in this repository, in clear or as
+# an unsalted hash: it lives only in an operator file outside the repository, pointed to by
+# PULSE_PRIVATE_TERMS_FILE (one term per line). Without that file the term scan is skipped and says
+# so; the generic patterns (message ids, e-mails, tax ids) always run.
 GENERIC = re.compile(r"\bt\d{2,4}u\b|@[a-z0-9-]+\.[a-z]{2,}|\b\d{11}\b|\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b",
                      re.IGNORECASE)
+# Synthetic terms used only by the tests of the scan itself (not real names).
+SYNTHETIC_TERMS = ("zzsynthetic-alpha", "qqsyntheticbeta")
 
 
-def _private_hashes() -> set:
-    extra = os.environ.get("PULSE_PRIVATE_TERMS_FILE")
-    hashes = set(PRIVATE_TERM_HASHES)
-    if extra and Path(extra).is_file():
-        hashes |= {hashlib.sha256(t.strip().lower().encode()).hexdigest()[:16]
-                   for t in Path(extra).read_text(encoding="utf-8").splitlines() if t.strip()}
-    return hashes
+def _private_terms() -> list | None:
+    path = os.environ.get("PULSE_PRIVATE_TERMS_FILE")
+    if not path or not Path(path).is_file():
+        return None
+    return [t.strip().lower() for t in Path(path).read_text(encoding="utf-8").splitlines()
+            if t.strip() and not t.strip().startswith("#")]
 
 
-def private_hits(text: str) -> list:
-    hashes = _private_hashes()
-    tokens = set(re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower()))
-    tokens |= {part for tok in tokens for part in tok.split("-")}
-    return sorted(t for t in tokens if hashlib.sha256(t.encode()).hexdigest()[:16] in hashes) + GENERIC.findall(text)
-
+def private_hits(text: str, terms: list | None = None) -> list:
+    terms = _private_terms() if terms is None else terms
+    low = text.lower()
+    found = sorted({t for t in (terms or []) if re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", low)})
+    return found + GENERIC.findall(text)
 
 class PulseContract(unittest.TestCase):
     def test_p01_every_pulse_declares_the_closed_fields(self):
@@ -99,14 +84,19 @@ class PulseContract(unittest.TestCase):
         self.assertRegex(text, r"\"Product live\", \"first revenue\" or \"paid validation\" are \*\*not\*\*")
 
     def test_p07_public_texts_carry_no_private_names(self):
+        terms = _private_terms()
         for path in [*PULSES.values(), CONTRACT, Path(__file__)]:
-            hits = private_hits(path.read_text(encoding="utf-8"))
-            self.assertEqual(hits, [], f"{path.name}: {hits}")
+            hits = private_hits(path.read_text(encoding="utf-8"), terms or [])
+            self.assertEqual(hits, [], f"{path.name}: {len(hits)} hit(s)")
+        if terms is None:
+            self.skipTest("PULSE_PRIVATE_TERMS_FILE not set: private-term scan skipped (generic patterns ran)")
 
-    def test_p08_the_scan_catches_a_planted_name(self):
-        self.assertTrue(private_hits("owner: " + "".join(["d", "e", "m", "e", "r", "z", "e", "l"])))
-        self.assertTrue(private_hits("see t" + "123u"))
-        self.assertEqual(private_hits("a generic owner and reviewers"), [])
+    def test_p08_the_scan_catches_synthetic_terms(self):
+        terms = list(SYNTHETIC_TERMS)
+        self.assertEqual(private_hits("owner: qqsyntheticbeta", terms), ["qqsyntheticbeta"])
+        self.assertEqual(private_hits("see zzsynthetic-alpha here", terms), ["zzsynthetic-alpha"])
+        self.assertTrue(private_hits("see t" + "123u", []))
+        self.assertEqual(private_hits("a generic owner and reviewers", terms), [])
 
 if __name__ == "__main__":
     unittest.main()
