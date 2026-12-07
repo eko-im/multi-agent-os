@@ -60,7 +60,7 @@ the script, uncountable cost cap, overstated docs); an independent review asked 
 applied in this PR. Red-team round 2 returned CLEARED-WITH-FIXES (private history in public
 files; pushes that deploy through CI or Git integrations; never-synonyms reaching cards; a build
 slot freed by an invalid row; `spend_over_cap` failing open; future-dated evidence; comments on
-public repos; crash on deep JSON); those are applied too. Red-team round 3 returned CLEARED-WITH-FIXES (the trait floor could be pushed out by an oversized focus; build picks while WIP is over cap; never-word gaps); those are applied as well. Bot reviews on the ready PR (Devin, Codex) found five more: a filtered build row dropped the promotion block, a build row missing its stage evidence could still be picked, branchless ticket writes were sent to the operator, argparse errors broke the JSON contract, and the run cap could not stop the schedule; all are applied. 38 tests.
+public repos; crash on deep JSON); those are applied too. Red-team round 3 returned CLEARED-WITH-FIXES (the trait floor could be pushed out by an oversized focus; build picks while WIP is over cap; never-word gaps); those are applied as well. Bot reviews on the ready PR (Devin, Codex) found five more: a filtered build row dropped the promotion block, a build row missing its stage evidence could still be picked, branchless ticket writes were sent to the operator, argparse errors broke the JSON contract, and the run cap could not stop the schedule; all are applied. 41 tests.
 
 ## Merged from a parallel draft (2026-12-07)
 
