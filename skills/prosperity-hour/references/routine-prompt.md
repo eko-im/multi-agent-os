@@ -4,6 +4,10 @@ Scope: this is the clock-based fallback for hosts without event delivery. Where 
 the owner on signals, arm `prosperity-pulse` instead and use this file only for its slot values:
 the pulse contract's trigger (signals first, 60-minute safety net with `proactive-hour cadence`
 backoff) and budget (at most 2 % of weekly usage) win over the hourly cron below. Never arm both.
+State is two files, never one: the pulse contract's JSON `state_file` holds only what `inventory`
+and `cadence` write (they replace it), and the venture state ({{PRIVATE_STATE_FILE}}: ledger, stage
+history, open cards, run and cap-hit counts) lives at a different path that neither command is
+ever pointed at. Arming fails closed if the two paths are equal.
 
 Status: **template, OFF.** The operator's coordinator fills the placeholders in a private copy and
 arms it only after the operator's own yes, a cost opinion and a monthly run cap. This public file

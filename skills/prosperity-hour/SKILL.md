@@ -27,7 +27,8 @@ soul-name. It is the venture engine of [`prosperity-pulse`](../prosperity-pulse/
 da Prosperidade", merged in #647): that pulse owns the trigger (signals first, a 60-minute clock
 only as a safety net with `proactive-hour cadence` backoff), the budget and the DoD (a ready package
 handed to the operator); this skill gives its one owner the ledger, `rank`, `gate`, `floor`, the gate
-packs and the stop rules. One owner, one pulse; this skill never runs as a second loop. Decision record: [`docs/adrs/ADR-022-prosperity-hour.md`](../../docs/adrs/ADR-022-prosperity-hour.md).
+packs and the stop rules. One owner, one pulse; this skill never runs as a second loop. The venture
+state is a separate private file; the pulse's JSON `state_file` (rewritten by `inventory`) never holds it. Decision record: [`docs/adrs/ADR-022-prosperity-hour.md`](../../docs/adrs/ADR-022-prosperity-hour.md).
 **Class 2.** Merging switches nothing on. Arming the hourly routine needs Emilson's own yes, the
 cost opinion of Penny Purser, a monthly run cap and the installer, like `proactive-hour` (t443u).
 
