@@ -85,6 +85,7 @@ Before committing any changes:
 - **Skills are Agent Skills standard**: compatible with Claude Code, Cursor, Codex, Gemini CLI, Kiro, VS Code, Goose, and 25+ other tools
 - **No `maos-` prefix** in filenames for skills+agents (Claude Code runtime auto-namespaces via plugin name `maos`). For commands, runtime auto-namespace is unreliable; prefix declaration lives in `.claude-plugin/plugin.json` `command_namespace` block (Sandwich Namespacing Layer 2), not in filename. Defense-in-depth: vendor-reserved-words lint reference at sister-repo `OWNER/user-dotfiles:docs/vendor-reserved-words.md` (Layer 4)
 - **Proactive hour (ADR-021)**: the hourly proactive heartbeat is the compose-only preset [`skills/proactive-hour`](skills/proactive-hour/SKILL.md), never a new loop. Each harness keeps only a thin adapter of its heartbeat prompt
+- **Pulses**: event-first fronts with one owner each (`project-push-pulse`, `prosperity-pulse`, the `self-evolution-pulse` mode of `virtuous-spiral`) reuse `proactive-hour`'s script via `cadence`; shared rules in [`skills/proactive-hour/references/pulse-contract.md`](skills/proactive-hour/references/pulse-contract.md). The `-pulse` suffix is not derived from the `pulse` skill.
 - **Framework Consumption Model**: this repo is source of truth; consumers reference, don't duplicate
 
 ## Security
