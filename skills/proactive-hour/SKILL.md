@@ -145,5 +145,5 @@ operator retracts it, or after 3 false-positive picks that caused rework.
 
 | Version | Date | Change |
 |---|---|---|
-| 0.2.0 | 2026-12-07 | `cadence` subcommand for the pulse family (one state file: `inventory` keeps the `cadence` key); `references/pulse-contract.md`; 19 new scenarios. Script SHA changes, so the pin moves after review. |
+| 0.2.0 | 2026-12-07 | `cadence` subcommand for the pulse family (one state file: `inventory` keeps the `cadence` key); `references/pulse-contract.md`; 20 new scenarios. Script SHA changes, so the pin moves after review. |
 | 0.1.0 | 2026-12-05 | First preset: inventory + delta, rank, minds, matrix, heartbeat prompt (24x7 hourly); red-team round 1 hardening (pins, allowlist, kill-switch file, closed messages, forced FULL). |

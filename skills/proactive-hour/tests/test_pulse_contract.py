@@ -1,4 +1,6 @@
 """Contract tests for the pulse family (references/pulse-contract.md): fields, floor, genericity."""
+import hashlib
+import os
 import re
 import unittest
 from pathlib import Path
@@ -14,10 +16,29 @@ DISPLAY = {"project-push-pulse": "A Hora da Entrega", "prosperity-pulse": "A Hor
            "self-evolution-pulse": "A Hora da Autoevolução"}
 FIELDS = ("owner", "reviewers", "trigger", "safety_net_clock", "state_file", "cost_budget")
 CONTRACT_WORDS = (r"\bdor\b|\*\*DoR\*\*", r"\bdod\b|\*\*DoD\*\*", r"deliverable", r"motivation", r"intention")
-# Public repository: no client, company, account, private repo, own-agent names or message ids.
-FORBIDDEN = re.compile(r"\b(iketrans|vek|vek-list|vector|finn|cleo|vera|forge|demerzel|emilson|"
-                       r"penny|oscar|alfred|anima|t\d{2,4}u)\b|@[a-z0-9-]+\.[a-z]{2,}|\b\d{11}\b|"
-                       r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b", re.IGNORECASE)
+# Public repository: no client, company, account, private repo or own-agent names, message ids,
+# e-mails or tax ids. Private terms are kept only as sha256 prefixes so the list leaks no name;
+# an operator may add more via PULSE_PRIVATE_TERMS_FILE (one term per line, outside the repo).
+PRIVATE_TERM_HASHES = frozenset({
+    "03d04f7fcebc3c44",\n    "0c2df3ef30a39d59",\n    "5420b6f2ec7ab118",\n    "71b41d6dd48dc58e",\n    "7695806e659f3acb",\n    "7b2b547ab5377906",\n    "8c2dda2f006c7c4f",\n    "90050f991dc0ecbc",\n    "b0d51c58c8b9c1f4",\n    "c7f6d322bc205f26",\n    "cbdd10d72000b3a4",\n    "e0e2087b3efad83c",\n    "e157d068e3919006",\n    "f5a1971c2ef02a5a",\n})
+GENERIC = re.compile(r"\bt\d{2,4}u\b|@[a-z0-9-]+\.[a-z]{2,}|\b\d{11}\b|\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b",
+                     re.IGNORECASE)
+
+
+def _private_hashes() -> set:
+    extra = os.environ.get("PULSE_PRIVATE_TERMS_FILE")
+    hashes = set(PRIVATE_TERM_HASHES)
+    if extra and Path(extra).is_file():
+        hashes |= {hashlib.sha256(t.strip().lower().encode()).hexdigest()[:16]
+                   for t in Path(extra).read_text(encoding="utf-8").splitlines() if t.strip()}
+    return hashes
+
+
+def private_hits(text: str) -> list:
+    hashes = _private_hashes()
+    tokens = set(re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower()))
+    tokens |= {part for tok in tokens for part in tok.split("-")}
+    return sorted(t for t in tokens if hashlib.sha256(t.encode()).hexdigest()[:16] in hashes) + GENERIC.findall(text)
 
 
 class PulseContract(unittest.TestCase):
@@ -65,12 +86,13 @@ class PulseContract(unittest.TestCase):
 
     def test_p07_public_texts_carry_no_private_names(self):
         for path in [*PULSES.values(), CONTRACT, Path(__file__)]:
-            text = path.read_text(encoding="utf-8")
-            if path == Path(__file__):
-                text = text.split("FORBIDDEN = ", 1)[0]
-            hits = FORBIDDEN.findall(text)
+            hits = private_hits(path.read_text(encoding="utf-8"))
             self.assertEqual(hits, [], f"{path.name}: {hits}")
 
+    def test_p08_the_scan_catches_a_planted_name(self):
+        self.assertTrue(private_hits("owner: " + "".join(["d", "e", "m", "e", "r", "z", "e", "l"])))
+        self.assertTrue(private_hits("see t" + "123u"))
+        self.assertEqual(private_hits("a generic owner and reviewers"), [])
 
 if __name__ == "__main__":
     unittest.main()
