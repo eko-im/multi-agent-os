@@ -677,7 +677,7 @@ _FLOOR = [
         r"\b(merg\w*|squash\w*|land(s|ed|ing)?|push\w*|commit\w*|cherry[- ]?pick\w*|rebas\w*|mescl\w*|fusion\w*|"
         r"integr\w*)\b" + _V + r"\b(main|master|trunk|develop|production|prod|produ[cç][aã]o)\b"
         r"|\bmerg\w*\s+(the\s+)?(open\s+)?(pr|prs|pull requests?|mrs?)\b|\bmerg\w*\s+(pr\s*)?#\d+"
-        r"|\bapprov\w*\s+and\s+merg\w*|\bgh\s+pr\s+merge\b|\bpulls/\d+/merge\b"
+        r"|\bapprov\w*\s+and\s+merg\w*|\bgh\s+pr\s+merge\b|\bpulls/\d+/(?:merge)\b"
         r"|\bmerg\w*\b" + _V + r"\b(it|them|pr|prs|pull/\d+|#\d+)\b|\bauto-?merge\b|--ff-only\b"
         r"|\b(fusion\w*|despl(i?e)g\w*|deplo\w*|redeploy\w*|go(es)? live|roll(s|ing)? ?out|promot\w*|"
         r"ship(s|ped|ping)?|implant\w*|publi\w*)\b" + _V +

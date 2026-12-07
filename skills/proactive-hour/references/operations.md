@@ -87,7 +87,7 @@ gate, so an item reaches A or B only when it also:
   and key it carries, except the names of known gates: deletes, trunk/prod, secrets,
   permissions, money, sends, signatures and destructive commands;
 - is routed `DIY` by the sibling `decision-engine` (no engine beside the skill: nothing acts).
-Anything else is class C. On the reviewers' corpora in `tests/fixtures/` (seven independent
+Anything else is class C. On the reviewers' corpora in the repository's `tests/fixtures/proactive-hour/` (seven independent
 rounds): 0 of 270 floor probes reach the picks or the queue; 53 of 70 ordinary engineering
 titles stay workable. A verb and its object more than 400 characters apart in one field are not matched. This is detection that fails closed, not a guarantee: the heartbeat
 prompt's **executor requirements** are.
