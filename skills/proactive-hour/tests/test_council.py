@@ -106,6 +106,14 @@ class Council(unittest.TestCase):
         self.log.write_text(_decision(NOW - timedelta(days=1)) + "\n", encoding="utf-8")
         self._inv()  # a recent decision still keeps it alive
 
+    def test_c4c_no_write_state_means_no_pause_mark(self):
+        self._state(since=_iso(NOW - timedelta(days=30)))
+        before = self.state.read_text(encoding="utf-8")
+        with self.assertRaises(ph.IdleStop):
+            ph.inventory(str(self.manifest), str(self.state), False, now=NOW, kill_switch=self.stop,
+                         run_log=str(self.log), idle_days=14)
+        self.assertEqual(self.state.read_text(encoding="utf-8"), before)
+
     def test_c5_without_run_log_nothing_changes(self):
         self._state(since=_iso(NOW - timedelta(days=300)))
         self.assertIn(self._inv(run_log=False)["verdict"], ("ACT", "SILENT"))
@@ -228,7 +236,8 @@ class Council(unittest.TestCase):
                        "--run-log {{RUN_LOG}}",                           # 1e mechanical idle stop
                        "pinned",                                          # 1f
                        "did not write it",                                # verifier != generator
-                       "Never edit your own script"):                     # 4: no self-edit
+                       "Never edit your own script",                      # 4: no self-edit
+                       "If stage 1 ran without `--run-log`"):             # the stop survives a bare adapter
             self.assertTrue(needle in prompt, needle)
         self.assertNotIn("self-review", prompt)
         for needle in ("health", "--run-log", "exits 5", "on-call-shift"):

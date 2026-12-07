@@ -52,7 +52,8 @@ wrapper (or Oscar) pauses the scheduler; no session ever sees it. Resuming is th
 Oscar sets `since` in the state file to the current time, removes `paused_at` (or deletes the
 state file, which also resets the delta) and turns the scheduler back on. A `since` in the future is
 ignored and rewritten; a state file that exists but cannot be read gets no first-run grace.
-The scheduler enforces the event limit: at most one extra stage-1 run per hour. A harness whose only option is "start an agent session every
+The scheduler enforces the event limit (at most one extra stage-1 run per hour) and never runs two
+stage-1 runs at once; the state file has no lock. A harness whose only option is "start an agent session every
 hour" pays one session per hour, SILENT ones included: declare that cost instead.
 
 ## Routing a hashed handle
@@ -68,8 +69,8 @@ Ids that are long, sentence-like, or have a letter run longer than 20 characters
 `health --state-file F --cadence-hours N [--run-log L --idle-days 7]` is a read-only check any other
 cycle may run on this one: `OK`, `IDLE` (no decision about an item in the window: a warning) or
 `STALE` (exit 6: last run older than 2x the cadence, in the future, or no readable state). With
-`--kill-switch-file` it reports `STOPPED` while the stop file exists, and `PAUSED` after an idle
-stop (exit 5 writes `paused_at`) until the operator resumes the cycle. It reports once and
+`--kill-switch-file` it reports `STOPPED` while the stop file exists. It reports `PAUSED` after an
+idle stop (exit 5 writes `paused_at`) until the operator resumes the cycle. It reports once and
 opens no item, so it cannot feed itself. The `on-call-shift` watchdog is its natural caller.
 Leases stay with `on-call-shift`: an adapter that sees an active lease held by someone else on an
 item passes `owner_active_hours: 0`, and `rank` skips it as busy. The register has no

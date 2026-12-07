@@ -422,7 +422,8 @@ def _since(prev: dict, now: datetime) -> datetime | None:
     return since if since and since <= now else None  # a future start would never expire
 
 
-def check_idle(run_log: str | None, idle_days: float, state_file: str | None, now: datetime) -> None:
+def check_idle(run_log: str | None, idle_days: float, state_file: str | None, now: datetime,
+               write: bool = True) -> None:
     """Text-level stop made mechanical: the window starts at the newest item decision, or at the
     state's `since`. No state file yet (first run, fresh install) is never idle; a state file that
     exists but cannot be read gets no grace, so corruption never restarts the window."""
@@ -433,8 +434,9 @@ def check_idle(run_log: str | None, idle_days: float, state_file: str | None, no
     if not starts and prev:
         return  # a readable state from before `since` existed: this run starts the window
     if not starts or (now - max(starts)).total_seconds() > idle_days * 86400:
-        if prev:  # mark the pause for `health`; an unreadable state is left as it is
-            write_state(state_file, prev | {"paused_at": now.isoformat(timespec="seconds")})
+        fresh = read_state(state_file)  # re-read right before the write: keep a concurrent run's fields
+        if write and fresh:  # mark the pause for `health`; an unreadable state is left as it is
+            write_state(state_file, fresh | {"paused_at": now.isoformat(timespec="seconds")})
         raise IdleStop()
 
 
@@ -445,7 +447,7 @@ def inventory(manifest: str, state_file: str | None, write: bool,
               idle_days: float = 14) -> dict:
     check_kill_switch(kill_switch)  # first, before the manifest and every probe
     now = now or datetime.now(timezone.utc)
-    check_idle(run_log, idle_days, state_file, now)  # before any probe, too
+    check_idle(run_log, idle_days, state_file, now, write)  # before any probe, too
     declared_worlds = load_manifest(manifest, worlds_sha256)
     worlds = []
     for w in declared_worlds:
