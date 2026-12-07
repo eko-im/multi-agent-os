@@ -109,3 +109,24 @@ worlds with moving mtimes change almost every hour, so expect **8 to 24 ACT cycl
 240 to 720 per month per agent**, plus one session per SILENT hour when the adapter is
 session-first. Activation needs the cost opinion of Penny Purser and the explicit yes of Emilson.
 A mind is a posture inside the same session, never an extra model call.
+
+## Operator floor
+
+A self-declared gate list cannot be the only
+gate, so an item reaches A or B only when it also:
+- names an allowlisted `action`: repo acts `edit-branch` · `add-test` · `add-doc` · `draft-pr` ·
+  `review` (with `target {repo, branch}` on a non-trunk, non-release branch), tracker `label`
+  (merge or release labels excluded), read acts `report` · `triage` · `propose` · `read` ·
+  `summarize`. ACT performs only that action; a different act is a new item;
+- passes a normalized verb + object net (pt-BR, English, Spanish; NFKD, zero-width and
+  combining marks stripped, camel/snake split, mixed-script text refused) over every string
+  and key it carries, except the names of known gates: deletes, trunk/prod, secrets,
+  permissions, money, sends, signatures and destructive commands;
+- is routed `DIY` by the sibling `decision-engine` (no engine beside the skill: nothing acts).
+Anything else is class C. On the reviewers' corpora in the repository's `tests/fixtures/proactive-hour/` (seven independent
+rounds): 0 of 270 floor probes reach the picks or the queue; 53 of 70 ordinary engineering
+titles stay workable. A verb and its object more than 400 characters apart in one field are not matched. This is detection that fails closed, not a guarantee: the heartbeat
+prompt's **executor requirements** are.
+
+`tests/test_floor.py` covers the floor, with a positive control in every case and the reviewer
+corpora as fixtures.
