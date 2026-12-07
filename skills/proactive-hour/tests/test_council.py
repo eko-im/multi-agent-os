@@ -90,10 +90,21 @@ class Council(unittest.TestCase):
         with self.assertRaises(ph.KillSwitch):
             self._inv()
         os.unlink(self.stop)
-        before = self.state.read_text(encoding="utf-8")
+        before = json.loads(self.state.read_text(encoding="utf-8"))
         with self.assertRaises(ph.IdleStop):
             self._inv()
-        self.assertEqual(self.state.read_text(encoding="utf-8"), before)  # no state write on a pause
+        after = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(after, before | {"paused_at": _iso(NOW)})  # only the pause mark is written
+        self.assertEqual(ph.health(str(self.state), 1, now=NOW + timedelta(hours=5))["status"], "PAUSED")
+
+    def test_c4b_unreadable_state_gets_no_grace(self):
+        self.state.write_text("{corrupt", encoding="utf-8")
+        self.log.write_text("", encoding="utf-8")
+        with self.assertRaises(ph.IdleStop):
+            self._inv()
+        self.assertEqual(self.state.read_text(encoding="utf-8"), "{corrupt")  # left for the operator
+        self.log.write_text(_decision(NOW - timedelta(days=1)) + "\n", encoding="utf-8")
+        self._inv()  # a recent decision still keeps it alive
 
     def test_c5_without_run_log_nothing_changes(self):
         self._state(since=_iso(NOW - timedelta(days=300)))
@@ -150,6 +161,9 @@ class Council(unittest.TestCase):
         self.log.write_text(_decision(NOW - timedelta(days=8)) + "\n", encoding="utf-8")
         self.assertEqual(ph.health(str(self.state), 1, str(self.log), now=NOW)["status"], "IDLE")
         self.assertEqual(ph.health(str(self.state), 1, now=NOW)["status"], "OK")  # no log: liveness only
+        self._state(last_run_at=_iso(NOW - timedelta(minutes=5)), since=_iso(NOW - timedelta(days=1)))
+        self.log.write_text("", encoding="utf-8")
+        self.assertEqual(ph.health(str(self.state), 1, str(self.log), now=NOW)["status"], "OK")  # fresh start
 
     def test_c8_health_fails_closed_and_exit_6(self):
         self.assertEqual(ph.health(str(self.d / "missing.json"), 1, now=NOW)["status"], "STALE")

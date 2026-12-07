@@ -422,13 +422,19 @@ def _since(prev: dict, now: datetime) -> datetime | None:
     return since if since and since <= now else None  # a future start would never expire
 
 
-def check_idle(run_log: str | None, idle_days: float, prev: dict, now: datetime) -> None:
+def check_idle(run_log: str | None, idle_days: float, state_file: str | None, now: datetime) -> None:
     """Text-level stop made mechanical: the window starts at the newest item decision, or at the
-    state's `since` when there is none; a first run (no state) is never idle."""
-    if not run_log or not prev:  # no state yet: a first run or a fresh install starts the window
+    state's `since`. No state file yet (first run, fresh install) is never idle; a state file that
+    exists but cannot be read gets no grace, so corruption never restarts the window."""
+    if not run_log or not state_file or not os.path.lexists(state_file):
         return
+    prev = read_state(state_file)
     starts = [t for t in (last_decision_at(run_log, now), _since(prev, now)) if t]
-    if starts and (now - max(starts)).total_seconds() > idle_days * 86400:
+    if not starts and prev:
+        return  # a readable state from before `since` existed: this run starts the window
+    if not starts or (now - max(starts)).total_seconds() > idle_days * 86400:
+        if prev:  # mark the pause for `health`; an unreadable state is left as it is
+            write_state(state_file, prev | {"paused_at": now.isoformat(timespec="seconds")})
         raise IdleStop()
 
 
@@ -439,7 +445,7 @@ def inventory(manifest: str, state_file: str | None, write: bool,
               idle_days: float = 14) -> dict:
     check_kill_switch(kill_switch)  # first, before the manifest and every probe
     now = now or datetime.now(timezone.utc)
-    check_idle(run_log, idle_days, read_state(state_file), now)  # before any probe, too
+    check_idle(run_log, idle_days, state_file, now)  # before any probe, too
     declared_worlds = load_manifest(manifest, worlds_sha256)
     worlds = []
     for w in declared_worlds:
@@ -1166,11 +1172,15 @@ def health(state_file: str, cadence_hours: float, run_log: str | None = None,
            idle_days: float = 7, now: datetime | None = None, kill_switch: str | None = None) -> dict:
     """Dead-man check any other cycle may run on this one. Report-only, fails closed to STALE."""
     now = now or datetime.now(timezone.utc)
-    last = _parse_ts(read_state(state_file).get("last_run_at"))
+    state = read_state(state_file)
+    last = _parse_ts(state.get("last_run_at"))
+    paused = _parse_ts(state.get("paused_at"))
     out = {"schema": "proactive-hour/health@1", "checked_at": now.isoformat(timespec="seconds"),
            "last_run_at": last.isoformat(timespec="seconds") if last else None}
     if kill_switch and os.path.lexists(kill_switch):
         return out | {"status": "STOPPED", "reason": "kill-switch file present"}
+    if paused and paused <= now and (last is None or paused >= last):
+        return out | {"status": "PAUSED", "reason": "idle stop: waiting for the operator to resume"}
     if last is not None and (last - now).total_seconds() > CLOCK_SKEW_SECONDS:
         return out | {"status": "STALE", "reason": "last run is in the future"}
     if last is None or (now - last).total_seconds() > 2 * cadence_hours * 3600:
@@ -1179,7 +1189,8 @@ def health(state_file: str, cadence_hours: float, run_log: str | None = None,
     if run_log:
         newest = last_decision_at(run_log, now)
         out["last_decision_at"] = newest.isoformat(timespec="seconds") if newest else None
-        if newest is None or (now - newest).total_seconds() > idle_days * 86400:
+        starts = [t for t in (newest, _since(state, now)) if t]
+        if not starts or (now - max(starts)).total_seconds() > idle_days * 86400:
             return out | {"status": "IDLE", "reason": "no decision about an item in the window"}
     return out | {"status": "OK"}
 
