@@ -970,5 +970,44 @@ class Cadence(unittest.TestCase):
             (Path(self.d) / f).unlink(missing_ok=True)
 
 
+    def test_c24_deferred_event_waits_for_the_gap_even_inside_the_gate_slack(self):
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash="6" * 64, event_id="a")
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(10), kill_switch=self.ks,
+                   inventory_hash="6" * 64, event_id="b")
+        early = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(56), kill_switch=self.ks,
+                           inventory_hash="6" * 64)
+        due = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(60), kill_switch=self.ks,
+                         inventory_hash="6" * 64)
+        self.assertEqual((early["decision"], due["decision"]), ("NOOP", "ACT"))
+
+    def test_c25_kill_switch_is_rechecked_after_the_state_lock(self):
+        import fcntl
+        lock = open(self.state + ".lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            import threading
+            result = {}
+            def run():
+                try:
+                    ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                               inventory_hash="7" * 64)
+                    result["r"] = "ran"
+                except ph.KillSwitch:
+                    result["r"] = "stop"
+            th = threading.Thread(target=run)
+            th.start()
+            import time
+            time.sleep(0.5)
+            Path(self.ks).write_text("stop", encoding="utf-8")
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            th.join(10)
+        finally:
+            lock.close()
+        self.assertEqual(result.get("r"), "stop")
+        self.assertFalse(Path(self.state).exists())
+        Path(self.state + ".lock").unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main()

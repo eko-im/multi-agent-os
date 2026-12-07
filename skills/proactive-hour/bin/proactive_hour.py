@@ -883,6 +883,7 @@ def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | Non
         raise UsageError("--event-id applies to event and p0 triggers only")
     check_kill_switch(kill_switch)  # before waiting on the lock
     with state_lock(state_file if write else None):
+        check_kill_switch(kill_switch)  # again after the lock: a stop created while waiting wins
         return _cadence(state_file, trigger, usage_pct, novelty, local_hour, write, now, access_failed,
                         kill_switch, inventory_hash, event_id, min_act_gap_min)
 
@@ -948,7 +949,10 @@ def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | No
     if eid is not None:
         st["seen_event_ids"] = (st["seen_event_ids"] + [eid])[-MAX_SEEN_EVENT_IDS:]
     deferred = bool(st["deferred_events"]) or st["deferred_event_pending"]
-    novel = (trigger in ("event", "p0") or novelty is True or deferred
+    # A deferred event is picked up only once the minimum ACT gap has elapsed (P0 excepted),
+    # so a clock tick let in by the gate slack cannot shorten the gap.
+    deferred_ready = deferred and (trigger == "p0" or not (st["last_act_at"] not in (None, "") and act_recent))
+    novel = (trigger in ("event", "p0") or novelty is True or deferred_ready
              or (inventory_hash is not None and inventory_hash != st["last_hash"]))
     if inventory_hash is not None:
         st["last_hash"] = inventory_hash
