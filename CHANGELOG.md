@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — repository moved to the `eko-im` organization
+
+- The repository moved from `ekson73/multi-agent-os` to `eko-im/multi-agent-os` on 2026-12-06 (old URLs redirect). Operational locators now name `eko-im`: install commands, `plugin.json`/`package.json` repository URLs, the `packaging/opencode-maos` files, README/SECURITY, skill docs (including `skills/ttl-policy/SKILL.md`), PROV headers, the `res-guard.service` Documentation link and the `protocols/*.md` CANONICAL headers. Historical records, PR links and the `maos-mcp-hub` stored identity (`_OWN_REPO`) are unchanged; the hub identity needs its own migration. Refs eko-im/eko-backlog#368.
+
 ### Added — `proactive-hour` 0.1.0: A Hora da Pró-atividade, hourly proactive heartbeat preset
 
 - New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed (free only when the scheduler runs `inventory` before it opens a session). FULL sweeps run every 3 h and are forced when the last one is older than 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Merging it switches nothing on: activation needs the explicit order of Emilson (t443u) and a cost opinion.
