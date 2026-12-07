@@ -905,5 +905,181 @@ class Cadence(unittest.TestCase):
         self.assertEqual(self._rec(True, minutes=24 * 60 - 4)["mode"], "LIGHT")
 
 
+    def test_c16_record_respects_usage_bands_like_the_gate(self):
+        h = "e" * 64
+        for usage, trigger, reason in ((99, "event", "band-p0-only"), (None, "event", "band-p0-only"),
+                                       (85, "clock", "clock-suspended-by-band")):
+            out = ph.cadence(self.state, trigger, usage, None, 12, now=self._at(0), kill_switch=self.ks,
+                             inventory_hash=h)
+            self.assertEqual((out["decision"], out["reason"]), ("NOOP", reason))
+        night = ph.cadence(self.state, "clock", 65, None, 22, now=self._at(0), kill_switch=self.ks,
+                           inventory_hash=h)
+        self.assertEqual(night["reason"], "outside-daytime-window")
+        self.assertFalse(Path(self.state).exists())  # a blocked record writes nothing: novelty stays pending
+        p0 = ph.cadence(self.state, "p0", 99, None, 12, now=self._at(0), kill_switch=self.ks, inventory_hash=h)
+        self.assertEqual(p0["decision"], "ACT")
+
+    def test_c17_six_events_in_30_min_give_one_act(self):
+        out = [ph.cadence(self.state, "event", 10, None, 12, now=self._at(5 * i), kill_switch=self.ks,
+                          inventory_hash="f" * 64) for i in range(6)]
+        self.assertEqual([o["decision"] for o in out], ["ACT"] + ["NOOP"] * 5)
+        self.assertEqual({o["reason"] for o in out[1:]}, {"min-act-gap-deferred"})
+        later = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(60), kill_switch=self.ks,
+                           inventory_hash="f" * 64)
+        self.assertEqual(later["decision"], "ACT")  # the deferred events are picked up by the clock
+        again = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(180), kill_switch=self.ks,
+                           inventory_hash="f" * 64)
+        self.assertEqual(again["decision"], "NOOP")  # picked up once
+
+    def test_c18_event_id_dedup_and_configurable_gap(self):
+        a = ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                       inventory_hash="1" * 64, event_id="pr-7-sync-1")
+        dup = ph.cadence(self.state, "event", 10, None, 12, now=self._at(120), kill_switch=self.ks,
+                         inventory_hash="1" * 64, event_id="pr-7-sync-1")
+        other = ph.cadence(self.state, "event", 10, None, 12, now=self._at(10), kill_switch=self.ks,
+                           inventory_hash="1" * 64, event_id="pr-8", min_act_gap_min=5)
+        self.assertEqual((a["decision"], dup["reason"], other["decision"]), ("ACT", "duplicate-event", "ACT"))
+        with self.assertRaises(ph.UsageError):
+            ph.cadence(self.state, "clock", 10, None, 12, kill_switch=self.ks, event_id="x")
+        with self.assertRaises(ph.UsageError):
+            ph.cadence(self.state, "event", 10, None, 12, kill_switch=self.ks, min_act_gap_min=-1)
+
+    def test_c19_p0_bypasses_the_min_gap_but_not_the_event_id_dedup(self):
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash="2" * 64, event_id="e1")
+        p0 = ph.cadence(self.state, "p0", 10, None, 12, now=self._at(5), kill_switch=self.ks,
+                        inventory_hash="2" * 64, event_id="p0-1")
+        again = ph.cadence(self.state, "p0", 10, None, 12, now=self._at(6), kill_switch=self.ks,
+                           inventory_hash="2" * 64, event_id="p0-1")
+        self.assertEqual((p0["decision"], again["reason"]), ("ACT", "duplicate-event"))
+
+    def test_c20_naive_or_invalid_last_full_never_grants_full(self):
+        for bad in ("2026-12-01T12:00:00", "garbage", 12345):
+            Path(self.state).write_text(json.dumps({"cadence": {"last_full_at": bad}}), encoding="utf-8")
+            out = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                             inventory_hash="3" * 64)
+            self.assertEqual((out["decision"], out["mode"]), ("ACT", "LIGHT"), repr(bad))
+        Path(self.state).unlink()
+        first = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                           inventory_hash="3" * 64)
+        self.assertEqual(first["mode"], "FULL")  # never recorded: FULL allowed
+
+    def test_c21_clock_gate_slack_is_explicit_5_min(self):
+        self.assertEqual(ph.CADENCE_GATE_SLACK_SECONDS, 300)
+        self._rec(False, minutes=0)
+        self.assertEqual(self._gate(minutes=54)["reason"], "not-due")
+        self.assertEqual(self._gate(minutes=56)["decision"], "RUN")
+
+    def test_c22_deferred_event_id_is_remembered_and_deduped_after_pickup(self):
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash="4" * 64, event_id="a")
+        d = ph.cadence(self.state, "event", 10, None, 12, now=self._at(10), kill_switch=self.ks,
+                       inventory_hash="4" * 64, event_id="b")
+        self.assertEqual(d["reason"], "min-act-gap-deferred")
+        pick = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(61), kill_switch=self.ks,
+                          inventory_hash="4" * 64)
+        dup = ph.cadence(self.state, "event", 10, None, 12, now=self._at(200), kill_switch=self.ks,
+                         inventory_hash="4" * 64, event_id="b")
+        self.assertEqual((pick["decision"], dup["reason"]), ("ACT", "duplicate-event"))
+
+    def test_c23_overlapping_records_serialize_on_the_state_lock(self):
+        import subprocess as sp
+        script = str(Path(ph.__file__).resolve())
+        inv = Path(self.d) / "inv.json"
+        inv.write_text(json.dumps({"state_hash": "5" * 64}), encoding="utf-8")
+        procs = [sp.Popen([sys.executable, "-I", script, "cadence", "--state-file", self.state,
+                           "--kill-switch-file", self.ks, "--trigger", "event", "--usage-pct", "10",
+                           "--local-hour", "12", "--inventory", str(inv), "--event-id", f"e{i}",
+                           "--min-act-gap-min", "60"], stdout=sp.PIPE, text=True) for i in range(4)]
+        decisions = [json.loads(p.communicate()[0])["decision"] for p in procs]
+        self.assertEqual(decisions.count("ACT"), 1)
+        st = json.loads(Path(self.state).read_text(encoding="utf-8"))["cadence"]
+        self.assertEqual(sorted(set(st["seen_event_ids"]) | set(st["deferred_events"])),
+                         ["e0", "e1", "e2", "e3"])
+        for f in ("inv.json", "pulse-state.json.lock"):
+            (Path(self.d) / f).unlink(missing_ok=True)
+
+
+    def test_c24_deferred_event_waits_for_the_gap_even_inside_the_gate_slack(self):
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash="6" * 64, event_id="a")
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(10), kill_switch=self.ks,
+                   inventory_hash="6" * 64, event_id="b")
+        early = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(56), kill_switch=self.ks,
+                           inventory_hash="6" * 64)
+        due = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(60), kill_switch=self.ks,
+                         inventory_hash="6" * 64)
+        self.assertEqual((early["decision"], due["decision"]), ("NOOP", "ACT"))
+
+    def test_c25_kill_switch_is_rechecked_after_the_state_lock(self):
+        import fcntl
+        lock = open(self.state + ".lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            import threading
+            result = {}
+            def run():
+                try:
+                    ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                               inventory_hash="7" * 64)
+                    result["r"] = "ran"
+                except ph.KillSwitch:
+                    result["r"] = "stop"
+            th = threading.Thread(target=run)
+            th.start()
+            import time
+            time.sleep(0.5)
+            Path(self.ks).write_text("stop", encoding="utf-8")
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            th.join(10)
+        finally:
+            lock.close()
+        self.assertEqual(result.get("r"), "stop")
+        self.assertFalse(Path(self.state).exists())
+        Path(self.state + ".lock").unlink(missing_ok=True)
+
+
+    def test_c26_retries_of_a_deferred_event_take_one_slot(self):
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash="8" * 64, event_id="a")
+        for m in (5, 10, 15, 20):
+            ph.cadence(self.state, "event", 10, None, 12, now=self._at(m), kill_switch=self.ks,
+                       inventory_hash="8" * 64, event_id="b")
+        st = json.loads(Path(self.state).read_text(encoding="utf-8"))["cadence"]
+        self.assertEqual(st["deferred_events"], ["b"])
+
+
+    def test_c27_current_event_id_survives_50_deferred_ids(self):
+        h = "9" * 64
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash=h, event_id="first")
+        for i in range(55):  # more than MAX_SEEN_EVENT_IDS distinct events inside the gap
+            out = ph.cadence(self.state, "event", 10, None, 12, now=self._at(1 + i * 0.5), kill_switch=self.ks,
+                             inventory_hash=h, event_id=f"d{i}")
+            self.assertEqual(out["reason"], "min-act-gap-deferred")
+        cur = ph.cadence(self.state, "event", 10, None, 12, now=self._at(61), kill_switch=self.ks,
+                         inventory_hash=h, event_id="current")
+        self.assertEqual(cur["decision"], "ACT")
+        again = ph.cadence(self.state, "event", 10, None, 12, now=self._at(130), kill_switch=self.ks,
+                           inventory_hash=h, event_id="current")
+        self.assertEqual((again["decision"], again["reason"]), ("NOOP", "duplicate-event"))
+
+    def test_c28_p0_ignores_the_min_gap_but_obeys_id_dedup_and_usage_bands(self):
+        h = "a" * 64
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash=h, event_id="e1")
+        p0 = ph.cadence(self.state, "p0", 99, None, 12, now=self._at(5), kill_switch=self.ks,
+                        inventory_hash=h, event_id="p1")
+        dup = ph.cadence(self.state, "p0", 99, None, 12, now=self._at(6), kill_switch=self.ks,
+                         inventory_hash=h, event_id="p1")
+        unknown = ph.cadence(self.state, "p0", None, None, 12, now=self._at(7), kill_switch=self.ks,
+                             inventory_hash=h, event_id="p2")
+        ev = ph.cadence(self.state, "event", 99, None, 12, now=self._at(8), kill_switch=self.ks,
+                        inventory_hash=h, event_id="e2")
+        # P0 is urgent: it is not held by the gap, and at >= 95 % (or unknown) usage only P0 may ACT.
+        self.assertEqual((p0["decision"], dup["reason"], unknown["decision"], ev["reason"]),
+                         ("ACT", "duplicate-event", "ACT", "band-p0-only"))
+
+
 if __name__ == "__main__":
     unittest.main()

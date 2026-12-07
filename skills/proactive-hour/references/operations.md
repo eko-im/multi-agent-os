@@ -48,6 +48,42 @@ Exit 3 is the kill-switch, 2 a manifest pin or manifest error, 4 a script or cat
 line (once) and opens no session. A harness whose only option is "start an agent session every
 hour" pays one session per hour, SILENT ones included: declare that cost instead.
 
+## Pulse adapter (stage 1 for the pulse family)
+
+The pulse wrapper follows the contract's stage 1 in this order and decides by `cadence.decision`
+of the record step, never by `inventory.verdict`. The hourly wrapper above does not call `cadence`
+and must not be reused unchanged for a pulse.
+
+```sh
+set -eu
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT                  # only what this run created
+[ -e "$KILL_SWITCH_FILE" ] && exit 3                      # 1. kill-switch first
+mkdir "$W/bin" "$W/references"
+cp "$SCRIPT" "$W/bin/proactive_hour.py"; cp "$CATALOG" "$W/references/minds.md"; cp "$WORLDS" "$W/worlds.json"
+h() { sha256sum "$1" | cut -d' ' -f1; }                   # 2. pins, checked on the copies
+[ "$(h "$W/bin/proactive_hour.py")" = "$SCRIPT_SHA256" ] && [ "$(h "$W/references/minds.md")" = "$CATALOG_SHA256" ] \
+  || exit 4
+ph() {                                                   # a function keeps each path as one argument
+  python3 -I "$W/bin/proactive_hour.py" cadence --state-file "$STATE_FILE" \
+    --kill-switch-file "$KILL_SWITCH_FILE" --trigger "${TRIGGER:-clock}" \
+    --usage-pct "${USAGE_PCT:-unknown}" --local-hour "$LOCAL_HOUR" "$@"
+}
+ph > "$W/gate.json" || exit $?                           # 3. cadence gate (never writes)
+grep -q '"decision": "RUN"' "$W/gate.json" || exit 0      # SKIP: no session
+python3 -I "$W/bin/proactive_hour.py" inventory --worlds "$W/worlds.json" --worlds-sha256 "$WORLDS_SHA256" \
+  --kill-switch-file "$KILL_SWITCH_FILE" --state-file "$STATE_FILE" --full-every 24 > "$W/inventory.json" || exit $?
+if [ -n "${EVENT_ID:-}" ]; then                          # 4-5. cadence record
+  ph --inventory "$W/inventory.json" --event-id "$EVENT_ID" > "$W/record.json" || exit $?
+else
+  ph --inventory "$W/inventory.json" > "$W/record.json" || exit $?
+fi
+grep -q '"decision": "ACT"' "$W/record.json" || exit 0    # NOOP: no session
+WORK_DIR="$W" run-model-session "$PULSE_PROMPT"           # stage 2
+```
+
+`TRIGGER` is `clock`, `event` or `p0`; `USAGE_PCT` comes from the orchestrator's usage reading
+(`unknown` fails closed to P0 only). One state file per pulse instance.
+
 ## Routing a hashed handle
 
 Ids that are long, sentence-like, or have a letter run longer than 20 characters (a branch named by a stranger) reach the agent as

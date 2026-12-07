@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour` 0.2.1: pulse cadence hardening
+
+- `cadence` record (with `--inventory`) now applies the same weekly-usage bands as the gate, fail-closed (unknown usage = P0 only); a blocked record writes nothing, so the novelty stays pending.
+- Event dedup: `--event-id` (opaque, stored through `safe_id`, last 50) makes a repeated event `NOOP duplicate-event`; an `event` trigger within `--min-act-gap-min` (default 60) of the last ACT is `NOOP min-act-gap`; P0 ignores the minimum gap between ACTs (it is urgent by definition), but stays subject to the event-id dedup and to the usage bands.
+- `last_full_at` that is naive or unreadable is invalid and fails closed to LIGHT (missing still allows the first FULL).
+- The clock gate slack is explicit: 5 min (`CADENCE_GATE_SLACK_SECONDS = 300`), so a fixed hourly schedule that wakes a little early is not skipped; the 24 h FULL cap has no slack.
+- An event held by the minimum gap is deferred, not dropped: the next clock or event record after the gap turns it into ACT.
+- Overlapping ticks serialize their state read-modify-write with an exclusive lock on `<state>.lock`. The kill-switch is checked again after the lock. A deferred event is picked up only after the minimum ACT gap, even when the gate slack lets a clock tick in early.
+- The deferred ids are merged into the seen history before the current event id is appended, so the current id is never evicted by the 50-id limit (review thread 13).
+- The pulse adapter wrapper passes every path as one argument (shell function, quoted).
+- `references/operations.md`: a pulse adapter wrapper in the order kill-switch → pins → cadence gate → inventory → cadence record, deciding by `cadence.decision` of the record step.
+- `tests/test_pulse_contract.py`: the private-term list (and its unsalted hash prefixes) is removed from the repository; the scan reads an operator file outside the repository via `PULSE_PRIVATE_TERMS_FILE` and skips with a notice when unset; the scan's self-test uses synthetic terms. `skills/README.md` count aligned to the 118 top-level skills tracked by git.
+- 10 new cadence scenarios (98 in the suite). The script SHA changes; the pin moves only after review.
+
 ### Changed — repository moved to the `eko-im` organization
 
 - The repository moved from `ekson73/multi-agent-os` to `eko-im/multi-agent-os` on 2026-12-06 (old URLs redirect). Operational locators now name `eko-im`: install commands, `plugin.json`/`package.json` repository URLs, the `packaging/opencode-maos` files, README/SECURITY, skill docs (including `skills/ttl-policy/SKILL.md`), PROV headers, the `res-guard.service` Documentation link and the `protocols/*.md` CANONICAL headers. Historical records, PR links and the `maos-mcp-hub` stored identity (`_OWN_REPO`) are unchanged; the hub identity needs its own migration. Refs eko-im/eko-backlog#368.
