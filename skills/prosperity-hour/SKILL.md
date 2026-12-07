@@ -1,28 +1,33 @@
 ---
 name: prosperity-hour
 description: >
-  Domain preset for "A Hora da Prosperidade": one hourly owner of the eko venture portfolio that
-  finds, validates, builds and runs AI-driven paid services (for humans and for agents) to fund
-  the eko world and its research. It runs the pulse core / proactive-hour cycle and
-  adds only the venture part: a private ledger with founder-playbook stages, a deterministic
+  Venture engine of prosperity-pulse ("A Hora da Prosperidade"): the part its one owner runs to
+  find, validate, build and run AI-driven paid services (for humans and for agents) that fund
+  the eko world and its research. The pulse (trigger, budget, DoD) lives in prosperity-pulse;
+  this skill adds only the venture part: a private ledger with founder-playbook stages, a deterministic
   ranking with kill rules and one build slot, an A/B/C/X action gate where money, accounts,
   terms, anything public, live pricing and production become one-tap operator cards, and a trait
-  floor for the minds. Use for "hora da prosperidade", "prosperity hour", "venture pulse", "find
-  a profitable service", "/prosperity-hour". Never for trading, gambling, crypto transfers or spam.
+  floor for the minds. Use for "venture ledger", "rank ventures", "venture gate", "motor da
+  prosperidade", "/prosperity-hour"; for the pulse itself use prosperity-pulse. Never for trading,
+  gambling, crypto transfers or spam.
 version: "0.1.0"
 license: MIT
 metadata:
   version: "0.1.0"
   family: orchestration-convergence
-  display_name: "A Hora da Prosperidade"
+  display_name: "Motor da Prosperidade"
   dogfood_status: synthetic-ledger-dogfood  # ranked a synthetic ledger and a private one; no live hourly run yet
   invocation: "model or routine; no slash wrapper on purpose, an hourly routine fires it"
 ---
 
-# A Hora da Prosperidade
+# Motor da Prosperidade
 
-Technical identifier `prosperity-hour`; Portuguese display title **A Hora da Prosperidade**; no
-soul-name. Decision record: [`docs/adrs/ADR-022-prosperity-hour.md`](../../docs/adrs/ADR-022-prosperity-hour.md).
+Technical identifier `prosperity-hour`; Portuguese display title **Motor da Prosperidade**; no
+soul-name. It is the venture engine of [`prosperity-pulse`](../prosperity-pulse/SKILL.md) ("A Hora
+da Prosperidade", merged in #647): that pulse owns the trigger (signals first, a 60-minute clock
+only as a safety net with `proactive-hour cadence` backoff), the budget and the DoD (a ready package
+handed to the operator); this skill gives its one owner the ledger, `rank`, `gate`, `floor`, the gate
+packs and the stop rules. One owner, one pulse; this skill never runs as a second loop. Decision record: [`docs/adrs/ADR-022-prosperity-hour.md`](../../docs/adrs/ADR-022-prosperity-hour.md).
 **Class 2.** Merging switches nothing on. Arming the hourly routine needs Emilson's own yes, the
 cost opinion of Penny Purser, a monthly run cap and the installer, like `proactive-hour` (t443u).
 

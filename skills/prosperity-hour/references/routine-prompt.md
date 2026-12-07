@@ -1,5 +1,10 @@
 # Routine prompt template: A Hora da Prosperidade (hourly, over a pulse core)
 
+Scope: this is the clock-based fallback for hosts without event delivery. Where the host can wake
+the owner on signals, arm `prosperity-pulse` instead and use this file only for its slot values:
+the pulse contract's trigger (signals first, 60-minute safety net with `proactive-hour cadence`
+backoff) and budget (at most 2 % of weekly usage) win over the hourly cron below. Never arm both.
+
 Status: **template, OFF.** The operator's coordinator fills the placeholders in a private copy and
 arms it only after the operator's own yes, a cost opinion and a monthly run cap. This public file
 holds no private path, schedule or venture.
