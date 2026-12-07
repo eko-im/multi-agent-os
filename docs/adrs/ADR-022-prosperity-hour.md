@@ -57,7 +57,7 @@ the script, uncountable cost cap, overstated docs); an independent review asked 
 applied in this PR. Red-team round 2 returned CLEARED-WITH-FIXES (private history in public
 files; pushes that deploy through CI or Git integrations; never-synonyms reaching cards; a build
 slot freed by an invalid row; `spend_over_cap` failing open; future-dated evidence; comments on
-public repos; crash on deep JSON); those are applied too. 32 tests.
+public repos; crash on deep JSON); those are applied too. Red-team round 3 returned CLEARED-WITH-FIXES (the trait floor could be pushed out by an oversized focus; build picks while WIP is over cap; never-word gaps); those are applied as well. 33 tests.
 
 ## Alternatives rejected
 

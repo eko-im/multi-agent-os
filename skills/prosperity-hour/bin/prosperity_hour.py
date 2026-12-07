@@ -27,6 +27,7 @@ import json
 import math
 import re
 import sys
+from collections import Counter
 from datetime import date
 
 VERSION = "0.1.0"
@@ -66,7 +67,8 @@ X_ALIASES = ("trade", "gamble", "spam", "deceive", "impersonate", "buy-ads", "bo
 # A word of the kind that starts with one of these roots, or equals one of the tokens, is X.
 X_ROOTS = ("trad", "gambl", "casino", "lotter", "crypto", "wallet", "swap", "forex", "stock",
            "polymarket", "spam", "impersonat", "advice", "astroturf", "deceiv", "decept",
-           "fake", "bribe")
+           "fake", "bribe", "wager", "poker", "bitcoin", "btc", "nft", "airdrop", "advertis",
+           "unsolicit")
 X_TOKENS = ("bet", "bets", "betting", "ads", "ad", "traffic", "cold", "mass", "bulk", "coin",
             "token-sale", "phishing")
 
@@ -191,10 +193,11 @@ def rank(ledger: dict, today: date) -> dict:
     rows = ledger["ventures"]
     out = {"ranked": [], "picks": [], "excluded": [], "close_proposals": [], "skipped": [],
            "bleeding": []}
-    ids = [r.get("id") for r in rows if isinstance(r, dict)]
-    dup = {i for i in ids if isinstance(i, str) and ids.count(i) > 1}
+    counts = Counter(r.get("id") for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str))
+    dup = {i for i, n in counts.items() if n > 1}
     # Every open row in a build stage holds build WIP, valid or not, until it is closed.
-    build_open = sum(1 for r in rows if isinstance(r, dict) and r.get("stage") in BUILD_STAGES)
+    build_open = sum(1 for r in rows if isinstance(r, dict)
+                     and str(r.get("stage", "")).strip().lower() in BUILD_STAGES)
     valid = []
     for r in rows:
         vid = r.get("id") if isinstance(r, dict) else None
@@ -247,12 +250,13 @@ def rank(ledger: dict, today: date) -> dict:
         out["ranked"].append({"id": vid, "stage": stage, "score": score(r)})
     build_rows.sort()
     holder = build_rows[0][1] if build_rows else None
-    if max(build_open, len(build_rows)) > MAX_BUILD:
+    over = max(build_open, len(build_rows)) > MAX_BUILD
+    if over:  # nothing in build moves until the slot is resolved
         out["bleeding"].append({"id": "wip", "reason": "build-wip-over-cap"})
     research = sorted((x for x in out["ranked"] if x["stage"] in RESEARCH_STAGES),
                       key=lambda x: (-x["score"], x["id"]))
     for x in out["ranked"]:
-        if x["stage"] in BUILD_STAGES and x["id"] != holder:
+        if x["stage"] in BUILD_STAGES and (over or x["id"] != holder):
             x["hold"] = "wip-build-cap"
     for x in research[MAX_RESEARCH:]:
         x["hold"] = "wip-research-cap"
@@ -268,7 +272,7 @@ def rank(ledger: dict, today: date) -> dict:
 
 
 def _never(k: str) -> bool:
-    toks = [t for t in k.split("-") if t]
+    toks = [t for t in re.split(r"[-.]", k) if t]
     return (k in ACTION_CLASS and ACTION_CLASS[k] == "X") or any(
         t.startswith(X_ROOTS) or t in X_TOKENS for t in toks) or any(
         x in k for x in X_TOKENS if "-" in x)
@@ -276,7 +280,8 @@ def _never(k: str) -> bool:
 
 def gate(kind: str, visibility: str = "unknown", branch: str = "unknown",
          ci_change: str = "unknown", deploy_hook: str = "unknown") -> dict:
-    k = re.sub(r"[\s_]+", "-", kind.strip().lower()) if isinstance(kind, str) else ""
+    k = (re.sub(r"[\s_]+", "-", re.sub(r"([a-z0-9])([A-Z])", r"\1-\2", kind.strip())).lower()
+         if isinstance(kind, str) else "")
     if _never(k):
         return {"kind": k if k in ACTION_CLASS else "unknown", "class": "X", "reason": "never",
                 "card": False}
@@ -327,8 +332,8 @@ def floor(engine: dict, names_in_catalog: list[str] | None = None) -> dict:
             raise UsageError(f"catalog lacks: {missing}")
     dom = engine.get("dominant") if isinstance(engine.get("dominant"), list) else []
     opp = engine.get("opposite") if isinstance(engine.get("opposite"), dict) else {}
-    focus = [n for n in dict.fromkeys(dom + [opp.get("name")]) if isinstance(n, str)]
-    keep = focus + [n for n in must if n not in focus]
+    focus = [n for n in dict.fromkeys(dom[:3] + [opp.get("name")]) if isinstance(n, str)][:4]
+    keep = must + [n for n in focus if n not in must]  # the floor first; focus is 3+1 at most
     # Truncation drops engine-only minds from the end of the engine list (catalog order).
     chosen = (keep + [n for n in names if n not in keep])[:CAP]
     return {"engine_count": len(names), "count": len(chosen), "cap": CAP,

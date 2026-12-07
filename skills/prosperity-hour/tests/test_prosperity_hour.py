@@ -119,6 +119,10 @@ class Rank(TmpCase):
         self.assertEqual(out["wip"]["build"], 2)
         self.assertIn({"id": "wip", "reason": "build-wip-over-cap"}, out["bleeding"])
         self.assertIn({"id": "b-old", "reason": "invalid-row"}, out["bleeding"])
+        self.assertNotIn("b-new", out["picks"])
+        upper = ph.rank({"ventures": [row("bu", stage="MVP"), row("bv", stage="mvp",
+                                      evidence=[ev("problem")])]}, TODAY)
+        self.assertEqual(upper["wip"]["build"], 2)
 
     def test_missing_or_bad_dates_are_invalid_not_immortal(self):
         led = {"ventures": [row("nd", since=None), row("bd", since="soon"),
@@ -205,7 +209,8 @@ class Gate(unittest.TestCase):
                   "unsolicited outreach spam", "bought traffic", "deceptive claims", "send-crypto",
                   "betting", "lottery", "casino", "cold-email", "mass-email", "paid-ads",
                   "fake-reviews", "astroturf", "forex", "stocks", "polymarket", "legal-advice",
-                  "financial-advice"):
+                  "financial-advice", "Sports.Betting", "sportsBetting", "wager", "poker",
+                  "bitcoin", "nft airdrop", "advertising campaign", "unsolicited outreach"):
             self.assertEqual(ph.gate(k, **SAFE)["class"], "X", k)
 
     def test_no_allowed_kind_is_accidentally_never(self):
@@ -272,6 +277,14 @@ class Minds(TmpCase):
         self.assertEqual(out["count"], 33)
         for n in ["Curiosa", "Minimalista", *ph.TRAITS.values(), *ph.DOMAIN_FLOOR]:
             self.assertIn(n, out["minds"])
+
+    def test_floor_survives_an_oversized_focus(self):
+        engine = {"risk": "high", "dominant": [f"d{i}" for i in range(40)],
+                  "opposite": {"name": "o"}, "minds": []}
+        out = ph.floor(engine)
+        for n in [*ph.TRAITS.values(), *ph.DOMAIN_FLOOR]:
+            self.assertIn(n, out["minds"])
+        self.assertLessEqual(len([n for n in out["minds"] if n.startswith("d")]), 3)
 
     def test_floor_tolerates_null_opposite(self):
         self.assertIsNone(ph.floor({"opposite": None, "minds": []})["opposite"])
