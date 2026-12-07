@@ -20,7 +20,21 @@ CONTRACT_WORDS = (r"\bdor\b|\*\*DoR\*\*", r"\bdod\b|\*\*DoD\*\*", r"deliverable"
 # e-mails or tax ids. Private terms are kept only as sha256 prefixes so the list leaks no name;
 # an operator may add more via PULSE_PRIVATE_TERMS_FILE (one term per line, outside the repo).
 PRIVATE_TERM_HASHES = frozenset({
-    "03d04f7fcebc3c44",\n    "0c2df3ef30a39d59",\n    "5420b6f2ec7ab118",\n    "71b41d6dd48dc58e",\n    "7695806e659f3acb",\n    "7b2b547ab5377906",\n    "8c2dda2f006c7c4f",\n    "90050f991dc0ecbc",\n    "b0d51c58c8b9c1f4",\n    "c7f6d322bc205f26",\n    "cbdd10d72000b3a4",\n    "e0e2087b3efad83c",\n    "e157d068e3919006",\n    "f5a1971c2ef02a5a",\n})
+    "03d04f7fcebc3c44",
+    "0c2df3ef30a39d59",
+    "5420b6f2ec7ab118",
+    "71b41d6dd48dc58e",
+    "7695806e659f3acb",
+    "7b2b547ab5377906",
+    "8c2dda2f006c7c4f",
+    "90050f991dc0ecbc",
+    "b0d51c58c8b9c1f4",
+    "c7f6d322bc205f26",
+    "cbdd10d72000b3a4",
+    "e0e2087b3efad83c",
+    "e157d068e3919006",
+    "f5a1971c2ef02a5a",
+})
 GENERIC = re.compile(r"\bt\d{2,4}u\b|@[a-z0-9-]+\.[a-z]{2,}|\b\d{11}\b|\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b",
                      re.IGNORECASE)
 
