@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `cure-research-pulse` mode of `virtuous-spiral` ("A Hora da Cura")
+
+- `skills/virtuous-spiral/references/cure-research-pulse.md`: signal-first pulse for in silico research on a human disease (public literature, open databases, falsifiable hypotheses, evidence review, in silico screening), under the shared pulse contract and the pulse adapter of `proactive-hour`. Floor: research and synthesis only, never medical advice; no identifiable health data or PII; cited sources with an explicit evidence grade; drafts only; no spend or external send without approval; harm containment. Daily P0 cap 1. Docs only: `proactive_hour.py` unchanged. Merging switches nothing on.
+- Registered in the `virtuous-spiral` modes line, `AGENTS.md` and `skills/proactive-hour/SKILL.md`; `test_pulse_contract.py` covers the new mode (p09).
+
 ### Fixed — `proactive-hour` 0.2.2: pulse wrapper keeps `record.json` for the stage 2 session
 
 - `references/operations.md`, pulse adapter: the capped-P0 summary is still delivered before any exit. `record.json` is now removed only on NOOP (after the decision) and, on ACT, only after the stage 2 session, so the session reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The `EXIT` trap still cleans `$W` at the end.
