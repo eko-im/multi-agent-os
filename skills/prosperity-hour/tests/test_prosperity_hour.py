@@ -162,6 +162,32 @@ class Rank(TmpCase):
         self.assertEqual(len(out["picks"]), 3)
         self.assertTrue(all("hold" in x for x in out["ranked"][-3:]))
 
+    def test_filtered_build_row_still_blocks_promotion(self):
+        # PR #645 review: an excluded, over-cap or invalid build row keeps the slot and the block.
+        for bad in (row("bx", stage="mvp", since="2026-11-01", flags=["trading"]),
+                    row("bx", stage="mvp", since="2026-11-01", spend_over_cap=True),
+                    row("bx", stage="mvp", since="2026-11-01", g="4")):
+            out = ph.rank({"ventures": [bad, row("rv", stage="validate",
+                                                 evidence=[ev("problem")])]}, TODAY)
+            self.assertEqual(out["wip"]["build"], 1)
+            self.assertEqual(out["wip"]["build_holder"], "bx")
+            rv = next(x for x in out["ranked"] if x["id"] == "rv")
+            self.assertEqual(rv["promote_blocked_by"], "bx")
+        nameless = ph.rank({"ventures": [{"stage": "mvp"}, row("rv")]}, TODAY)
+        self.assertEqual(nameless["wip"]["build_holder"], "<invalid>")
+        self.assertEqual(nameless["ranked"][0]["promote_blocked_by"], "<invalid>")
+
+    def test_stage_without_evidence_is_never_a_pick(self):
+        led = {"ventures": [row("mv", stage="mvp", g=4, u=3, t=3),
+                            *[row(f"r{i}") for i in range(3)]]}
+        out = ph.rank(led, TODAY)
+        self.assertIn({"id": "mv", "reason": "stage-without-evidence"}, out["bleeding"])
+        self.assertNotIn("mv", out["picks"])
+        self.assertEqual(sorted(out["picks"]), ["r0", "r1", "r2"])
+        self.assertEqual(out["wip"]["build_holder"], "mv")
+        mv = next(x for x in out["ranked"] if x["id"] == "mv")
+        self.assertEqual(mv["hold"], "stage-without-evidence")
+
     def test_duplicate_ids_fail_closed(self):
         led = {"ventures": [row("dup"), row("dup", flags=["trading"])]}
         out = ph.rank(led, TODAY)
@@ -258,7 +284,18 @@ class Gate(unittest.TestCase):
         self.assertEqual(ph.gate("staging-build", **SAFE)["class"], "B")
         for k in ("ticket-create", "ticket-comment", "pr-comment"):
             self.assertEqual(ph.gate(k, **SAFE)["class"], "B", k)
-            self.assertEqual(ph.gate(k, **{**SAFE, "visibility": "public"})["class"], "C", k)
+            # issues and comments have no branch: private visibility is enough
+            self.assertEqual(ph.gate(k, visibility="private")["class"], "B", k)
+            for vis in ("public", "unknown"):
+                g = ph.gate(k, **{**SAFE, "visibility": vis})
+                self.assertEqual((g["class"], g["reason"]), ("C", "repo-not-private"), (k, vis))
+
+    def test_usage_errors_keep_the_json_contract(self):
+        for argv in (["gate"], ["gate", "draft-pr", "--visibility", "internal"], ["nope"], []):
+            code, out, err = run(argv)
+            self.assertEqual(code, 2, argv)
+            self.assertEqual(out, "", argv)
+            self.assertIn("error", json.loads(err.strip().splitlines()[-1]), argv)
 
     def test_local_work_is_A_anywhere(self):
         for k in ("research", "spec", "econ-model", "ledger-update", "close-proposal", "gate-card"):

@@ -72,8 +72,9 @@ X_ROOTS = ("trad", "gambl", "casino", "lotter", "crypto", "wallet", "swap", "for
 X_TOKENS = ("bet", "bets", "betting", "ads", "ad", "traffic", "cold", "mass", "bulk", "coin",
             "token-sale", "phishing")
 
-REPO_WRITE_KINDS = ("code-branch", "draft-pr", "test", "copy-draft", "staging-build",
-                    "ticket-create", "ticket-comment", "pr-comment")
+REPO_WRITE_KINDS = ("code-branch", "draft-pr", "test", "copy-draft", "staging-build")
+# Branchless metadata writes (issues, comments): only the repository's visibility matters.
+REPO_META_KINDS = ("ticket-create", "ticket-comment", "pr-comment")
 ACTION_CLASS = {
     # A: reversible, inside the owned domain, no gate (pushes: private repos only).
     "research": "A", "spec": "A", "econ-model": "A", "code-branch": "A", "test": "A",
@@ -211,9 +212,18 @@ def rank(ledger: dict, today: date) -> dict:
            "bleeding": []}
     counts = Counter(r.get("id") for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str))
     dup = {i for i, n in counts.items() if n > 1}
-    # Every open row in a build stage holds build WIP, valid or not, until it is closed.
-    build_open = sum(1 for r in rows if isinstance(r, dict)
-                     and str(r.get("stage", "")).strip().lower() in BUILD_STAGES)
+    # Every open row in a build stage holds build WIP, valid or not, until it is closed. The
+    # holder is the oldest of them, whether or not it can be ranked (excluded, over cap, killed).
+    occupants = []
+    for r in rows:
+        if isinstance(r, dict) and str(r.get("stage", "")).strip().lower() in BUILD_STAGES:
+            vid = r.get("id") if isinstance(r.get("id"), str) and ID_RE.fullmatch(r.get("id")) else None
+            try:
+                since = _check(r, today)["since"] or date.max
+            except UsageError:
+                since = date.max
+            occupants.append((since, vid or "<invalid>"))  # not a valid id
+    build_open = len(occupants)
     valid = []
     for r in rows:
         vid = r.get("id") if isinstance(r, dict) else None
@@ -233,7 +243,6 @@ def rank(ledger: dict, today: date) -> dict:
             continue
         if c["stage"] != "closed":
             valid.append((vid, r, c))
-    build_rows = []
     for vid, r, c in valid:
         if c["flags"]:
             known = sorted(f for f in c["flags"] if f in EXCLUDED_FLAGS)
@@ -247,7 +256,8 @@ def rank(ledger: dict, today: date) -> dict:
             continue
         stage, w, ev = c["stage"], c["weeks"], c["evidence"]
         need = STAGE_NEEDS.get(stage)
-        if need and need not in ev:
+        unproven = bool(need and need not in ev)
+        if unproven:  # bleeding, and never an ordinary pick until the evidence exists
             out["bleeding"].append({"id": vid, "reason": "stage-without-evidence"})
         if stage == "idea" and w >= KILL_IDEA_WEEKS:
             out["close_proposals"].append({"id": vid, "reason": "stale-idea-8w"})
@@ -257,22 +267,23 @@ def rank(ledger: dict, today: date) -> dict:
         if kneed and kneed not in ev and w >= window:
             out["close_proposals"].append({"id": vid, "reason": f"no-{kneed}-{window}w"})
             continue
-        if stage in BUILD_STAGES:
-            build_rows.append((c["since"], vid))  # holds a slot even if not ranked below
         b = {k: _band(r, k) for k in ("g", "u", "t")}
         if b["g"] * b["u"] * b["t"] < MIN_GUT:
             out["skipped"].append({"id": vid, "reason": "gut-below-8"})
             continue
-        out["ranked"].append({"id": vid, "stage": stage, "score": score(r)})
-    build_rows.sort()
-    holder = build_rows[0][1] if build_rows else None
-    over = max(build_open, len(build_rows)) > MAX_BUILD
+        item = {"id": vid, "stage": stage, "score": score(r)}
+        if unproven:
+            item["hold"] = "stage-without-evidence"
+        out["ranked"].append(item)
+    occupants.sort()
+    holder = occupants[0][1] if occupants else None
+    over = build_open > MAX_BUILD
     if over:  # nothing in build moves until the slot is resolved
         out["bleeding"].append({"id": "wip", "reason": "build-wip-over-cap"})
     research = sorted((x for x in out["ranked"] if x["stage"] in RESEARCH_STAGES),
                       key=lambda x: (-x["score"], x["id"]))
     for x in out["ranked"]:
-        if x["stage"] in BUILD_STAGES and (over or x["id"] != holder):
+        if x["stage"] in BUILD_STAGES and "hold" not in x and (over or x["id"] != holder):
             x["hold"] = "wip-build-cap"
     for x in research[MAX_RESEARCH:]:
         x["hold"] = "wip-research-cap"
@@ -306,6 +317,8 @@ def gate(kind: str, visibility: str = "unknown", branch: str = "unknown",
     why = {"A": "reversible-in-domain", "B": "existing-gate", "C": "operator-gate"}[cls]
     if not known:
         why = "unknown-kind"
+    elif k in REPO_META_KINDS and visibility != "private":
+        cls, why = "C", "repo-not-private"  # a comment or issue in a public repo publishes
     elif k in REPO_WRITE_KINDS and cls in ("A", "B"):
         if visibility != "private":
             cls, why = "C", "repo-not-private"  # writing to a public or unknown repo publishes
@@ -366,8 +379,15 @@ def _err(msg: str) -> int:
     return 2
 
 
+class _JsonParser(argparse.ArgumentParser):
+    """Usage errors keep the CLI contract: one JSON line on stderr, exit 2."""
+
+    def error(self, message: str):  # noqa: D401
+        raise SystemExit(_err(f"usage: {message}"))
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="prosperity_hour", description=__doc__.split("\n")[0])
+    ap = _JsonParser(prog="prosperity_hour", description=__doc__.split("\n")[0])
     ap.add_argument("--version", action="version", version=VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
     rk = sub.add_parser("rank", help="rank the venture ledger (JSON file)")
@@ -388,7 +408,10 @@ def main(argv: list[str] | None = None) -> int:
     fl = sub.add_parser("floor", help="add the trait and domain floor to minds JSON on stdin")
     fl.add_argument("--catalog", default=None, help="minds.md to check names against")
     fl.add_argument("--catalog-sha256", default=None, help="pin for --catalog (fail-closed)")
-    args = ap.parse_args(argv)
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as e:  # usage errors already printed their JSON line; help/version exit 0
+        return e.code if isinstance(e.code, int) else 2
     try:
         if args.cmd == "rank":
             with open(args.ledger, encoding="utf-8") as fh:
