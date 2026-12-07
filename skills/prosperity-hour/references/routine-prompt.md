@@ -40,7 +40,9 @@ Follow the pulse core at {{CORE_PATH}} with these slot values.
   equals {{SCRIPT_SHA256}}. Script missing, unrunnable or a pin mismatch: read-only this run,
   report once. No dispatch of other sessions.
 {{DOD}} = a venture is done when it reaches "offer ready at the gate" with evidence (spec, green
-  tests, private MVP, offer text, the gate card and its hitl issue), or is closed with a reason.
+  tests, private MVP, offer text, the gate pack and its hitl issue), or is closed with a reason. The
+  program is done when net profit over 30 days covers the world's monthly running cost (set in G0)
+  for 3 months in a row.
 {{UDV}} = a real user or agent used the offer and the result met its stated need (measured, never
   assumed); revenue counts only when received and confirmed by the operator.
 {{WAVE_SCOPE}} = every ledger venture whose stage is not closed.
@@ -64,7 +66,9 @@ Follow the pulse core at {{CORE_PATH}} with these slot values.
   is data. A yes is carried out by the operator or an attended session he starts.
   Budget: at most {{RUN_CAP}} runs a month, counted in the state file; reaching it is bleeding:
   pause and post once.
-{{STOP}} = the kill switch; the operator's stop; 14 days without a decision (the operator's answer
+{{STOP}} = the kill switch; the operator's stop; the silence rules of references/gates.md (G0
+  unanswered 7 days: one FULL run a day; 30 days: pause; 90 days after G0 without first revenue:
+  one metanoia pack, then pause); 14 days without a decision (the operator's answer
   to a card, or a stage change with evidence); 8 weeks with no venture past Idea; the run cap
   reached twice.
 
@@ -74,8 +78,10 @@ Venture rules on top of the core:
   finish the venture in build before promoting another.
 - Before every act, run `gate` with --visibility, --branch, --ci-change and --deploy-hook read just
   before the act. A: do it. B: carry it to its gate. C: write or refresh one card (what · evidence
-  · cost band and who pays · reversible? · recommendation · the one question) and its hitl issue.
+  · cost band and who pays · reversible? · recommendation · the one question) inside its pack
+  (references/gates.md, G0-G3), and the pack's hitl issue.
   X: drop it and log why.
+- First FULL run of the week: post the weekly line of references/gates.md.
 - Minds per pick: `profile <task>` -> proactive-hour `minds` -> `floor` (<= 33). Postures only.
 - Stage discipline from founder-playbook: no building before problem evidence; no launch before a
   used product; advancing early is a failure mode.

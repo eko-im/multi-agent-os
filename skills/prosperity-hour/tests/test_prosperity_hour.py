@@ -209,6 +209,18 @@ class Gate(unittest.TestCase):
             g = ph.gate(k, **SAFE)
             self.assertEqual((g["class"], g["card"]), ("C", True), k)
 
+    def test_every_operator_kind_lands_in_one_pack(self):
+        for k, cls in ph.ACTION_CLASS.items():
+            g = ph.gate(k, **SAFE)
+            if g["class"] == "C":
+                self.assertIn(g["pack"], ("G0", "G1", "G2", "G3", "single"), k)
+            else:
+                self.assertIsNone(g["pack"], k)
+        self.assertEqual(ph.gate("price-live", **SAFE)["pack"], "G2")
+        self.assertEqual(ph.gate("draft-pr", **{**SAFE, "visibility": "public"})["pack"], "G1")
+        self.assertEqual(ph.gate("merge-default", **SAFE)["pack"], "single")
+        self.assertEqual(sum(len(v) for v in ph.PACKS.values()), len(ph.PACK_OF))
+
     def test_every_never_term_is_X_in_every_spelling(self):
         for k in (*ph.EXCLUDED_FLAGS, *ph.X_ALIASES):
             self.assertEqual(ph.gate(k, **SAFE)["class"], "X", k)

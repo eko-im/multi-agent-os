@@ -92,6 +92,18 @@ ACTION_CLASS = {
 }
 ACTION_CLASS.update({k: "X" for k in (*EXCLUDED_FLAGS, *X_ALIASES)})
 
+# Class C kinds are batched into gate packs (references/gates.md), so the operator answers a few
+# packs instead of scattered cards: G0 charter (once), G1 go public, G2 start charging, G3 raise the
+# cap or scale. Kinds outside every pack (merges, deletes, unknown) stay single cards.
+PACKS = {
+    "G0": ("create-account", "merchant-account", "legal-tax", "oauth-authorize", "permission",
+           "secret", "accept-terms", "sign"),
+    "G1": ("publish-public", "contact-person", "collect-personal-data"),
+    "G2": ("price-live", "payment-link", "invoice", "receive-payment", "deploy-prod"),
+    "G3": ("spend", "subscribe", "new-resource", "domain-purchase"),
+}
+PACK_OF = {k: p for p, kinds in PACKS.items() for k in kinds}
+
 # Venture task -> proactive-hour engine type (references/minds.md, "Tipo" table).
 TASK_TYPE = {
     "scan": "research", "validate": "research", "econ": "finops", "spec": "knowledge",
@@ -288,7 +300,7 @@ def gate(kind: str, visibility: str = "unknown", branch: str = "unknown",
          if isinstance(kind, str) else "")
     if _never(k):
         return {"kind": k if k in ACTION_CLASS else "unknown", "class": "X", "reason": "never",
-                "card": False}
+                "card": False, "pack": None}
     known = k in ACTION_CLASS
     cls = ACTION_CLASS.get(k, "C")  # unknown fails closed to the operator
     why = {"A": "reversible-in-domain", "B": "existing-gate", "C": "operator-gate"}[cls]
@@ -299,7 +311,11 @@ def gate(kind: str, visibility: str = "unknown", branch: str = "unknown",
             cls, why = "C", "repo-not-private"  # writing to a public or unknown repo publishes
         elif branch != "feature" or ci_change != "no" or deploy_hook != "no":
             cls, why = "C", "push-may-deploy"  # CI, deploy branches or Git deploys reach prod
-    return {"kind": k if known else "unknown", "class": cls, "reason": why, "card": cls == "C"}
+    pack = None
+    if cls == "C":
+        pack = "G1" if why == "repo-not-private" else PACK_OF.get(k, "single")
+    return {"kind": k if known else "unknown", "class": cls, "reason": why, "card": cls == "C",
+            "pack": pack}
 
 
 def profile(task: str, risk: str) -> dict:

@@ -48,8 +48,13 @@ adds ritual may be skipped with a log line. The floor is never a ritual and is n
 - **Pushes can deploy.** A repository write is A or B only on a private repository, on a feature
   branch, with no CI, deploy or IaC config in the diff and no Git-connected deploy or preview;
   otherwise it is C, because CI and Git deploys run with secrets and reach production.
-- **Each card is also one `hitl` issue** in the private backlog (dedup by type + object +
-  target), and revenue counts only when received and confirmed by the operator.
+- **Cards come in packs** ([`references/gates.md`](references/gates.md)): G0 charter once, G1 go
+  public, G2 start charging, G3 raise the cap or scale; `gate` names the pack. Each pack is also
+  one `hitl` issue in the private backlog (dedup by type + object + target), and revenue counts
+  only when received and confirmed by the operator. Measure: his gate minutes per week.
+- **Customers are told** the product is made and run by AI agents. Customer-facing paths carry no
+  tools and no secrets, have quotas, rate limits and a token cap per key, log no personal data, and
+  support answers only from the FAQ approved in G2.
 - So the honest target is **0% HITL for the work, 100% HOTL for the gates**: every step up to a
   gate runs alone; each gate costs the operator one tap on a card that already holds the
   evidence, the cost band, the reversibility and a recommendation.
@@ -72,7 +77,7 @@ usage errors exit 2 with a JSON `{"error": ...}` on stderr, like `proactive-hour
 | Subcommand | Does |
 |---|---|
 | `rank <ledger.json>` | invalid or duplicate rows out and reported as bleeding (never aborts the ledger); class-X ventures out with a close-proposal; kill rules (idea stale 8 weeks; validate without `problem` evidence 4 weeks; mvp without `used-product` and launch without `paying-user` 8 weeks; spend over cap); GUT < 8 out; integer score `GUT × EV-proxy ÷ effort-proxy ÷ √risk` on 1-5 bands; one build slot held by the oldest build venture; every open build-stage row counts toward it, valid or not, and while it is over the cap no build venture is picked; weeks in a stage count from the first `stage_history` entry for that stage; 3 research slots; `picks` (≤ 3, holds excluded); `bleeding` (spend over cap, build stage without its evidence, build WIP over cap) |
-| `gate <kind> --visibility --branch --ci-change --deploy-hook` | closed vocabulary → A (do) · B (existing gate: tickets, PR comments, staging builds) · C (operator card) · X (never); spaces and `_` read as `-`; any never-root in the words (trading, betting, crypto, ads, traffic, spam, fake, advice, …) → X; unknown → C; repository writes are A/B only when private, on a feature branch, with no CI change and no Git deploy, all three answered `no`/`feature` (unknown → C) |
+| `gate <kind> --visibility --branch --ci-change --deploy-hook` | closed vocabulary → A (do) · B (existing gate: tickets, PR comments, staging builds) · C (operator card, with its pack G0-G3 or `single`) · X (never); spaces and `_` read as `-`; any never-root in the words (trading, betting, crypto, ads, traffic, spam, fake, advice, …) → X; unknown → C; repository writes are A/B only when private, on a feature branch, with no CI change and no Git deploy, all three answered `no`/`feature` (unknown → C) |
 | `profile <task>` | venture task (`scan validate econ spec build review staging copy gate-card kill bleeding`) → `proactive-hour minds` profile |
 | `floor [--catalog minds.md --catalog-sha256 H]` | stdin = `proactive-hour minds` JSON; puts the operator's 16 traits first, always, and 6 venture minds at high or critical risk or on money and gate tasks, then at most a 3+1 focus, then engine minds; cap 33 |
 
@@ -140,4 +145,4 @@ operator sets on arming is reached twice.
 
 | Version | Date | Change |
 |---|---|---|
-| 0.1.0 | 2026-12-07 | First preset: ledger rank with kill rules, evidence kinds and one build slot; A/B/C/X gate with private-repo pushes; minds profile and risk-aware trait floor; routine prompt for pulse core v1.3.0 (off). Red-team round 1 and an independent review applied. |
+| 0.1.0 | 2026-12-07 | Gate packs G0-G3 absorbed from a parallel draft (one owner, one copy). First preset: ledger rank with kill rules, evidence kinds and one build slot; A/B/C/X gate with private-repo pushes; minds profile and risk-aware trait floor; routine prompt for pulse core v1.3.0 (off). Red-team round 1 and an independent review applied. |

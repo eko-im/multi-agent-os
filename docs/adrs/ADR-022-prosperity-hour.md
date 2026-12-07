@@ -19,7 +19,10 @@
 - **Name** (by Anima, agent register, `*-hour` family): **`prosperity-hour`**, display title
   **A Hora da Prosperidade**, no soul-name. Rejected `venture-pulse` (sibling-role collision with
   `skills/pulse`) and `revenue-engine` (echoes a closed trading-based engine). No public
-  agent or skill of that name was found (web search, 2026-12-07).
+  agent or skill of that name was found (web search, 2026-12-07). A parallel draft proposed the
+  soul-name **Karpo** (the Hora of harvest); rejected because a public proactive AI assistant
+  already ships under that name ([Karpo on Product Hunt](https://www.producthunt.com/products/karpo-ai)),
+  the same reason ADR-021 rejected Horae and Kairos.
 - **0% HITL meets the floor.** The operator asked for 0% HITL and 100% HOTL. The preset runs every
   step up to a gate alone; money, payments and merchant accounts, any new account, terms,
   signatures, anything public, live prices, contacting people, legal and tax, secrets,
@@ -57,7 +60,18 @@ the script, uncountable cost cap, overstated docs); an independent review asked 
 applied in this PR. Red-team round 2 returned CLEARED-WITH-FIXES (private history in public
 files; pushes that deploy through CI or Git integrations; never-synonyms reaching cards; a build
 slot freed by an invalid row; `spend_over_cap` failing open; future-dated evidence; comments on
-public repos; crash on deep JSON); those are applied too. Red-team round 3 returned CLEARED-WITH-FIXES (the trait floor could be pushed out by an oversized focus; build picks while WIP is over cap; never-word gaps); those are applied as well. 34 tests.
+public repos; crash on deep JSON); those are applied too. Red-team round 3 returned CLEARED-WITH-FIXES (the trait floor could be pushed out by an oversized focus; build picks while WIP is over cap; never-word gaps); those are applied as well. 35 tests.
+
+## Merged from a parallel draft (2026-12-07)
+
+Another of the operator's Claude sessions drafted the same tool (prosperity-hour v0.2.0, soul-name
+Karpo) over agent-bridge. To keep one owner and one copy, this PR absorbs its best parts and the
+draft stays a reviewer: the gate packs G0-G3 with the operator's gate minutes as the metric, asset
+provenance and the employer-IP hypothesis in G0, the compliance checklist as hypotheses, the G0
+silence rules, the program target (net profit covering the monthly running cost for 3 months),
+the weekly line, and product safety for customer-facing paths. Not absorbed: the soul-name (public
+collision), a separate discovery rubric (the 1-5 bands already score it), worker sessions per pick
+(the routine host cannot dispatch sessions), and minds sizes per stage (the engine sizes by risk).
 
 ## Alternatives rejected
 
