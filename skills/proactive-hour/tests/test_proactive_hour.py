@@ -730,3 +730,123 @@ class Guards(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Cadence(unittest.TestCase):
+    """Pulse cadence (references/pulse-contract.md): bands, no-op backoff, FULL <= 1 per 24 h."""
+
+    T0 = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="ph-cadence-")
+        self.state = str(Path(self.d) / "pulse-state.json")
+        self.ks = str(Path(self.d) / "STOP")
+
+    def tearDown(self):
+        for p in Path(self.d).iterdir():
+            p.unlink()
+        os.rmdir(self.d)
+
+    def _at(self, minutes):
+        from datetime import timedelta
+        return self.T0 + timedelta(minutes=minutes)
+
+    def _rec(self, novelty, minutes=0, usage=10):
+        return ph.cadence(self.state, "clock", usage, novelty, 12, now=self._at(minutes), kill_switch=self.ks)
+
+    def _gate(self, trigger="clock", minutes=0, usage=10, hour=12):
+        return ph.cadence(self.state, trigger, usage, None, hour, now=self._at(minutes), kill_switch=self.ks)
+
+    def test_c01_first_tick_runs_and_gate_never_writes(self):
+        out = self._gate()
+        self.assertEqual((out["decision"], out["interval_min"]), ("RUN", 60))
+        self.assertFalse(Path(self.state).exists())
+
+    def test_c02_three_noops_double_the_interval_up_to_240(self):
+        intervals = []
+        for i in range(9):
+            intervals.append(self._rec(False, minutes=60 * i)["interval_min"])
+        self.assertEqual(intervals, [60, 60, 120, 120, 120, 240, 240, 240, 240])
+
+    def test_c03_first_novelty_returns_to_60(self):
+        for i in range(3):
+            self._rec(False, minutes=60 * i)
+        out = self._rec(True, minutes=300)
+        self.assertEqual((out["interval_min"], out["noop_streak"], out["decision"]), (60, 0, "ACT"))
+
+    def test_c04_not_due_is_skipped_due_runs(self):
+        for i in range(3):
+            self._rec(False, minutes=60 * i)  # interval now 120, last tick at +120
+        self.assertEqual(self._gate(minutes=180)["reason"], "not-due")
+        self.assertEqual(self._gate(minutes=240)["decision"], "RUN")
+
+    def test_c05_full_at_most_once_per_24h_and_only_with_novelty(self):
+        self.assertEqual(self._rec(False)["mode"], "NONE")
+        first = self._rec(True, minutes=60)
+        second = self._rec(True, minutes=120)
+        later = self._rec(True, minutes=60 + 24 * 60)
+        self.assertEqual([first["mode"], second["mode"], later["mode"]], ["FULL", "LIGHT", "FULL"])
+        self.assertEqual([first["max_subagents"], second["max_subagents"]], [1, 0])
+
+    def test_c06_bands(self):
+        self.assertEqual(self._gate(usage=65, hour=20)["reason"], "outside-daytime-window")
+        self.assertEqual(self._gate(usage=65, hour=9)["effective_interval_min"], 120)
+        self.assertEqual(self._gate(usage=85)["reason"], "clock-suspended-by-band")
+        self.assertEqual(self._gate("event", usage=85)["decision"], "RUN")
+        self.assertEqual(self._gate("event", usage=96)["reason"], "band-p0-only")
+        self.assertEqual(self._gate("p0", usage=96)["decision"], "RUN")
+
+    def test_c07_unknown_usage_fails_closed_and_bad_usage_is_an_error(self):
+        self.assertEqual(self._gate("event", usage=None)["band"], "p0-only")
+        for bad in (-1, 101, True, "50"):
+            with self.assertRaises(ph.UsageError):
+                self._gate(usage=bad)
+
+    def test_c08_access_failure_escalates_and_never_degrades(self):
+        self._rec(False)
+        before = Path(self.state).read_text(encoding="utf-8")
+        out = ph.cadence(self.state, "clock", 99, False, 12, now=self._at(60), access_failed=True,
+                         kill_switch=self.ks)
+        self.assertEqual((out["decision"], out["reason"]), ("ESCALATE", "access-failure-not-quota"))
+        self.assertEqual(Path(self.state).read_text(encoding="utf-8"), before)
+
+    def test_c09_kill_switch_stops_before_anything(self):
+        Path(self.ks).write_text("stop", encoding="utf-8")
+        with self.assertRaises(ph.KillSwitch):
+            self._gate("p0")
+        with redirect_stdout(io.StringIO()) as out:
+            rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
+                          "--trigger", "p0", "--usage-pct", "1"])
+        self.assertEqual(rc, 3)
+        self.assertIn("STOP", out.getvalue())
+
+    def test_c10_one_state_file_inventory_keeps_the_cadence_key(self):
+        self._rec(False)
+        worlds = _manifest(self.d, [{"id": "w", "kind": "declared", "status": "AUSENTE", "reason": "none"}])
+        ph.inventory(worlds, self.state, True, worlds_sha256=_sha_file(worlds), kill_switch=self.ks,
+                     now=self._at(60))
+        doc = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        self.assertIn("state_hash", doc)
+        self.assertEqual(doc["cadence"]["noop_streak"], 1)
+        Path(worlds).unlink()
+
+    def test_c11_corrupt_cadence_state_resets_to_safe_defaults(self):
+        Path(self.state).write_text(json.dumps({"cadence": {"interval_min": 5, "noop_streak": True}}),
+                                    encoding="utf-8")
+        out = self._gate()
+        self.assertEqual((out["interval_min"], out["noop_streak"]), (60, 0))
+
+    def test_c12_cli_records_novelty_from_the_inventory_delta(self):
+        inv = Path(self.d) / "inv.json"
+        inv.write_text(json.dumps({"delta": True}), encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as out:
+            rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
+                          "--trigger", "event", "--usage-pct", "10", "--inventory", str(inv),
+                          "--local-hour", "10"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.getvalue())["decision"], "ACT")
+        inv.write_text(json.dumps({"delta": "yes"}), encoding="utf-8")
+        with redirect_stderr(io.StringIO()):
+            rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
+                          "--trigger", "event", "--usage-pct", "10", "--inventory", str(inv)])
+        self.assertEqual(rc, 2)

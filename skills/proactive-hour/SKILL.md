@@ -10,10 +10,10 @@ description: >
   with priority or opens HITL, except P0. Use for "hourly proactive cycle", "proactive
   heartbeat", "hora da proatividade", "acordar e agir de hora em hora", "/proactive-hour".
   Composes on-call-shift, work-compass, pulse, work-drain, ooda-loop and virtuous-spiral.
-version: "0.1.0"
+version: "0.2.0"
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   family: orchestration-convergence
   display_name: "A Hora da Pró-atividade"
   dogfood_status: read-only-inventory-dogfood  # one read-only box inventory; no live hourly cycle yet
@@ -41,11 +41,14 @@ The skill owns only the deterministic part, one stdlib script: `bin/proactive_ho
 | `rank` | bleeding sort key, skip rules, score, autonomy A/B/C, picks | no |
 | `minds` | 3 dominant + 1 opposite inside an 11/15/23/33 set | no |
 | `matrix` | regenerates `references/minds-matrix.md` (drift-tested) | no |
+| `cadence` | pulse gate and recorder: usage band, due check, no-op backoff 60→120→240, FULL ≤ 1/24 h with novelty ([`references/pulse-contract.md`](references/pulse-contract.md)) | no |
 
 Run it only as `python3 -I`, from a `mktemp -d` copy already hashed against the pins (script,
 world manifest and mind catalog); a pin mismatch means **report once and exit**, never fall back to
 applying the rules without the script. Only Oscar moves a pin, after a merge of a reviewed SHA; a script change is class 2.
-`inventory` needs `--worlds-sha256` and the kill-switch file, `minds` needs `--catalog-sha256`.
+`inventory` and `cadence` need the kill-switch file, `inventory` needs `--worlds-sha256`, `minds` needs `--catalog-sha256`.
+The event-first pulses (`project-push-pulse`, `prosperity-pulse`, the `self-evolution-pulse` mode of
+`virtuous-spiral`) reuse this script through `cadence`; their shared rules are in `references/pulse-contract.md`.
 
 ## The cycle
 
@@ -142,4 +145,5 @@ operator retracts it, or after 3 false-positive picks that caused rework.
 
 | Version | Date | Change |
 |---|---|---|
+| 0.2.0 | 2026-12-07 | `cadence` subcommand for the pulse family (one state file: `inventory` keeps the `cadence` key); `references/pulse-contract.md`; 19 new scenarios. Script SHA changes, so the pin moves after review. |
 | 0.1.0 | 2026-12-05 | First preset: inventory + delta, rank, minds, matrix, heartbeat prompt (24x7 hourly); red-team round 1 hardening (pins, allowlist, kill-switch file, closed messages, forced FULL). |
