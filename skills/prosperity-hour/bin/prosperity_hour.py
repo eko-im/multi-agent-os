@@ -72,7 +72,8 @@ X_ROOTS = ("trad", "gambl", "casino", "lotter", "crypto", "wallet", "swap", "for
 # Another world's or a client's data: an owner word next to a data word, in any order.
 DATA_OWNERS = ("client", "clients", "world", "worlds", "customer-of")
 DATA_WORDS = ("data", "contacts", "contact", "leads", "list", "lists", "code", "files", "records",
-              "emails", "customers", "users", "accounts")
+              "emails", "customers", "users", "accounts", "database", "databases", "db", "crm",
+              "inbox", "mailbox", "docs", "documents", "spreadsheet", "spreadsheets")
 X_TOKENS = ("bet", "bets", "betting", "ads", "ad", "traffic", "cold", "mass", "bulk", "coin",
             "token-sale", "phishing")
 
@@ -306,10 +307,11 @@ def rank(ledger: dict, today: date) -> dict:
 
 def _never(k: str) -> bool:
     toks = [t for t in re.split(r"[-.]", k) if t]
+    words = [w for w in re.split(r"[^a-z0-9]+", k) if w]  # "client's" and "client’s" -> client
     return (k in ACTION_CLASS and ACTION_CLASS[k] == "X") or any(
         t.startswith(X_ROOTS) or t in X_TOKENS for t in toks) or any(
         x in k for x in X_TOKENS if "-" in x) or (
-        any(t in DATA_OWNERS for t in toks) and any(t in DATA_WORDS for t in toks))
+        any(t in DATA_OWNERS for t in words) and any(t in DATA_WORDS for t in words))
 
 
 def gate(kind: str, visibility: str = "unknown", branch: str = "unknown",

@@ -284,7 +284,8 @@ class Gate(unittest.TestCase):
 
     def test_other_world_and_client_data_are_X_in_any_words(self):
         for k in ("client-data", "use-other-world-data", "clientData", "world_data-copy",
-                  "cross-world-data", "import client contacts"):
+                  "cross-world-data", "import client contacts", "import client's contacts",
+                  "import client\u2019s contacts", "copy client database", "read other world's CRM"):
             self.assertEqual(ph.gate(k, **SAFE)["class"], "X", k)
         for k in ("worldwide launch", "client-side test", "world-tour"):  # no data word: card, not X
             self.assertEqual(ph.gate(k, **SAFE)["class"], "C", k)
