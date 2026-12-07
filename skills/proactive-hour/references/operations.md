@@ -77,12 +77,50 @@ if [ -n "${EVENT_ID:-}" ]; then                          # 4-5. cadence record
 else
   ph --inventory "$W/inventory.json" > "$W/record.json" || exit $?
 fi
-grep -q '"decision": "ACT"' "$W/record.json" || exit 0    # NOOP: no session
-WORK_DIR="$W" run-model-session "$PULSE_PROMPT"           # stage 2
+if [ "${TRIGGER:-clock}" = clock ]; then                 # 6. capped-P0 summary, before any exit or cleanup
+  python3 -I -c 'import json, sys
+pending = json.load(open(sys.argv[1], encoding="utf-8")).get("p0_capped_pending") or {}
+if isinstance(pending.get("count"), int) and pending["count"] > 0:
+    line = json.dumps({"schema": "proactive-hour/pulse-summary@1", "kind": "p0-capped",
+                       "p0_capped_pending": pending}, sort_keys=True)
+    try:
+        if len(sys.argv) > 2 and sys.argv[2]:
+            with open(sys.argv[2], "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        else:
+            print(line)
+    except OSError:
+        print(line)                                      # outbox not writable: fall back to stdout
+' "$W/record.json" "${PULSE_OUTBOX:-}" || exit $?        # unreadable record: stop (record.json stays until the trap)
+fi
+decision=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("decision", ""))' "$W/record.json") || exit $?
+if [ "$decision" != ACT ]; then                          # 7. NOOP: no session; drop the record only here
+  rm -f "$W/record.json"                                 #    (summary already delivered in step 6)
+  exit 0
+fi
+WORK_DIR="$W" run-model-session "$PULSE_PROMPT" || exit $?  # 8. stage 2 reads record.json (mode, max_subagents)
+rm -f "$W/record.json"                                   # 9. ACT: removed only after the session; the EXIT trap cleans $W
 ```
 
 `TRIGGER` is `clock`, `event` or `p0`; `USAGE_PCT` comes from the orchestrator's usage reading
-(`unknown` fails closed to P0 only). One state file per pulse instance.
+(`unknown` fails closed to P0 only). One state file per pulse instance. The wrapper may pass the daily P0 cap of its pulse with
+`--max-p0-per-day N` or env `PROACTIVE_HOUR_MAX_P0_PER_DAY` (default 1) on both `cadence` calls; a P0
+over the cap is `NOOP p0-daily-cap` (no session), and the next clock record returns `p0_capped_pending`
+(`count`, `ids`) for one summary to the orchestrator. See `pulse-contract.md`.
+
+Capped-P0 summary (step 6): the clock record clears `p0_capped` in the state when it writes its output,
+even when its decision is `NOOP`. So the wrapper reads `p0_capped_pending` from `record.json` right after
+every clock record and before any exit or the `EXIT` trap. If `count` > 0, it appends one JSON line
+(`kind: "p0-capped"`, with `count` and `ids`) to the pulse outbox set by the operator in `PULSE_OUTBOX`
+(a file the orchestrator reads), or prints that line to stdout when `PULSE_OUTBOX` is unset or not
+writable. It removes `record.json` only on NOOP, after deciding, and on ACT only after the stage 2
+session, so the session still reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The summary
+is always delivered before the ACT/NOOP decision, so a quiet clock tick (NOOP) still
+delivers the summary. Event and P0 records do not carry the summary.
+
+Effective P0 cap: at activation, the operator logs the effective daily P0 cap of the pulse (the explicit
+`--max-p0-per-day` flag, else env `PROACTIVE_HOUR_MAX_P0_PER_DAY`, else the default 1) and checks it
+against the per-pulse value in the private overlay. The env can raise the cap without a flag.
 
 ## Routing a hashed handle
 

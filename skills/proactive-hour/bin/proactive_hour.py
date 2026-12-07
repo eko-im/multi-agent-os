@@ -73,6 +73,9 @@ CADENCE_SCHEMA = "proactive-hour/cadence@1"
 CADENCE_BASE_MIN, CADENCE_MAX_MIN, CADENCE_NOOPS = 60, 240, 3
 CADENCE_GATE_SLACK_SECONDS = 300  # R4: explicit 5-min tolerance: a fixed hourly schedule wakes a little early
                                   # (probe time, scheduler jitter); the 24 h FULL cap has no slack
+MAX_P0_PER_DAY_DEFAULT = 1  # daily cap of P0 ACTs per pulse (rolling 24 h), most conservative; 0 disables P0 ACTs
+MAX_P0_CAPPED_IDS = 50
+P0_WINDOW_HOURS = 24
 MIN_ACT_GAP_MIN_DEFAULT = 60  # R2: minimum minutes between two ACTs, except P0 and a re-delivered event id
 MAX_SEEN_EVENT_IDS = 50
 CADENCE_DAYTIME_MIN = 120  # band >= 60%: clock ticks every 2 h, daytime only
@@ -1158,14 +1161,18 @@ def _cad_state(prev: dict) -> dict:
             if isinstance(c.get("seen_event_ids"), list) else [],
             "deferred_events": [e for e in c.get("deferred_events", []) if isinstance(e, str)][-MAX_SEEN_EVENT_IDS:]
             if isinstance(c.get("deferred_events"), list) else [],
-            "deferred_event_pending": c.get("deferred_event_pending") is True}
+            "deferred_event_pending": c.get("deferred_event_pending") is True,
+            "p0_acts": [e for e in c.get("p0_acts", []) if isinstance(e, dict)]
+            if isinstance(c.get("p0_acts"), list) else [],
+            "p0_capped": c.get("p0_capped") if isinstance(c.get("p0_capped"), dict) else {}}
 
 
 def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | None = None,
             local_hour: int | None = None, write: bool = True, now: datetime | None = None,
             access_failed: bool = False, kill_switch: str | None = None,
             inventory_hash: str | None = None, event_id: str | None = None,
-            min_act_gap_min: int = MIN_ACT_GAP_MIN_DEFAULT) -> dict:
+            min_act_gap_min: int = MIN_ACT_GAP_MIN_DEFAULT,
+            max_p0_per_day: int = MAX_P0_PER_DAY_DEFAULT) -> dict:
     """Gate (novelty and inventory_hash None: may this tick run?) or record (after `inventory`).
 
     Novelty on record = an event or P0 trigger (the event is the new fact, even when only a
@@ -1179,18 +1186,32 @@ def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | Non
         raise UsageError("--min-act-gap-min must be an integer >= 0")
     if event_id is not None and trigger == "clock":
         raise UsageError("--event-id applies to event and p0 triggers only")
+    if isinstance(max_p0_per_day, bool) or not isinstance(max_p0_per_day, int) or max_p0_per_day < 0:
+        raise UsageError("--max-p0-per-day must be an integer >= 0")
     check_kill_switch(kill_switch)  # before waiting on the lock
     with state_lock(state_file if write else None):
         check_kill_switch(kill_switch)  # again after the lock: a stop created while waiting wins
         return _cadence(state_file, trigger, usage_pct, novelty, local_hour, write, now, access_failed,
-                        kill_switch, inventory_hash, event_id, min_act_gap_min)
+                        kill_switch, inventory_hash, event_id, min_act_gap_min, max_p0_per_day)
+
+
+def _p0_recent(st: dict, now: datetime) -> list:
+    """P0 ACTs inside the rolling 24 h window. An entry with an unreadable or naive timestamp counts
+    as recent (fail-closed for cost)."""
+    out = []
+    for e in st["p0_acts"]:
+        ts = _parse_ts(e.get("at"))
+        if ts is None or (now - ts).total_seconds() < P0_WINDOW_HOURS * 3600:
+            out.append(e)
+    return out
 
 
 def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | None = None,
              local_hour: int | None = None, write: bool = True, now: datetime | None = None,
              access_failed: bool = False, kill_switch: str | None = None,
              inventory_hash: str | None = None, event_id: str | None = None,
-             min_act_gap_min: int = MIN_ACT_GAP_MIN_DEFAULT) -> dict:
+             min_act_gap_min: int = MIN_ACT_GAP_MIN_DEFAULT,
+             max_p0_per_day: int = MAX_P0_PER_DAY_DEFAULT) -> dict:
     now = now or datetime.now(timezone.utc)
     if local_hour is None:
         local_hour = now.astimezone().hour
@@ -1233,7 +1254,28 @@ def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | No
     eid = safe_id(event_id) if event_id is not None else None
     if eid is not None and eid in st["seen_event_ids"]:
         return doc | {"decision": "NOOP", "reason": "duplicate-event", "mode": "NONE", "max_subagents": 0} | st
+    recent_p0 = _p0_recent(st, now)
+    st["p0_acts"] = recent_p0
+    p0_ids = {e.get("id") for e in recent_p0}
+    if trigger == "p0" and eid is not None and eid in p0_ids:
+        # Same P0 id already counted as a P0 ACT in the rolling 24 h window: counts once.
+        return doc | {"decision": "NOOP", "reason": "duplicate-event", "mode": "NONE", "max_subagents": 0} | st
     last_act = _parse_ts(st["last_act_at"])
+    if trigger == "p0" and len(recent_p0) >= max_p0_per_day:
+        # Over the daily P0 cap: no session, no ACT recorded; counted as pending for one summary.
+        cap = st["p0_capped"]
+        ids = [i for i in cap.get("ids", []) if isinstance(i, str)] if isinstance(cap.get("ids"), list) else []
+        count = cap.get("count") if isinstance(cap.get("count"), int) and not isinstance(cap.get("count"), bool) else 0
+        if eid is None or eid not in ids:
+            count += 1
+            if eid is not None:
+                ids = (ids + [eid])[-MAX_P0_CAPPED_IDS:]
+        st["p0_capped"] = {"count": count, "ids": ids}
+        if state_file and write:
+            write_state(state_file, prev | {"cadence": st})
+        return doc | {"decision": "NOOP", "reason": "p0-daily-cap", "mode": "NONE", "max_subagents": 0,
+                      "p0_capped_pending": st["p0_capped"]} | st
+
     act_recent = last_act is None or (now - last_act).total_seconds() < min_act_gap_min * 60
     if trigger == "event" and st["last_act_at"] not in (None, "") and act_recent:  # invalid = recent
         # Deferred, not dropped: the next clock or event record after the gap turns it into ACT.
@@ -1266,6 +1308,8 @@ def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | No
         if eid is not None:
             merged = [e for e in merged if e != eid] + [eid]
         st["seen_event_ids"] = merged[-MAX_SEEN_EVENT_IDS:]
+        if trigger == "p0":
+            st["p0_acts"] = recent_p0 + [{"at": now.isoformat(timespec="seconds"), "id": eid}]
         st |= {"interval_min": CADENCE_BASE_MIN, "noop_streak": 0,
                "deferred_events": [], "deferred_event_pending": False}
         if full:
@@ -1280,10 +1324,18 @@ def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | No
             reason = "no-novelty-backoff"
         decision, mode = "NOOP", "NONE"
     st["last_tick_at"] = now.isoformat(timespec="seconds")
+    extra = {}
+    if trigger == "clock" and recording:
+        # One summary for the orchestrator: expose the P0s blocked by the daily cap, then reset.
+        cap = st["p0_capped"]
+        extra["p0_capped_pending"] = {"count": cap.get("count", 0) if isinstance(cap.get("count"), int) else 0,
+                                      "ids": [i for i in cap.get("ids", []) if isinstance(i, str)]
+                                      if isinstance(cap.get("ids"), list) else []}
+        st["p0_capped"] = {}
     if state_file and write:
         write_state(state_file, prev | {"cadence": st})
     return doc | {"decision": decision, "reason": reason, "mode": mode,
-                  "max_subagents": 1 if mode == "FULL" else 0} | st
+                  "max_subagents": 1 if mode == "FULL" else 0} | extra | st
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1321,6 +1373,10 @@ def main(argv: list[str] | None = None) -> int:
     cd.add_argument("--access-failed", action="store_true", help="access/subscription failure: escalate")
     cd.add_argument("--no-write-state", action="store_true")
     cd.add_argument("--event-id", default=None, help="opaque id of the triggering event (dedup on record)")
+    cd.add_argument("--max-p0-per-day", type=int,
+                    default=os.environ.get("PROACTIVE_HOUR_MAX_P0_PER_DAY", MAX_P0_PER_DAY_DEFAULT),
+                    help=f"daily cap of P0 ACTs per pulse, rolling 24 h (default {MAX_P0_PER_DAY_DEFAULT}; "
+                         "env PROACTIVE_HOUR_MAX_P0_PER_DAY)")
     cd.add_argument("--min-act-gap-min", type=int, default=MIN_ACT_GAP_MIN_DEFAULT,
                     help=f"minimum minutes between two ACTs for event triggers (default {MIN_ACT_GAP_MIN_DEFAULT})")
     args = ap.parse_args(argv)
@@ -1355,7 +1411,8 @@ def main(argv: list[str] | None = None) -> int:
             out = cadence(args.state_file, args.trigger, usage, None, args.local_hour,
                           not args.no_write_state, access_failed=args.access_failed,
                           kill_switch=args.kill_switch_file, inventory_hash=inv_hash,
-                          event_id=args.event_id, min_act_gap_min=args.min_act_gap_min)
+                          event_id=args.event_id, min_act_gap_min=args.min_act_gap_min,
+                          max_p0_per_day=args.max_p0_per_day)
         elif args.cmd == "rank":
             try:
                 doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))

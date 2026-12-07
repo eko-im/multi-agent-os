@@ -1073,12 +1073,193 @@ class Cadence(unittest.TestCase):
         dup = ph.cadence(self.state, "p0", 99, None, 12, now=self._at(6), kill_switch=self.ks,
                          inventory_hash=h, event_id="p1")
         unknown = ph.cadence(self.state, "p0", None, None, 12, now=self._at(7), kill_switch=self.ks,
-                             inventory_hash=h, event_id="p2")
+                             inventory_hash=h, event_id="p2", max_p0_per_day=2)  # daily P0 cap tested in c29+
         ev = ph.cadence(self.state, "event", 99, None, 12, now=self._at(8), kill_switch=self.ks,
                         inventory_hash=h, event_id="e2")
         # P0 is urgent: it is not held by the gap, and at >= 95 % (or unknown) usage only P0 may ACT.
         self.assertEqual((p0["decision"], dup["reason"], unknown["decision"], ev["reason"]),
                          ("ACT", "duplicate-event", "ACT", "band-p0-only"))
+
+    def _p0(self, minutes, eid=None, usage=10, cap=None):
+        kw = {} if cap is None else {"max_p0_per_day": cap}
+        return ph.cadence(self.state, "p0", usage, None, 12, now=self._at(minutes), kill_switch=self.ks,
+                          inventory_hash="a" * 64, event_id=eid, **kw)
+
+    def _clock_rec(self, minutes):
+        return ph.cadence(self.state, "clock", 10, None, 12, now=self._at(minutes), kill_switch=self.ks,
+                          inventory_hash="a" * 64)
+
+    def test_c29_default_p0_daily_cap_is_one_and_second_p0_is_noop(self):
+        self.assertEqual(ph.MAX_P0_PER_DAY_DEFAULT, 1)
+        first = self._p0(0, "p1")
+        second = self._p0(10, "p2")
+        self.assertEqual(first["decision"], "ACT")
+        self.assertEqual((second["decision"], second["reason"], second["mode"], second["max_subagents"]),
+                         ("NOOP", "p0-daily-cap", "NONE", 0))
+        st = json.loads(Path(self.state).read_text())["cadence"]
+        self.assertEqual(len(st["p0_acts"]), 1)  # the capped P0 records no ACT
+        self.assertNotIn("p2", st["seen_event_ids"])
+
+    def test_c30_p0_acts_again_after_the_rolling_24h_window(self):
+        self._p0(0, "p1")
+        inside = self._p0(23 * 60 + 59, "p2")
+        after = self._p0(24 * 60, "p3")
+        self.assertEqual((inside["decision"], inside["reason"]), ("NOOP", "p0-daily-cap"))
+        self.assertEqual(after["decision"], "ACT")
+
+    def test_c31_p0_cap_applies_in_the_p0_only_band(self):
+        self._p0(0, "p1", usage=99)
+        capped = self._p0(5, "p2", usage=99)
+        unknown = self._p0(6, "p3", usage=None)
+        self.assertEqual((capped["reason"], unknown["reason"]), ("p0-daily-cap", "p0-daily-cap"))
+
+    def test_c32_same_p0_id_counts_once_in_the_24h_window(self):
+        self._p0(0, "p1")
+        # Evict p1 from the bounded seen history: the 24 h P0 window still dedups it.
+        data = json.loads(Path(self.state).read_text())
+        data["cadence"]["seen_event_ids"] = [f"x{i}" for i in range(ph.MAX_SEEN_EVENT_IDS)]
+        Path(self.state).write_text(json.dumps(data))
+        dup = self._p0(30, "p1", cap=3)
+        self.assertEqual((dup["decision"], dup["reason"]), ("NOOP", "duplicate-event"))
+        st = json.loads(Path(self.state).read_text())["cadence"]
+        self.assertEqual(len(st["p0_acts"]), 1)
+
+    def test_c33_capped_p0s_are_exposed_once_on_the_next_clock_record(self):
+        self._p0(0, "p1")
+        for m, eid in ((5, "p2"), (6, "p2"), (7, "p3")):
+            out = self._p0(m, eid)
+            self.assertEqual(out["reason"], "p0-daily-cap")
+        gate = self._gate("clock", 10)  # the gate never exposes nor clears the pending summary
+        self.assertNotIn("p0_capped_pending", gate)
+        clock = self._clock_rec(60)
+        self.assertEqual(clock["p0_capped_pending"], {"count": 2, "ids": ["p2", "p3"]})
+        again = self._clock_rec(120)
+        self.assertEqual(again["p0_capped_pending"], {"count": 0, "ids": []})
+
+    def _cli(self, eid, extra=(), env_extra=None):
+        inv = Path(self.d) / "inv.json"
+        inv.write_text(json.dumps({"state_hash": "a" * 64}))
+        env = {k: v for k, v in os.environ.items() if k != "PROACTIVE_HOUR_MAX_P0_PER_DAY"} | (env_extra or {})
+        buf = io.StringIO()
+        old = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        try:
+            with redirect_stdout(buf):
+                rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
+                              "--trigger", "p0", "--usage-pct", "10", "--local-hour", "12",
+                              "--inventory", str(inv), "--event-id", eid] + list(extra))
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        return rc, json.loads(buf.getvalue())
+
+    def test_c34_cli_flag_and_env_set_the_p0_cap(self):
+        rc, a = self._cli("p1")
+        rc, b = self._cli("p2")
+        self.assertEqual((a["decision"], b["reason"]), ("ACT", "p0-daily-cap"))
+        rc, c = self._cli("p3", ["--max-p0-per-day", "3"])
+        self.assertEqual(c["decision"], "ACT")
+        rc, d = self._cli("p4", env_extra={"PROACTIVE_HOUR_MAX_P0_PER_DAY": "4"})
+        self.assertEqual(d["decision"], "ACT")
+        rc, e = self._cli("p5", env_extra={"PROACTIVE_HOUR_MAX_P0_PER_DAY": "3"})
+        self.assertEqual(e["reason"], "p0-daily-cap")
+
+    def test_c35_negative_p0_cap_is_a_usage_error(self):
+        with self.assertRaises(ph.UsageError):
+            self._p0(0, "p1", cap=-1)
+
+
+class PulseWrapper(unittest.TestCase):
+    """The documented pulse adapter (references/operations.md) delivers the capped-P0 summary."""
+
+    def setUp(self):
+        import subprocess  # noqa: F401
+        self.d = tempfile.mkdtemp(prefix="ph-wrapper-")
+        ops = (SKILL_DIR / "references" / "operations.md").read_text(encoding="utf-8")
+        sec = ops[ops.index("## Pulse adapter"):ops.index("## Routing a hashed handle")]
+        self.wrapper = Path(self.d) / "pulse-wrapper.sh"
+        self.wrapper.write_text(re.search(r"```sh\n(.*?)```", sec, re.S).group(1), encoding="utf-8")
+        self.worlds = _manifest(self.d, [{"id": "w", "kind": "declared", "status": "AUSENTE", "reason": "none"}])
+        self.state = str(Path(self.d) / "state.json")
+        self.outbox = str(Path(self.d) / "outbox.jsonl")
+
+    def tearDown(self):
+        for p in Path(self.d).iterdir():
+            p.unlink()
+        os.rmdir(self.d)
+
+    def _run(self, trigger, event_id=""):
+        import subprocess
+        script = SKILL_DIR / "bin" / "proactive_hour.py"
+        catalog = SKILL_DIR / "references" / "minds.md"
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PROACTIVE_HOUR_MAX_P0_PER_DAY", "EVENT_ID", "TRIGGER", "PULSE_OUTBOX", "PULSE_PROMPT")}
+        env |= {"SCRIPT": str(script), "CATALOG": str(catalog), "WORLDS": self.worlds,
+                "SCRIPT_SHA256": _sha_file(script), "CATALOG_SHA256": _sha_file(catalog),
+                "WORLDS_SHA256": _sha_file(self.worlds), "KILL_SWITCH_FILE": str(Path(self.d) / "STOP"),
+                "STATE_FILE": self.state, "LOCAL_HOUR": "12", "USAGE_PCT": "10",
+                "PULSE_OUTBOX": self.outbox, "TRIGGER": trigger, "EVENT_ID": event_id,
+                "PULSE_PROMPT": "test-pulse-prompt"}  # set here: the suite never depends on the caller's env
+        # The stage 2 stub reports what the session would see in $WORK_DIR/record.json.
+        stub = ('run-model-session() { echo "SESSION $1"; python3 -I -c \'import json, sys; '
+                'r = json.load(open(sys.argv[1])); print("RECORD", json.dumps({k: r[k] for k in '
+                '("decision", "mode", "max_subagents")}, sort_keys=True))\' "$WORK_DIR/record.json"; }\n')
+        return subprocess.run(["bash", "-c", stub + 'source "$0"', str(self.wrapper)],
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def _age_clock(self, hours=3):
+        from datetime import timedelta
+        data = json.loads(Path(self.state).read_text(encoding="utf-8"))
+        old = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+        for key in ("last_tick_at", "last_act_at"):
+            if data["cadence"].get(key):
+                data["cadence"][key] = old
+        Path(self.state).write_text(json.dumps(data), encoding="utf-8")
+
+    def _outbox(self):
+        p = Path(self.outbox)
+        return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+
+    def test_w01_capped_p0_summary_is_delivered_when_the_clock_record_is_noop(self):
+        first = self._run("p0", "p1")                                   # P0 ACT
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self._run("p0", "p2")                                  # P0 over the cap
+        self.assertEqual(second.returncode, 0, second.stderr)
+        capped = json.loads(Path(self.state).read_text(encoding="utf-8"))["cadence"]["p0_capped"]
+        self.assertEqual(capped, {"count": 1, "ids": ["p2"]})
+        self._age_clock()                                               # the hourly clock is due
+        clock = self._run("clock")
+        self.assertEqual(clock.returncode, 0)
+        self.assertNotIn("SESSION", clock.stdout)                       # clock record was NOOP
+        self.assertEqual(self._outbox(), [{"schema": "proactive-hour/pulse-summary@1", "kind": "p0-capped",
+                                           "p0_capped_pending": {"count": 1, "ids": ["p2"]}}])
+        self._age_clock()
+        self._run("clock")                                              # next clock: nothing pending
+        self.assertEqual(len(self._outbox()), 1)
+
+    def test_w03_act_keeps_the_record_for_stage_2(self):
+        out = self._run("p0", "p1")                                     # first P0: ACT, stage 2 runs
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("SESSION test-pulse-prompt", out.stdout)
+        self.assertIn("RECORD ", out.stdout)                            # record.json still in $WORK_DIR
+        rec = json.loads(out.stdout.split("RECORD ", 1)[1].splitlines()[0])
+        self.assertEqual(rec["decision"], "ACT")
+        self.assertIn(rec["mode"], ("FULL", "LIGHT"))
+        self.assertIn(rec["max_subagents"], (0, 1))
+        capped = self._run("p0", "p2")                                  # over the cap: NOOP, no session
+        self.assertEqual(capped.returncode, 0, capped.stderr)
+        self.assertNotIn("SESSION", capped.stdout)
+
+
+    def test_w02_summary_falls_back_to_stdout_without_an_outbox(self):
+        self._run("p0", "p1")
+        self._run("p0", "p2")
+        self.outbox = ""
+        self._age_clock()
+        clock = self._run("clock")
+        lines = [json.loads(x) for x in clock.stdout.splitlines() if x.startswith("{")]
+        self.assertEqual(lines[0]["p0_capped_pending"], {"count": 1, "ids": ["p2"]})
 
 
 if __name__ == "__main__":

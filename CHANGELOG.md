@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour` 0.2.2: pulse wrapper keeps `record.json` for the stage 2 session
+
+- `references/operations.md`, pulse adapter: the capped-P0 summary is still delivered before any exit. `record.json` is now removed only on NOOP (after the decision) and, on ACT, only after the stage 2 session, so the session reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The `EXIT` trap still cleans `$W` at the end.
+- Wrapper tests no longer depend on the caller's environment (`PULSE_PROMPT` is set by the test). New wrapper scenario w03 (ACT keeps the record for stage 2). `proactive_hour.py` unchanged.
+
+### Fixed — `proactive-hour` 0.2.2: capped-P0 summary delivered by the pulse wrapper
+
+- `references/operations.md`, pulse adapter: after every clock record and before any exit or the `EXIT` trap, the wrapper reads `p0_capped_pending` from `record.json`; if `count` > 0 it appends one JSON line to the operator's `PULSE_OUTBOX` (or prints it to stdout), even when the clock record is `NOOP`. Only then it removes `record.json` and decides ACT/NOOP. Documentation only: `proactive_hour.py` is unchanged.
+- `references/operations.md`: at activation, the operator logs the effective daily P0 cap (flag, else env, else default 1) and checks it against the private overlay.
+- `references/pulse-contract.md`: the script does not sum across pulses; the fleet P0 cap is enforced by the sum of the per-pulse caps in the private overlay and by cost control.
+- 2 new wrapper scenarios (w01, w02).
+
+### Added — `proactive-hour` 0.2.2: daily cap of P0 ACTs per pulse
+
+- `cadence` caps P0 ACTs per pulse in a rolling 24 h window: `--max-p0-per-day` (env `PROACTIVE_HOUR_MAX_P0_PER_DAY`), default 1 (most conservative); 0 disables P0 ACTs. A negative value is a usage error.
+- A P0 over the cap → `NOOP p0-daily-cap`: no session, no ACT recorded, id not added to the seen history. The check runs under the same state lock, after the event-id dedup, and also applies in the ≥ 95 % / unknown band.
+- The same P0 id counts once in the 24 h window: a repeat is `NOOP duplicate-event` even if it left the 50-id seen history.
+- Blocked P0s increment a pending counter in the state (`cadence.p0_capped`); the next clock record exposes `p0_capped_pending` (`count`, `ids`) for one summary to the orchestrator and resets it.
+- No automatic cap adjustment. `pulse-contract.md`: the sum of the per-pulse daily P0 caps must not exceed the fleet cap defined by cost control.
+- `SKILL.md` 0.2.1 history row: "(P0 bypasses the gap, but keeps id dedup and usage bands)".
+- 7 new cadence scenarios (124 in the suite). The script SHA changes; the pin moves only after review.
+
 ### Fixed — `proactive-hour` 0.2.1: pulse cadence hardening
 
 - `cadence` record (with `--inventory`) now applies the same weekly-usage bands as the gate, fail-closed (unknown usage = P0 only); a blocked record writes nothing, so the novelty stays pending.
