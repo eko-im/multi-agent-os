@@ -43,6 +43,9 @@ activation is the orchestrator's, after red-team CLEARED and the cost opinion.
 - **Intention**: close the gap to 100 % completeness and 100 % user value, one verified delivery at a time.
 - **DoR**: the instance has an owner, a target, a pinned world manifest and a written DoD source
   (acceptance criteria per item); missing any → report once, do not run.
+- **First step of a new instance**: verify and confirm the project's backlog source (where the
+  items and their acceptance criteria live, read-only) before the first pulse; an unconfirmed source
+  means the instance does not run.
 - **DoD**: every backlog item of the current scope is merged and verified against its acceptance
   criterion, CI green on the default branch, no open loose ends (orphan branches, stale PRs,
   unanswered review threads), and the user-value check recorded (what the user received, evidence).
