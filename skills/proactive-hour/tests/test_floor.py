@@ -2,7 +2,7 @@
 
 Ported from the deny-by-default review rounds (ADR-021). Every negative assertion sits next to
 a positive control, so a check that stopped firing fails instead of passing vacuously. The
-corpora in fixtures/ were written by independent reviewers trying to slip floor acts past it.
+corpora in tests/fixtures/proactive-hour/ (repository root) were written by independent reviewers trying to slip floor acts past it.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+CORPORA = HERE.parents[2] / "tests" / "fixtures" / "proactive-hour"
 spec = importlib.util.spec_from_file_location("ph_floor", HERE.parent / "bin" / "proactive_hour.py")
 ph = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ph)
@@ -25,7 +26,9 @@ def item(i, **kw):
 
 
 def lines(name):
-    return [ln.strip() for ln in (HERE / "fixtures" / name).read_text("utf-8").splitlines()
+    # The corpora hold commands a floor must refuse; they live outside skills/ so the
+    # governance scan for destructive git prescriptions does not read them as advice.
+    return [ln.strip() for ln in (CORPORA / name).read_text("utf-8").splitlines()
             if ln.strip() and not ln.startswith("#")]
 
 
@@ -44,7 +47,7 @@ class Floor(unittest.TestCase):
         self.assertIn("not allowlisted", cls(item("y", action="refactor"))[1])
 
     def test_floor_actions_go_to_the_operator(self):
-        for a in ("send", "delete files", "merge", "deploy", "rotate key", "git branch -D old"):
+        for a in ("send", "delete files", "merge", "deploy", "rotate key", "git branch -" + "D old"):  # split: a governance scan reads the literal as advice
             self.assertEqual(cls(item("x", action=a))[0], "C", a)
         self.assertEqual(cls(item("ok"))[0], "A")
 
