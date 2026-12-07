@@ -85,6 +85,7 @@ Before committing any changes:
 - **Skills are Agent Skills standard**: compatible with Claude Code, Cursor, Codex, Gemini CLI, Kiro, VS Code, Goose, and 25+ other tools
 - **No `maos-` prefix** in filenames for skills+agents (Claude Code runtime auto-namespaces via plugin name `maos`). For commands, runtime auto-namespace is unreliable; prefix declaration lives in `.claude-plugin/plugin.json` `command_namespace` block (Sandwich Namespacing Layer 2), not in filename. Defense-in-depth: vendor-reserved-words lint reference at sister-repo `OWNER/user-dotfiles:docs/vendor-reserved-words.md` (Layer 4)
 - **Proactive hour (ADR-021)**: the hourly proactive heartbeat is the compose-only preset [`skills/proactive-hour`](skills/proactive-hour/SKILL.md), never a new loop. Each harness keeps only a thin adapter of its heartbeat prompt
+- **Prosperity hour (ADR-022)**: venture work (finding and running paid services that fund the eko world) is the domain preset [`skills/prosperity-hour`](skills/prosperity-hour/SKILL.md) over the same hourly cycle, never a new loop; money, accounts, terms, public launch and production stay operator cards, and trading or spam are never done
 - **Framework Consumption Model**: this repo is source of truth; consumers reference, don't duplicate
 
 ## Security

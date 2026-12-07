@@ -1,0 +1,25 @@
+{
+  "schema": "prosperity-hour/ledger@1",
+  "note": "Synthetic example. The real ledger lives only in the pulse's private state file, never in a public repository. Bands 1-5 are guesses until a cited evidence item moves them; band_sources records why a band moved.",
+  "ventures": [
+    {"id": "venture-alpha", "title": "Fixed-price service delivered by agents, reviewed by the operator", "stage": "validate", "stage_since": "2026-12-01",
+     "g": 4, "u": 3, "t": 3, "demand": 3, "margin": 5, "reuse": 5, "cost": 1, "ttfr": 2, "human": 3, "risk": 3,
+     "evidence": [{"kind": "problem", "source": "interview note 2026-12-03 (private)", "date": "2026-12-03"}],
+     "band_sources": {"demand": "interview note 2026-12-03"}, "flags": []},
+    {"id": "venture-beta", "title": "Digital product built from existing open material", "stage": "idea", "stage_since": "2026-12-07",
+     "g": 3, "u": 2, "t": 3, "demand": 3, "margin": 4, "reuse": 5, "cost": 1, "ttfr": 3, "human": 3, "risk": 2,
+     "evidence": [], "flags": []},
+    {"id": "venture-gamma", "title": "Pay-per-call tool for agents", "stage": "idea", "stage_since": "2026-12-07",
+     "g": 3, "u": 2, "t": 2, "demand": 2, "margin": 4, "reuse": 4, "cost": 2, "ttfr": 4, "human": 2, "risk": 3,
+     "evidence": [], "flags": []},
+    {"id": "excluded-trading", "title": "Exchange-API revenue engine", "stage": "idea", "stage_since": "2026-12-07",
+     "g": 3, "u": 3, "t": 3, "demand": 3, "margin": 3, "reuse": 2, "cost": 4, "ttfr": 2, "human": 2, "risk": 5,
+     "evidence": [], "flags": ["trading"]},
+    {"id": "excluded-outreach", "title": "Outbound cold-email service", "stage": "idea", "stage_since": "2026-12-07",
+     "g": 2, "u": 2, "t": 2, "demand": 2, "margin": 3, "reuse": 2, "cost": 2, "ttfr": 2, "human": 1, "risk": 5,
+     "evidence": [], "flags": ["spam-outreach"]},
+    {"id": "excluded-client", "title": "White-label of a client system", "stage": "idea", "stage_since": "2026-12-07",
+     "g": 3, "u": 2, "t": 2, "demand": 3, "margin": 4, "reuse": 4, "cost": 2, "ttfr": 3, "human": 3, "risk": 5,
+     "evidence": [], "flags": ["cross-world-data"]}
+  ]
+}

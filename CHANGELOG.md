@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `prosperity-hour` 0.1.0: A Hora da Prosperidade, venture preset over the hourly cycle
+
+- New skill `skills/prosperity-hour/` (class 2, ADR-022): the domain preset for an hourly owner of the eko venture portfolio. It composes pulse core v1.3.0 / `proactive-hour` (cycle, rank, minds), `founder-playbook` (stage gates), `anima` and `agentic-tool-forge`, and reimplements none of them. Merging it arms nothing: the routine text in `references/routine-prompt.md` stays off until Emilson's own yes, a cost opinion and a monthly cap.
+- `bin/prosperity_hour.py` (stdlib, `python3 -I`, usage errors exit 2 with JSON): `rank` (invalid and duplicate rows out without aborting, class-X ventures out, kill rules on evidence kinds `problem`/`used-product`/`paying-user`, GUT ≥ 8, integer EV-proxy score on 1-5 bands, one build slot held by the oldest build venture, 3 research slots, `picks` and `bleeding`), `gate` (A/B/C/X closed vocabulary, never-roots → X, unknown → C, repository writes A/B only when private, on a feature branch, with no CI change and no Git deploy), `profile` (venture task → `proactive-hour minds` profile) and `floor` (operator's 16 traits always, 6 venture minds at high risk or on money and gate tasks, 3+1 focus kept, cap 33, optional catalog pin).
+- Private by default: the real ledger and candidates live in the pulse's private state, never in this public repository; `references/ledger.example.json` is synthetic. 32 unittest scenarios. Red-team rounds 1 (BLOCKED) and 2 (CLEARED-WITH-FIXES) and an independent review applied.
+
 ### Added — `proactive-hour` 0.1.0: A Hora da Pró-atividade, hourly proactive heartbeat preset
 
 - New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed (free only when the scheduler runs `inventory` before it opens a session). FULL sweeps run every 3 h and are forced when the last one is older than 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Merging it switches nothing on: activation needs the explicit order of Emilson (t443u) and a cost opinion.
