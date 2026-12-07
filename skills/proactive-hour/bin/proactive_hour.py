@@ -15,6 +15,10 @@ references/heartbeat-prompt.md); otherwise every hour still costs one session.
              all 7 groups), read from references/minds.md (the SSOT). A mind is a posture inside
              the same session, never an extra model call.
   matrix     Regenerate references/minds-matrix.md (a test fails when it drifts).
+  cadence    Pulse cadence gate and recorder (references/pulse-contract.md): weekly-usage band,
+             due check with no-op backoff (60 -> 120 -> 240 min after 3 no-ops in a row, back to
+             60 on the first novelty), FULL at most once per 24 h and only with novelty. Stored
+             under the `cadence` key of the same state file `inventory` writes (one state file).
 
 Safety: writing the world manifest means running code every hour, so `inventory` needs the
 manifest's SHA-256 (`--worlds-sha256`, fail-closed) and runs only allowlisted read-only
@@ -60,6 +64,12 @@ KINDS_OF_WORK = ("fix", "organize", "dedup", "harmonize", "sanitize", "improve",
 FULL_EVERY_HOURS = 3
 FULL_SLACK_SECONDS = 300  # a cron tick may fire a little early; the overdue test tolerates it
 MAX_PICKS = 3
+CADENCE_SCHEMA = "proactive-hour/cadence@1"
+CADENCE_BASE_MIN, CADENCE_MAX_MIN, CADENCE_NOOPS = 60, 240, 3
+CADENCE_DAYTIME_MIN = 120  # band >= 60%: clock ticks every 2 h, daytime only
+DAY_START_HOUR, DAY_END_HOUR = 8, 19
+FULL_GAP_HOURS = 24
+TRIGGERS = ("clock", "event", "p0")
 ENFORCE_EXEC_POLICY = True  # tests may switch it off in-process; the CLI cannot
 ALLOWED_EXECUTABLES = frozenset({"gh", "git", "acli", "ls", "stat"})  # read-only tools, bare names; no jq (it reads env and files)
 COMPASS_INTERPRETERS = frozenset({"python3", "python"})
@@ -427,7 +437,8 @@ def inventory(manifest: str, state_file: str | None, write: bool,
         write_state(state_file, {"state_hash": h,
                                  "last_full_at": now.isoformat(timespec="seconds") if mode == "FULL"
                                  else prev.get("last_full_at"), "fingerprints": {
-            w["id"]: f"{w['status']}\t{w['fingerprint']}" for w in worlds}, "item_keys": keys})
+            w["id"]: f"{w['status']}\t{w['fingerprint']}" for w in worlds}, "item_keys": keys}
+                    | ({"cadence": prev["cadence"]} if isinstance(prev.get("cadence"), dict) else {}))
     return doc
 
 
@@ -791,6 +802,99 @@ def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: flo
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
+# ── cadence (pulse contract: references/pulse-contract.md) ──────────────────
+def usage_band(usage_pct) -> str:
+    """Weekly-usage band. Unknown usage fails closed to the strictest band."""
+    if usage_pct is None:
+        return "p0-only"
+    if isinstance(usage_pct, bool) or not isinstance(usage_pct, (int, float)) or not 0 <= usage_pct <= 100:
+        raise UsageError("--usage-pct must be 0..100 or 'unknown'")
+    return ("p0-only" if usage_pct >= 95 else "events-and-p0" if usage_pct >= 80
+            else "daytime-2h" if usage_pct >= 60 else "normal")
+
+
+def _cad_state(prev: dict) -> dict:
+    c = prev.get("cadence") if isinstance(prev.get("cadence"), dict) else {}
+    interval = c.get("interval_min")
+    streak = c.get("noop_streak")
+    ok_int = isinstance(interval, int) and not isinstance(interval, bool) and \
+        CADENCE_BASE_MIN <= interval <= CADENCE_MAX_MIN
+    ok_str = isinstance(streak, int) and not isinstance(streak, bool) and 0 <= streak < CADENCE_NOOPS
+    return {"interval_min": interval if ok_int else CADENCE_BASE_MIN,
+            "noop_streak": streak if ok_str else 0,
+            "last_tick_at": c.get("last_tick_at"), "last_full_at": c.get("last_full_at"),
+            "last_hash": c.get("last_hash") if isinstance(c.get("last_hash"), str) else None}
+
+
+def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | None = None,
+            local_hour: int | None = None, write: bool = True, now: datetime | None = None,
+            access_failed: bool = False, kill_switch: str | None = None,
+            inventory_hash: str | None = None) -> dict:
+    """Gate (novelty and inventory_hash None: may this tick run?) or record (after `inventory`).
+
+    Novelty on record = an event or P0 trigger (the event is the new fact, even when only a
+    connector-only world saw it) OR an explicit novelty OR an inventory hash different from the
+    last hash cadence recorded. Comparing with cadence's own last hash (not `inventory.delta`)
+    keeps a change that was inventoried but never recorded (stop file, crash) novel next time."""
+    check_kill_switch(kill_switch)
+    if trigger not in TRIGGERS:
+        raise UsageError(f"--trigger must be one of {', '.join(TRIGGERS)}")
+    now = now or datetime.now(timezone.utc)
+    if local_hour is None:
+        local_hour = now.astimezone().hour
+    if isinstance(local_hour, bool) or not isinstance(local_hour, int) or not 0 <= local_hour <= 23:
+        raise UsageError("--local-hour must be 0..23")
+    band = usage_band(usage_pct)
+    prev = read_state(state_file)
+    st = _cad_state(prev)
+    doc = {"schema": CADENCE_SCHEMA, "generated_at": now.isoformat(timespec="seconds"),
+           "trigger": trigger, "band": band, "phase": "record" if (novelty is not None or inventory_hash is not None) else "gate"}
+    if access_failed:  # access or subscription failure is not quota: escalate, never degrade
+        return doc | {"decision": "ESCALATE", "reason": "access-failure-not-quota",
+                      "mode": "NONE", "max_subagents": 0} | st
+    recording = novelty is not None or inventory_hash is not None
+    if not recording:
+        effective = max(st["interval_min"], CADENCE_DAYTIME_MIN) if band == "daytime-2h" else st["interval_min"]
+        last = _parse_ts(st["last_tick_at"])
+        due = last is None or (now - last).total_seconds() >= effective * 60 - FULL_SLACK_SECONDS
+        if band == "p0-only" and trigger != "p0":
+            decision, reason = "SKIP", "band-p0-only"
+        elif band == "events-and-p0" and trigger == "clock":
+            decision, reason = "SKIP", "clock-suspended-by-band"
+        elif band == "daytime-2h" and trigger == "clock" and not DAY_START_HOUR <= local_hour < DAY_END_HOUR:
+            decision, reason = "SKIP", "outside-daytime-window"
+        elif trigger == "clock" and not due:
+            decision, reason = "SKIP", "not-due"
+        else:
+            decision, reason = "RUN", f"{trigger}-trigger"
+        return doc | {"decision": decision, "reason": reason, "effective_interval_min": effective,
+                      "mode": "NONE", "max_subagents": 0} | st
+    novel = (trigger in ("event", "p0") or novelty is True
+             or (inventory_hash is not None and inventory_hash != st["last_hash"]))
+    if inventory_hash is not None:
+        st["last_hash"] = inventory_hash
+    if novel:
+        last_full = _parse_ts(st["last_full_at"])
+        full = last_full is None or (now - last_full).total_seconds() >= FULL_GAP_HOURS * 3600  # no slack: hard cap
+        st |= {"interval_min": CADENCE_BASE_MIN, "noop_streak": 0}
+        if full:
+            st["last_full_at"] = now.isoformat(timespec="seconds")
+        decision, mode = "ACT", "FULL" if full else "LIGHT"
+        reason = f"{trigger}-trigger" if trigger in ("event", "p0") else "novelty"
+    else:
+        st["noop_streak"] += 1
+        reason = "no-novelty"
+        if st["noop_streak"] >= CADENCE_NOOPS:
+            st |= {"interval_min": min(st["interval_min"] * 2, CADENCE_MAX_MIN), "noop_streak": 0}
+            reason = "no-novelty-backoff"
+        decision, mode = "NOOP", "NONE"
+    st["last_tick_at"] = now.isoformat(timespec="seconds")
+    if state_file and write:
+        write_state(state_file, prev | {"cadence": st})
+    return doc | {"decision": decision, "reason": reason, "mode": mode,
+                  "max_subagents": 1 if mode == "FULL" else 0} | st
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="proactive_hour.py", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -815,6 +919,16 @@ def main(argv: list[str] | None = None) -> int:
     mx = sub.add_parser("matrix", help="print references/minds-matrix.md")
     mx.add_argument("--catalog", default=str(MINDS_FILE))
     mx.add_argument("--catalog-sha256", default=None, help="optional pin")
+    cd = sub.add_parser("cadence", help="pulse cadence gate (no --inventory) or recorder (with it)")
+    cd.add_argument("--state-file", required=True, help="the pulse's single state file (shared with inventory)")
+    cd.add_argument("--kill-switch-file", default=os.environ.get("PROACTIVE_HOUR_KILL_SWITCH_FILE"))
+    cd.add_argument("--trigger", required=True, choices=TRIGGERS)
+    cd.add_argument("--usage-pct", required=True, help="weekly usage 0..100, or 'unknown' (fails closed)")
+    cd.add_argument("--inventory", default=None, help="inventory JSON of this tick: records novelty")
+    cd.add_argument("--local-hour", type=int, required=True,
+                    help="operator's local hour 0..23 (the scheduler's zone may differ)")
+    cd.add_argument("--access-failed", action="store_true", help="access/subscription failure: escalate")
+    cd.add_argument("--no-write-state", action="store_true")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "inventory" and not (1 <= args.timeout <= MAX_TIMEOUT and args.full_every >= 1):
@@ -825,6 +939,28 @@ def main(argv: list[str] | None = None) -> int:
             out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout,
                             full_every=args.full_every, worlds_sha256=args.worlds_sha256,
                             kill_switch=args.kill_switch_file)
+        elif args.cmd == "cadence":
+            if not args.kill_switch_file:
+                raise UsageError("--kill-switch-file (or PROACTIVE_HOUR_KILL_SWITCH_FILE) is required")
+            if args.usage_pct == "unknown":
+                usage = None
+            else:
+                try:
+                    usage = float(args.usage_pct)
+                except ValueError:
+                    raise UsageError("--usage-pct must be 0..100 or 'unknown'") from None
+            inv_hash = None
+            if args.inventory:
+                try:
+                    inv_doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    raise UsageError("inventory unreadable") from None
+                inv_hash = inv_doc.get("state_hash") if isinstance(inv_doc, dict) else None
+                if not isinstance(inv_hash, str) or re.fullmatch(r"[0-9a-f]{64}", inv_hash) is None:
+                    raise UsageError("inventory must carry a sha256 'state_hash'")
+            out = cadence(args.state_file, args.trigger, usage, None, args.local_hour,
+                          not args.no_write_state, access_failed=args.access_failed,
+                          kill_switch=args.kill_switch_file, inventory_hash=inv_hash)
         elif args.cmd == "rank":
             try:
                 doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
@@ -843,7 +979,8 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(matrix_md(load_catalog(Path(args.catalog), args.catalog_sha256)))
             return 0
     except KillSwitch:
-        print(json.dumps({"schema": SCHEMA, "verdict": "STOP", "reason": "kill-switch file present"}))
+        print(json.dumps({"schema": CADENCE_SCHEMA if args.cmd == "cadence" else SCHEMA,
+                          "verdict": "STOP", "reason": "kill-switch file present"}))
         return 3
     except UsageError as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
