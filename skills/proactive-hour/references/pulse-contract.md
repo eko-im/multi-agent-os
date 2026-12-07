@@ -47,7 +47,7 @@ An instance (outside this repository) declares only its variations and never loo
 | Unknown usage | treated as ≥ 95 % (fails closed) |
 | Access or subscription failure | **not quota**: `--access-failed` → `ESCALATE` to the human owner; never degrade |
 | Bands on record | the record step applies the same bands as the gate (fail-closed); a blocked record writes nothing, so the novelty stays pending |
-| Event dedup | `--event-id` (opaque; stored through `safe_id`, last 50) → `NOOP duplicate-event`; an `event` trigger within `--min-act-gap-min` (default 60) of the last ACT → `NOOP min-act-gap-deferred`, kept as deferred and turned into ACT by the next clock or event record after the gap; P0 bypasses the gap, not the id dedup |
+| Event dedup | `--event-id` (opaque; stored through `safe_id`, last 50) → `NOOP duplicate-event`; an `event` trigger within `--min-act-gap-min` (default 60) of the last ACT → `NOOP min-act-gap-deferred`, kept as deferred and turned into ACT by the next clock or event record after the gap; P0 ignores the minimum gap between ACTs (it is urgent by definition), but stays subject to the event-id dedup and to the usage bands |
 | Concurrency | record and inventory serialize their state read-modify-write with an exclusive lock on `<state>.lock` |
 | Clock gate slack | 5 min, explicit (`CADENCE_GATE_SLACK_SECONDS = 300`): a fixed hourly schedule wakes a little early (probe time, jitter); the 24 h FULL cap has no slack |
 | `last_full_at` | missing → FULL allowed (first FULL); naive or unreadable → invalid, fail-closed to LIGHT |

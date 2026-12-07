@@ -1244,8 +1244,6 @@ def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | No
         if state_file and write:
             write_state(state_file, prev | {"cadence": st})
         return doc | {"decision": "NOOP", "reason": "min-act-gap-deferred", "mode": "NONE", "max_subagents": 0} | st
-    if eid is not None:
-        st["seen_event_ids"] = (st["seen_event_ids"] + [eid])[-MAX_SEEN_EVENT_IDS:]
     deferred = bool(st["deferred_events"]) or st["deferred_event_pending"]
     # A deferred event is picked up only once the minimum ACT gap has elapsed (P0 excepted),
     # so a clock tick let in by the gate slack cannot shorten the gap.
@@ -1262,8 +1260,12 @@ def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | No
         full = raw_full in (None, "") or (last_full is not None
                                           and (now - last_full).total_seconds() >= FULL_GAP_HOURS * 3600)
         st["last_act_at"] = now.isoformat(timespec="seconds")
-        st["seen_event_ids"] = (st["seen_event_ids"] + [e for e in st["deferred_events"]
-                                                        if e not in st["seen_event_ids"]])[-MAX_SEEN_EVENT_IDS:]
+        # Merge the deferred ids first and append the current id last, so the current id is never
+        # evicted by the bounded retention (thread 13).
+        merged = st["seen_event_ids"] + [e for e in st["deferred_events"] if e not in st["seen_event_ids"]]
+        if eid is not None:
+            merged = [e for e in merged if e != eid] + [eid]
+        st["seen_event_ids"] = merged[-MAX_SEEN_EVENT_IDS:]
         st |= {"interval_min": CADENCE_BASE_MIN, "noop_streak": 0,
                "deferred_events": [], "deferred_event_pending": False}
         if full:

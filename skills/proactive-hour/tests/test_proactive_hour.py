@@ -1049,5 +1049,37 @@ class Cadence(unittest.TestCase):
         self.assertEqual(st["deferred_events"], ["b"])
 
 
+    def test_c27_current_event_id_survives_50_deferred_ids(self):
+        h = "9" * 64
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash=h, event_id="first")
+        for i in range(55):  # more than MAX_SEEN_EVENT_IDS distinct events inside the gap
+            out = ph.cadence(self.state, "event", 10, None, 12, now=self._at(1 + i * 0.5), kill_switch=self.ks,
+                             inventory_hash=h, event_id=f"d{i}")
+            self.assertEqual(out["reason"], "min-act-gap-deferred")
+        cur = ph.cadence(self.state, "event", 10, None, 12, now=self._at(61), kill_switch=self.ks,
+                         inventory_hash=h, event_id="current")
+        self.assertEqual(cur["decision"], "ACT")
+        again = ph.cadence(self.state, "event", 10, None, 12, now=self._at(130), kill_switch=self.ks,
+                           inventory_hash=h, event_id="current")
+        self.assertEqual((again["decision"], again["reason"]), ("NOOP", "duplicate-event"))
+
+    def test_c28_p0_ignores_the_min_gap_but_obeys_id_dedup_and_usage_bands(self):
+        h = "a" * 64
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash=h, event_id="e1")
+        p0 = ph.cadence(self.state, "p0", 99, None, 12, now=self._at(5), kill_switch=self.ks,
+                        inventory_hash=h, event_id="p1")
+        dup = ph.cadence(self.state, "p0", 99, None, 12, now=self._at(6), kill_switch=self.ks,
+                         inventory_hash=h, event_id="p1")
+        unknown = ph.cadence(self.state, "p0", None, None, 12, now=self._at(7), kill_switch=self.ks,
+                             inventory_hash=h, event_id="p2")
+        ev = ph.cadence(self.state, "event", 99, None, 12, now=self._at(8), kill_switch=self.ks,
+                        inventory_hash=h, event_id="e2")
+        # P0 is urgent: it is not held by the gap, and at >= 95 % (or unknown) usage only P0 may ACT.
+        self.assertEqual((p0["decision"], dup["reason"], unknown["decision"], ev["reason"]),
+                         ("ACT", "duplicate-event", "ACT", "band-p0-only"))
+
+
 if __name__ == "__main__":
     unittest.main()
