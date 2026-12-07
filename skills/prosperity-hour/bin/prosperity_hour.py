@@ -68,7 +68,11 @@ X_ALIASES = ("trade", "gamble", "spam", "deceive", "impersonate", "buy-ads", "bo
 X_ROOTS = ("trad", "gambl", "casino", "lotter", "crypto", "wallet", "swap", "forex", "stock",
            "polymarket", "spam", "impersonat", "advice", "astroturf", "deceiv", "decept",
            "fake", "bribe", "wager", "poker", "bitcoin", "btc", "nft", "airdrop", "advertis",
-           "unsolicit", "client", "world")  # another world's or a client's data, in any words
+           "unsolicit")
+# Another world's or a client's data: an owner word next to a data word, in any order.
+DATA_OWNERS = ("client", "clients", "world", "worlds", "customer-of")
+DATA_WORDS = ("data", "contacts", "contact", "leads", "list", "lists", "code", "files", "records",
+              "emails", "customers", "users", "accounts")
 X_TOKENS = ("bet", "bets", "betting", "ads", "ad", "traffic", "cold", "mass", "bulk", "coin",
             "token-sale", "phishing")
 
@@ -304,7 +308,8 @@ def _never(k: str) -> bool:
     toks = [t for t in re.split(r"[-.]", k) if t]
     return (k in ACTION_CLASS and ACTION_CLASS[k] == "X") or any(
         t.startswith(X_ROOTS) or t in X_TOKENS for t in toks) or any(
-        x in k for x in X_TOKENS if "-" in x)
+        x in k for x in X_TOKENS if "-" in x) or (
+        any(t in DATA_OWNERS for t in toks) and any(t in DATA_WORDS for t in toks))
 
 
 def gate(kind: str, visibility: str = "unknown", branch: str = "unknown",

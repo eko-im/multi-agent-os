@@ -286,6 +286,8 @@ class Gate(unittest.TestCase):
         for k in ("client-data", "use-other-world-data", "clientData", "world_data-copy",
                   "cross-world-data", "import client contacts"):
             self.assertEqual(ph.gate(k, **SAFE)["class"], "X", k)
+        for k in ("worldwide launch", "client-side test", "world-tour"):  # no data word: card, not X
+            self.assertEqual(ph.gate(k, **SAFE)["class"], "C", k)
 
     def test_no_allowed_kind_is_accidentally_never(self):
         for k, cls in ph.ACTION_CLASS.items():
