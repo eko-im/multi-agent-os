@@ -728,9 +728,6 @@ class Guards(unittest.TestCase):
         self.assertNotIn("backlog#", minds)  # I2: no reference to a private tracker
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Cadence(unittest.TestCase):
     """Pulse cadence (references/pulse-contract.md): bands, no-op backoff, FULL <= 1 per 24 h."""
@@ -876,3 +873,7 @@ class Cadence(unittest.TestCase):
     def test_c15_full_cap_is_a_hard_24h(self):
         self._rec(True, minutes=0)
         self.assertEqual(self._rec(True, minutes=24 * 60 - 4)["mode"], "LIGHT")
+
+
+if __name__ == "__main__":
+    unittest.main()
