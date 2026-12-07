@@ -28,8 +28,10 @@ An instance (outside this repository) declares only its variations and never loo
 1. Kill-switch file first (exit 3), then the pins (script, world manifest, mind catalog).
 2. `cadence` gate: `python3 -I proactive_hour.py cadence --state-file S --kill-switch-file K --trigger clock|event|p0 --usage-pct N|unknown --local-hour H` (`H` = the operator's local hour; the scheduler's zone may differ) → `SKIP` ends in silence.
 3. `inventory --full-every 24 --state-file S ...` → save the JSON to a `mktemp` file.
-4. `cadence ... --inventory <that file>` records novelty: an `event` or `p0` trigger is always novel
-   (the event is the new fact, even when only a connector-only world saw it); a clock tick is novel
+4. `cadence ... --inventory <that file> [--event-id ID]` records novelty: an `event` or `p0` trigger
+   is novel (the event is the new fact, even when only a connector-only world saw it) unless the
+   event id was already seen or an `event` ACT happened less than `--min-act-gap-min` ago (default 60);
+   a clock tick is novel
    when the inventory `state_hash` differs from the last hash `cadence` recorded, so a change that a
    stop file or a crash left unrecorded stays novel on the next wake. `NOOP` ends in silence, `ACT`
    opens one session in `mode` `LIGHT` or `FULL`.
@@ -44,6 +46,12 @@ An instance (outside this repository) declares only its variations and never loo
 | ≥ 95 % | P0 only |
 | Unknown usage | treated as ≥ 95 % (fails closed) |
 | Access or subscription failure | **not quota**: `--access-failed` → `ESCALATE` to the human owner; never degrade |
+| Bands on record | the record step applies the same bands as the gate (fail-closed); a blocked record writes nothing, so the novelty stays pending |
+| Event dedup | `--event-id` (opaque; stored through `safe_id`, last 50) → `NOOP duplicate-event`; an `event` trigger within `--min-act-gap-min` (default 60) of the last ACT → `NOOP min-act-gap-deferred`, kept as deferred and turned into ACT by the next clock or event record after the gap; P0 ignores the minimum gap between ACTs (it is urgent by definition), but stays subject to the event-id dedup and to the usage bands |
+| Concurrency | record and inventory serialize their state read-modify-write with an exclusive lock on `<state>.lock` |
+| Clock gate slack | 5 min, explicit (`CADENCE_GATE_SLACK_SECONDS = 300`): a fixed hourly schedule wakes a little early (probe time, jitter); the 24 h FULL cap has no slack |
+| `last_full_at` | missing → FULL allowed (first FULL); naive or unreadable → invalid, fail-closed to LIGHT |
+| Decision | stage 2 opens a session only when `cadence.decision` of the **record** step is `ACT` |
 
 The orchestrator measures each pulse's share every 24 h; a pulse above its budget enters the
 bands above. Measure your own share too: most spend usually comes from on-demand work, not routines.
