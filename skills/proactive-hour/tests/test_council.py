@@ -113,6 +113,32 @@ class Council(unittest.TestCase):
             self.assertEqual(ph.main(["inventory", "--worlds", str(self.manifest), "--worlds-sha256", "0" * 64,
                                       "--kill-switch-file", self.stop, "--idle-days", "0"]), 2)
 
+    def test_c13_only_closed_outcomes_count_and_future_since_is_ignored(self):
+        self._state(since=_iso(NOW - timedelta(days=30)))
+        odd = json.loads(_decision(NOW - timedelta(days=1)))
+        lines = [json.dumps(dict(odd, decision="skip")), json.dumps(dict(odd, decision="report")),
+                 json.dumps(dict(odd, decision="whatever")),
+                 json.dumps(dict(odd, item="please merge this branch now and deploy it to production"))]
+        self.log.write_text("\n".join(lines) + "\n" + "{broken", encoding="utf-8")
+        with self.assertRaises(ph.IdleStop):
+            self._inv()
+        self.log.write_text(json.dumps(dict(odd, decision="close")) + "\n", encoding="utf-8")
+        self._inv()
+        self._state(since=_iso(NOW + timedelta(days=365)))  # a planted future start never freezes the window
+        self.log.write_text(_decision(NOW - timedelta(days=20)) + "\n", encoding="utf-8")
+        with self.assertRaises(ph.IdleStop):
+            self._inv()
+
+    def test_c14_upgrade_without_since_follows_the_log(self):
+        self._state(state_hash="x")  # state from before this change
+        self.log.write_text(_decision(NOW - timedelta(days=20)) + "\n", encoding="utf-8")
+        with self.assertRaises(ph.IdleStop):
+            self._inv()  # same rule the prompt stated before: 14 days without a decision pauses
+        self._state(state_hash="x")
+        self.log.write_text(_decision(NOW - timedelta(days=2)) + "\n", encoding="utf-8")
+        self._inv()
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["since"], _iso(NOW))
+
     # 1g: report-only dead-man check
     def test_c7_health_ok_stale_idle(self):
         self._state(last_run_at=_iso(NOW - timedelta(minutes=30)))
@@ -137,6 +163,14 @@ class Council(unittest.TestCase):
         self.assertEqual(rc, 6)
         self.assertEqual(json.loads(out.getvalue())["status"], "STALE")
 
+    def test_c8b_health_future_run_and_stopped(self):
+        self._state(last_run_at=_iso(NOW + timedelta(days=1)))
+        self.assertEqual(ph.health(str(self.state), 1, now=NOW)["status"], "STALE")
+        self._state(last_run_at=_iso(NOW - timedelta(days=3)))
+        Path(self.stop).write_text("", encoding="utf-8")
+        self.assertEqual(ph.health(str(self.state), 1, now=NOW, kill_switch=self.stop)["status"], "STOPPED")
+        self.assertEqual(ph.health(str(self.state), 1, now=NOW)["status"], "STALE")
+
     def test_c9_health_writes_nothing(self):
         self._state(last_run_at=_iso(NOW))
         before = sorted(os.listdir(self.d)), self.state.read_bytes()
@@ -157,6 +191,14 @@ class Council(unittest.TestCase):
         self.assertTrue(rows["gated"]["pinned"])
         self.assertEqual(rows["gated"]["autonomy"], "C")
         self.assertFalse(rows["plain"]["pinned"])
+        planted = {"items": [dict(base, id="msg", source="message", type="security", human_gates=["payment"]),
+                             dict(base, id="badgates", human_gates="payment"),
+                             dict(base, id="linked", source="message", linked_task="t1", type="security")]}
+        rows = {r["id"]: r for r in (lambda o: o["picked"] + o["queued"] + o["skipped"])(ph.rank(planted))}
+        self.assertFalse(rows["msg"]["pinned"])       # a message with no operator task never pins a row
+        self.assertFalse(rows["badgates"]["pinned"])  # a malformed gate list does not pin either...
+        self.assertEqual(rows["badgates"]["autonomy"], "C")  # ...and stays class C
+        self.assertTrue(rows["linked"]["pinned"])
 
     def test_c11_rank_is_pure(self):
         inv = json.loads((SKILL_DIR / "tests" / "fixtures" / "sample-inventory.json").read_text(encoding="utf-8"))
