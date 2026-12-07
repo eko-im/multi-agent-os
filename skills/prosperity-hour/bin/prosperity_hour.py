@@ -244,14 +244,16 @@ def rank(ledger: dict, today: date) -> dict:
         if c["stage"] != "closed":
             valid.append((vid, r, c))
     for vid, r, c in valid:
+        over_cap = r.get("spend_over_cap", False) is not False  # only absent or false is under cap
+        if over_cap:
+            out["bleeding"].append({"id": vid, "reason": "spend-over-cap"})
         if c["flags"]:
             known = sorted(f for f in c["flags"] if f in EXCLUDED_FLAGS)
             unknown = ["unknown-flag"] if any(f not in EXCLUDED_FLAGS for f in c["flags"]) else []
             out["excluded"].append({"id": vid, "reasons": known + unknown})
             out["close_proposals"].append({"id": vid, "reason": "excluded"})
             continue
-        if r.get("spend_over_cap", False) is not False:  # only absent or false is under cap
-            out["bleeding"].append({"id": vid, "reason": "spend-over-cap"})
+        if over_cap:
             out["close_proposals"].append({"id": vid, "reason": "spend-over-cap"})
             continue
         stage, w, ev = c["stage"], c["weeks"], c["evidence"]
@@ -422,6 +424,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "profile":
             out = profile(args.task, args.risk)
         else:
+            if args.catalog_sha256 is not None and not args.catalog:
+                raise UsageError("--catalog-sha256 requires --catalog")
             names = None
             if args.catalog:
                 with open(args.catalog, "rb") as fh:

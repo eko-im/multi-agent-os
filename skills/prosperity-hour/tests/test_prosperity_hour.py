@@ -76,6 +76,27 @@ class Rank(TmpCase):
             out = ph.rank({"ventures": [row("va", flags=[f])]}, TODAY)
             self.assertEqual(out["ranked"], [], f)
 
+    def test_excluded_over_cap_ventures_keep_spend_alert(self):
+        for flags in (["trading"], ["shiny"]):
+            for spend in (True, "true", 1, None):
+                with self.subTest(flags=flags, spend=spend):
+                    out = ph.rank({"ventures": [row("excluded", flags=flags,
+                                                     spend_over_cap=spend)]}, TODAY)
+                    self.assertEqual(out["picks"], [])
+                    self.assertEqual(out["excluded"][0]["id"], "excluded")
+                    self.assertEqual(out["close_proposals"],
+                                     [{"id": "excluded", "reason": "excluded"}])
+                    self.assertIn({"id": "excluded", "reason": "spend-over-cap"}, out["bleeding"])
+
+    def test_excluded_under_cap_ventures_do_not_raise_spend_alert(self):
+        for fields in ({}, {"spend_over_cap": False}):
+            with self.subTest(fields=fields):
+                out = ph.rank({"ventures": [row("excluded", flags=["trading"], **fields)]}, TODAY)
+                self.assertEqual(out["picks"], [])
+                self.assertEqual(out["bleeding"], [])
+                self.assertEqual(out["close_proposals"],
+                                 [{"id": "excluded", "reason": "excluded"}])
+
     def test_kill_rules_need_well_formed_evidence(self):
         led = {"ventures": [
             row("v-old", stage="validate", since="2026-11-01"),
@@ -364,6 +385,15 @@ class Minds(TmpCase):
         code, _, err = run(["floor", "--catalog", path], stdin=json.dumps({"minds": []}))
         self.assertEqual(code, 2)
         self.assertIn("catalog lacks", err)
+
+    def test_floor_cli_rejects_catalog_pin_without_catalog(self):
+        for pin in ("0" * 64, ""):
+            with self.subTest(pin=pin):
+                code, out, err = run(["floor", "--catalog-sha256", pin],
+                                     stdin=json.dumps({"minds": []}))
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("--catalog-sha256 requires --catalog", json.loads(err)["error"])
 
 
 if __name__ == "__main__":
