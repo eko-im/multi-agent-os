@@ -68,7 +68,7 @@ X_ALIASES = ("trade", "gamble", "spam", "deceive", "impersonate", "buy-ads", "bo
 X_ROOTS = ("trad", "gambl", "casino", "lotter", "crypto", "wallet", "swap", "forex", "stock",
            "polymarket", "spam", "impersonat", "advice", "astroturf", "deceiv", "decept",
            "fake", "bribe", "wager", "poker", "bitcoin", "btc", "nft", "airdrop", "advertis",
-           "unsolicit")
+           "unsolicit", "client", "world")  # another world's or a client's data, in any words
 X_TOKENS = ("bet", "bets", "betting", "ads", "ad", "traffic", "cold", "mass", "bulk", "coin",
             "token-sale", "phishing")
 
