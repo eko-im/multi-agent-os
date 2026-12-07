@@ -1073,12 +1073,101 @@ class Cadence(unittest.TestCase):
         dup = ph.cadence(self.state, "p0", 99, None, 12, now=self._at(6), kill_switch=self.ks,
                          inventory_hash=h, event_id="p1")
         unknown = ph.cadence(self.state, "p0", None, None, 12, now=self._at(7), kill_switch=self.ks,
-                             inventory_hash=h, event_id="p2")
+                             inventory_hash=h, event_id="p2", max_p0_per_day=2)  # daily P0 cap tested in c29+
         ev = ph.cadence(self.state, "event", 99, None, 12, now=self._at(8), kill_switch=self.ks,
                         inventory_hash=h, event_id="e2")
         # P0 is urgent: it is not held by the gap, and at >= 95 % (or unknown) usage only P0 may ACT.
         self.assertEqual((p0["decision"], dup["reason"], unknown["decision"], ev["reason"]),
                          ("ACT", "duplicate-event", "ACT", "band-p0-only"))
+
+    def _p0(self, minutes, eid=None, usage=10, cap=None):
+        kw = {} if cap is None else {"max_p0_per_day": cap}
+        return ph.cadence(self.state, "p0", usage, None, 12, now=self._at(minutes), kill_switch=self.ks,
+                          inventory_hash="a" * 64, event_id=eid, **kw)
+
+    def _clock_rec(self, minutes):
+        return ph.cadence(self.state, "clock", 10, None, 12, now=self._at(minutes), kill_switch=self.ks,
+                          inventory_hash="a" * 64)
+
+    def test_c29_default_p0_daily_cap_is_one_and_second_p0_is_noop(self):
+        self.assertEqual(ph.MAX_P0_PER_DAY_DEFAULT, 1)
+        first = self._p0(0, "p1")
+        second = self._p0(10, "p2")
+        self.assertEqual(first["decision"], "ACT")
+        self.assertEqual((second["decision"], second["reason"], second["mode"], second["max_subagents"]),
+                         ("NOOP", "p0-daily-cap", "NONE", 0))
+        st = json.loads(Path(self.state).read_text())["cadence"]
+        self.assertEqual(len(st["p0_acts"]), 1)  # the capped P0 records no ACT
+        self.assertNotIn("p2", st["seen_event_ids"])
+
+    def test_c30_p0_acts_again_after_the_rolling_24h_window(self):
+        self._p0(0, "p1")
+        inside = self._p0(23 * 60 + 59, "p2")
+        after = self._p0(24 * 60, "p3")
+        self.assertEqual((inside["decision"], inside["reason"]), ("NOOP", "p0-daily-cap"))
+        self.assertEqual(after["decision"], "ACT")
+
+    def test_c31_p0_cap_applies_in_the_p0_only_band(self):
+        self._p0(0, "p1", usage=99)
+        capped = self._p0(5, "p2", usage=99)
+        unknown = self._p0(6, "p3", usage=None)
+        self.assertEqual((capped["reason"], unknown["reason"]), ("p0-daily-cap", "p0-daily-cap"))
+
+    def test_c32_same_p0_id_counts_once_in_the_24h_window(self):
+        self._p0(0, "p1")
+        # Evict p1 from the bounded seen history: the 24 h P0 window still dedups it.
+        data = json.loads(Path(self.state).read_text())
+        data["cadence"]["seen_event_ids"] = [f"x{i}" for i in range(ph.MAX_SEEN_EVENT_IDS)]
+        Path(self.state).write_text(json.dumps(data))
+        dup = self._p0(30, "p1", cap=3)
+        self.assertEqual((dup["decision"], dup["reason"]), ("NOOP", "duplicate-event"))
+        st = json.loads(Path(self.state).read_text())["cadence"]
+        self.assertEqual(len(st["p0_acts"]), 1)
+
+    def test_c33_capped_p0s_are_exposed_once_on_the_next_clock_record(self):
+        self._p0(0, "p1")
+        for m, eid in ((5, "p2"), (6, "p2"), (7, "p3")):
+            out = self._p0(m, eid)
+            self.assertEqual(out["reason"], "p0-daily-cap")
+        gate = self._gate("clock", 10)  # the gate never exposes nor clears the pending summary
+        self.assertNotIn("p0_capped_pending", gate)
+        clock = self._clock_rec(60)
+        self.assertEqual(clock["p0_capped_pending"], {"count": 2, "ids": ["p2", "p3"]})
+        again = self._clock_rec(120)
+        self.assertEqual(again["p0_capped_pending"], {"count": 0, "ids": []})
+
+    def _cli(self, eid, extra=(), env_extra=None):
+        inv = Path(self.d) / "inv.json"
+        inv.write_text(json.dumps({"state_hash": "a" * 64}))
+        env = {k: v for k, v in os.environ.items() if k != "PROACTIVE_HOUR_MAX_P0_PER_DAY"} | (env_extra or {})
+        buf = io.StringIO()
+        old = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        try:
+            with redirect_stdout(buf):
+                rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
+                              "--trigger", "p0", "--usage-pct", "10", "--local-hour", "12",
+                              "--inventory", str(inv), "--event-id", eid] + list(extra))
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        return rc, json.loads(buf.getvalue())
+
+    def test_c34_cli_flag_and_env_set_the_p0_cap(self):
+        rc, a = self._cli("p1")
+        rc, b = self._cli("p2")
+        self.assertEqual((a["decision"], b["reason"]), ("ACT", "p0-daily-cap"))
+        rc, c = self._cli("p3", ["--max-p0-per-day", "3"])
+        self.assertEqual(c["decision"], "ACT")
+        rc, d = self._cli("p4", env_extra={"PROACTIVE_HOUR_MAX_P0_PER_DAY": "4"})
+        self.assertEqual(d["decision"], "ACT")
+        rc, e = self._cli("p5", env_extra={"PROACTIVE_HOUR_MAX_P0_PER_DAY": "3"})
+        self.assertEqual(e["reason"], "p0-daily-cap")
+
+    def test_c35_negative_p0_cap_is_a_usage_error(self):
+        with self.assertRaises(ph.UsageError):
+            self._p0(0, "p1", cap=-1)
 
 
 if __name__ == "__main__":

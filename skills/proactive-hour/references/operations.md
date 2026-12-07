@@ -82,7 +82,10 @@ WORK_DIR="$W" run-model-session "$PULSE_PROMPT"           # stage 2
 ```
 
 `TRIGGER` is `clock`, `event` or `p0`; `USAGE_PCT` comes from the orchestrator's usage reading
-(`unknown` fails closed to P0 only). One state file per pulse instance.
+(`unknown` fails closed to P0 only). One state file per pulse instance. The wrapper may pass the daily P0 cap of its pulse with
+`--max-p0-per-day N` or env `PROACTIVE_HOUR_MAX_P0_PER_DAY` (default 1) on both `cadence` calls; a P0
+over the cap is `NOOP p0-daily-cap` (no session), and the next clock record returns `p0_capped_pending`
+(`count`, `ids`) for one summary to the orchestrator. See `pulse-contract.md`.
 
 ## Routing a hashed handle
 
