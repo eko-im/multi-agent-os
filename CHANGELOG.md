@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — repository moved to the `eko-im` organization
+
+- The repository moved from `ekson73/multi-agent-os` to `eko-im/multi-agent-os` on 2026-12-06 (old URLs redirect). Operational locators now name `eko-im`: install commands, `plugin.json`/`package.json` repository URLs, the `packaging/opencode-maos` files, README/SECURITY, skill docs (including `skills/ttl-policy/SKILL.md`), PROV headers, the `res-guard.service` Documentation link and the `protocols/*.md` CANONICAL headers. Historical records, PR links and the `maos-mcp-hub` stored identity (`_OWN_REPO`) are unchanged; the hub identity needs its own migration. Refs eko-im/eko-backlog#368.
+
 ### Added — pulse family: `project-push-pulse`, `prosperity-pulse` 0.1.0 and the `self-evolution-pulse` mode
 
 - Event-first pulses, one owner per front: `skills/project-push-pulse/` ("A Hora da Entrega", one parameterized skill instantiated per project; woken by GitHub push, PR, issue and CI events), `skills/prosperity-pulse/` ("A Hora da Prosperidade"; woken by opportunity, metric or feedback signals; its DoD is a ready package — value thesis, prototype, unpublished landing page, proposed price — handed to the human owner, and it stops at the last reversible step: no charging, contracting, announcing or publishing on their behalf) and `skills/virtuous-spiral/references/self-evolution-pulse.md` ("A Hora da Autoevolução", a mode of `virtuous-spiral` §9 woken by "delivery completed"; `virtuous-spiral` 0.5.0, floor hash unchanged). No soul-names. The `-pulse` suffix names the family and is not derived from the `pulse` skill; each pulse composes it.
