@@ -939,7 +939,7 @@ def _cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | No
     act_recent = last_act is None or (now - last_act).total_seconds() < min_act_gap_min * 60
     if trigger == "event" and st["last_act_at"] not in (None, "") and act_recent:  # invalid = recent
         # Deferred, not dropped: the next clock or event record after the gap turns it into ACT.
-        if eid is not None:
+        if eid is not None and eid not in st["deferred_events"]:  # a retry takes no second slot
             st["deferred_events"] = (st["deferred_events"] + [eid])[-MAX_SEEN_EVENT_IDS:]
         else:
             st["deferred_event_pending"] = True

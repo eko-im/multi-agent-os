@@ -1009,5 +1009,15 @@ class Cadence(unittest.TestCase):
         Path(self.state + ".lock").unlink(missing_ok=True)
 
 
+    def test_c26_retries_of_a_deferred_event_take_one_slot(self):
+        ph.cadence(self.state, "event", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash="8" * 64, event_id="a")
+        for m in (5, 10, 15, 20):
+            ph.cadence(self.state, "event", 10, None, 12, now=self._at(m), kill_switch=self.ks,
+                       inventory_hash="8" * 64, event_id="b")
+        st = json.loads(Path(self.state).read_text(encoding="utf-8"))["cadence"]
+        self.assertEqual(st["deferred_events"], ["b"])
+
+
 if __name__ == "__main__":
     unittest.main()
