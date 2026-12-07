@@ -822,13 +822,20 @@ def _cad_state(prev: dict) -> dict:
     ok_str = isinstance(streak, int) and not isinstance(streak, bool) and 0 <= streak < CADENCE_NOOPS
     return {"interval_min": interval if ok_int else CADENCE_BASE_MIN,
             "noop_streak": streak if ok_str else 0,
-            "last_tick_at": c.get("last_tick_at"), "last_full_at": c.get("last_full_at")}
+            "last_tick_at": c.get("last_tick_at"), "last_full_at": c.get("last_full_at"),
+            "last_hash": c.get("last_hash") if isinstance(c.get("last_hash"), str) else None}
 
 
 def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | None = None,
             local_hour: int | None = None, write: bool = True, now: datetime | None = None,
-            access_failed: bool = False, kill_switch: str | None = None) -> dict:
-    """Gate (novelty None: may this tick run?) or record (novelty True/False after `inventory`)."""
+            access_failed: bool = False, kill_switch: str | None = None,
+            inventory_hash: str | None = None) -> dict:
+    """Gate (novelty and inventory_hash None: may this tick run?) or record (after `inventory`).
+
+    Novelty on record = an event or P0 trigger (the event is the new fact, even when only a
+    connector-only world saw it) OR an explicit novelty OR an inventory hash different from the
+    last hash cadence recorded. Comparing with cadence's own last hash (not `inventory.delta`)
+    keeps a change that was inventoried but never recorded (stop file, crash) novel next time."""
     check_kill_switch(kill_switch)
     if trigger not in TRIGGERS:
         raise UsageError(f"--trigger must be one of {', '.join(TRIGGERS)}")
@@ -841,11 +848,12 @@ def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | Non
     prev = read_state(state_file)
     st = _cad_state(prev)
     doc = {"schema": CADENCE_SCHEMA, "generated_at": now.isoformat(timespec="seconds"),
-           "trigger": trigger, "band": band, "phase": "gate" if novelty is None else "record"}
+           "trigger": trigger, "band": band, "phase": "record" if (novelty is not None or inventory_hash is not None) else "gate"}
     if access_failed:  # access or subscription failure is not quota: escalate, never degrade
         return doc | {"decision": "ESCALATE", "reason": "access-failure-not-quota",
                       "mode": "NONE", "max_subagents": 0} | st
-    if novelty is None:
+    recording = novelty is not None or inventory_hash is not None
+    if not recording:
         effective = max(st["interval_min"], CADENCE_DAYTIME_MIN) if band == "daytime-2h" else st["interval_min"]
         last = _parse_ts(st["last_tick_at"])
         due = last is None or (now - last).total_seconds() >= effective * 60 - FULL_SLACK_SECONDS
@@ -861,13 +869,18 @@ def cadence(state_file: str | None, trigger: str, usage_pct, novelty: bool | Non
             decision, reason = "RUN", f"{trigger}-trigger"
         return doc | {"decision": decision, "reason": reason, "effective_interval_min": effective,
                       "mode": "NONE", "max_subagents": 0} | st
-    if novelty:
+    novel = (trigger in ("event", "p0") or novelty is True
+             or (inventory_hash is not None and inventory_hash != st["last_hash"]))
+    if inventory_hash is not None:
+        st["last_hash"] = inventory_hash
+    if novel:
         last_full = _parse_ts(st["last_full_at"])
-        full = last_full is None or (now - last_full).total_seconds() >= FULL_GAP_HOURS * 3600 - FULL_SLACK_SECONDS
+        full = last_full is None or (now - last_full).total_seconds() >= FULL_GAP_HOURS * 3600  # no slack: hard cap
         st |= {"interval_min": CADENCE_BASE_MIN, "noop_streak": 0}
         if full:
             st["last_full_at"] = now.isoformat(timespec="seconds")
-        decision, reason, mode = "ACT", "novelty", "FULL" if full else "LIGHT"
+        decision, mode = "ACT", "FULL" if full else "LIGHT"
+        reason = f"{trigger}-trigger" if trigger in ("event", "p0") else "novelty"
     else:
         st["noop_streak"] += 1
         reason = "no-novelty"
@@ -911,8 +924,9 @@ def main(argv: list[str] | None = None) -> int:
     cd.add_argument("--kill-switch-file", default=os.environ.get("PROACTIVE_HOUR_KILL_SWITCH_FILE"))
     cd.add_argument("--trigger", required=True, choices=TRIGGERS)
     cd.add_argument("--usage-pct", required=True, help="weekly usage 0..100, or 'unknown' (fails closed)")
-    cd.add_argument("--inventory", default=None, help="inventory JSON of this tick: records novelty = delta")
-    cd.add_argument("--local-hour", type=int, default=None, help="operator's local hour 0..23")
+    cd.add_argument("--inventory", default=None, help="inventory JSON of this tick: records novelty")
+    cd.add_argument("--local-hour", type=int, required=True,
+                    help="operator's local hour 0..23 (the scheduler's zone may differ)")
     cd.add_argument("--access-failed", action="store_true", help="access/subscription failure: escalate")
     cd.add_argument("--no-write-state", action="store_true")
     args = ap.parse_args(argv)
@@ -935,18 +949,18 @@ def main(argv: list[str] | None = None) -> int:
                     usage = float(args.usage_pct)
                 except ValueError:
                     raise UsageError("--usage-pct must be 0..100 or 'unknown'") from None
-            novelty = None
+            inv_hash = None
             if args.inventory:
                 try:
                     inv_doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     raise UsageError("inventory unreadable") from None
-                if not isinstance(inv_doc, dict) or not isinstance(inv_doc.get("delta"), bool):
-                    raise UsageError("inventory must carry a boolean 'delta'")
-                novelty = inv_doc["delta"]
-            out = cadence(args.state_file, args.trigger, usage, novelty, args.local_hour,
+                inv_hash = inv_doc.get("state_hash") if isinstance(inv_doc, dict) else None
+                if not isinstance(inv_hash, str) or re.fullmatch(r"[0-9a-f]{64}", inv_hash) is None:
+                    raise UsageError("inventory must carry a sha256 'state_hash'")
+            out = cadence(args.state_file, args.trigger, usage, None, args.local_hour,
                           not args.no_write_state, access_failed=args.access_failed,
-                          kill_switch=args.kill_switch_file)
+                          kill_switch=args.kill_switch_file, inventory_hash=inv_hash)
         elif args.cmd == "rank":
             try:
                 doc = json.loads(Path(args.inventory).read_text(encoding="utf-8"))

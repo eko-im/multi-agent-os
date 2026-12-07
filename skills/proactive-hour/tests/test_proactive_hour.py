@@ -816,7 +816,7 @@ class Cadence(unittest.TestCase):
             self._gate("p0")
         with redirect_stdout(io.StringIO()) as out:
             rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
-                          "--trigger", "p0", "--usage-pct", "1"])
+                          "--trigger", "p0", "--usage-pct", "1", "--local-hour", "12"])
         self.assertEqual(rc, 3)
         self.assertIn("STOP", out.getvalue())
 
@@ -838,15 +838,41 @@ class Cadence(unittest.TestCase):
 
     def test_c12_cli_records_novelty_from_the_inventory_delta(self):
         inv = Path(self.d) / "inv.json"
-        inv.write_text(json.dumps({"delta": True}), encoding="utf-8")
+        inv.write_text(json.dumps({"delta": True, "state_hash": "a" * 64}), encoding="utf-8")
         with redirect_stdout(io.StringIO()) as out:
             rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
-                          "--trigger", "event", "--usage-pct", "10", "--inventory", str(inv),
+                          "--trigger", "clock", "--usage-pct", "10", "--inventory", str(inv),
                           "--local-hour", "10"])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out.getvalue())["decision"], "ACT")
-        inv.write_text(json.dumps({"delta": "yes"}), encoding="utf-8")
+        inv.write_text(json.dumps({"delta": True, "state_hash": "not-a-hash"}), encoding="utf-8")
         with redirect_stderr(io.StringIO()):
             rc = ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
-                          "--trigger", "event", "--usage-pct", "10", "--inventory", str(inv)])
+                          "--trigger", "event", "--usage-pct", "10", "--inventory", str(inv),
+                          "--local-hour", "10"])
         self.assertEqual(rc, 2)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            ph.main(["cadence", "--state-file", self.state, "--kill-switch-file", self.ks,
+                     "--trigger", "clock", "--usage-pct", "10"])  # --local-hour is required
+
+    def test_c13_event_or_p0_trigger_is_novelty_even_with_an_unchanged_hash(self):
+        h = "b" * 64
+        ph.cadence(self.state, "clock", 10, None, 12, now=self._at(0), kill_switch=self.ks, inventory_hash=h)
+        same = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(60), kill_switch=self.ks,
+                          inventory_hash=h)
+        event = ph.cadence(self.state, "event", 10, None, 12, now=self._at(70), kill_switch=self.ks,
+                           inventory_hash=h)
+        self.assertEqual((same["decision"], event["decision"], event["reason"]),
+                         ("NOOP", "ACT", "event-trigger"))
+
+    def test_c14_an_inventoried_but_unrecorded_change_stays_novel(self):
+        ph.cadence(self.state, "clock", 10, None, 12, now=self._at(0), kill_switch=self.ks,
+                   inventory_hash="c" * 64)
+        # inventory saw "d"*64 but a stop file prevented the record; the next tick sees it again
+        out = ph.cadence(self.state, "clock", 10, None, 12, now=self._at(60), kill_switch=self.ks,
+                         inventory_hash="d" * 64)
+        self.assertEqual(out["decision"], "ACT")
+
+    def test_c15_full_cap_is_a_hard_24h(self):
+        self._rec(True, minutes=0)
+        self.assertEqual(self._rec(True, minutes=24 * 60 - 4)["mode"], "LIGHT")

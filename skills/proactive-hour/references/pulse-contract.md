@@ -26,10 +26,13 @@ An instance (outside this repository) declares only its variations and never loo
 ## Stage 1: before any model session (no model call)
 
 1. Kill-switch file first (exit 3), then the pins (script, world manifest, mind catalog).
-2. `cadence` gate: `python3 -I proactive_hour.py cadence --state-file S --kill-switch-file K --trigger clock|event|p0 --usage-pct N|unknown` → `SKIP` ends in silence.
+2. `cadence` gate: `python3 -I proactive_hour.py cadence --state-file S --kill-switch-file K --trigger clock|event|p0 --usage-pct N|unknown --local-hour H` (`H` = the operator's local hour; the scheduler's zone may differ) → `SKIP` ends in silence.
 3. `inventory --full-every 24 --state-file S ...` → save the JSON to a `mktemp` file.
-4. `cadence ... --inventory <that file>` records novelty (= `delta`): `NOOP` ends in silence,
-   `ACT` opens one session in `mode` `LIGHT` or `FULL`.
+4. `cadence ... --inventory <that file>` records novelty: an `event` or `p0` trigger is always novel
+   (the event is the new fact, even when only a connector-only world saw it); a clock tick is novel
+   when the inventory `state_hash` differs from the last hash `cadence` recorded, so a change that a
+   stop file or a crash left unrecorded stays novel on the next wake. `NOOP` ends in silence, `ACT`
+   opens one session in `mode` `LIGHT` or `FULL`.
 
 | Rule | Value (in `cadence`) |
 |---|---|
