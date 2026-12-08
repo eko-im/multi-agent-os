@@ -180,8 +180,9 @@ def email_ignored(addr: str) -> bool:
 def index_blobs(root: str, paths: list[str]) -> dict:
     """path -> blob id of the file as staged, for --index. Symlinks (120000) and submodules (160000)
     are left out, as the working-tree scan skips symlinks."""
-    out = subprocess.run(["git", "ls-files", "-s", "-z", "--", *paths], cwd=root, capture_output=True,
-                         check=True).stdout
+    # --literal-pathspecs: a staged name such as part[12].md must not select other tracked files
+    out = subprocess.run(["git", "--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths], cwd=root,
+                         capture_output=True, check=True).stdout
     blobs = {}
     for rec in out.decode("utf-8", "replace").split("\0"):
         meta, sep, path = rec.partition("\t")

@@ -138,6 +138,13 @@ git add docs/staged2.md
 printf 'Talk to Zorblax today\n' > docs/staged2.md                 # token only in the unstaged edit
 NAME_HYGIENE_BLOCK=1 bash "$HOOK" >/dev/null 2>&1; irc=$?
 [ "$irc" -eq 0 ] && ok "pre-commit helper ignores a token only in the working tree" || bad "unstaged-only token blocked (rc=$irc)"
+git rm -q --cached docs/staged2.md; rm -f docs/staged2.md
+# A staged name with pathspec characters is taken literally: an unchanged part1.md is not scanned.
+printf 'Talk to Zorblax today\n' > docs/part1.md && git add docs/part1.md \
+  && git -c user.name=t -c user.email=t@example.com commit -q -m base || exit 1
+printf 'clean text only\n' > 'docs/part[12].md'; git add 'docs/part[12].md'
+NAME_HYGIENE_BLOCK=1 bash "$HOOK" >/dev/null 2>&1; irc=$?
+[ "$irc" -eq 0 ] && ok "staged name with pathspec characters is taken literally" || bad "pathspec name matched other files (rc=$irc)"
 cd "$T" && rm -rf "$I" || exit 1
 
 # Identifiers detected on the whole path (home path, SSH alias) are masked in the printed path too.
