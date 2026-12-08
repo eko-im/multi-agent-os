@@ -78,8 +78,11 @@ class PulseContract(unittest.TestCase):
             self.assertIn(needle, text)
         template = text.split("## Prompt template", 1)[1]
         for needle in ("{{instance_id}}", "target repository's identification key", "`Pulse-Instance:`",
-                       "opaque", "`sha256[:12]` of harness + host + session + script SHA"):
+                       "opaque", "`sha256[:12]` of harness + host + `{{pulse}}`", "one id per installation"):
             self.assertIn(needle, template, needle)
+        formula = template.split("`sha256[:12]` of", 1)[1].split(",", 1)[0]
+        for unstable in ("session", "script"):  # each ACT opens a new session; each upgrade moves the script SHA
+            self.assertNotIn(unstable, formula, unstable)
 
     def test_p06_prosperity_stops_at_the_last_reversible_step(self):
         text = PULSES["prosperity-pulse"].read_text(encoding="utf-8")
