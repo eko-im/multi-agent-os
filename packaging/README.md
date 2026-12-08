@@ -2,7 +2,7 @@
 
 | Path | Host | Install |
 |---|---|---|
-| Root [`package.json`](../package.json) | **Pi** | `pi install git:github.com/ekson73/multi-agent-os@main` |
+| Root [`package.json`](../package.json) | **Pi** | `pi install git:github.com/eko-im/multi-agent-os@main` |
 | [`opencode-maos/`](./opencode-maos/) | **OpenCode** | local plugin file or npm `opencode-maos` |
 | `.claude-plugin/` | **Claude Code** | via your plugin marketplace: `maos@<marketplace>` (see note) |
 

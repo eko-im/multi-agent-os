@@ -2,7 +2,7 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # MAOS Governance: worktree-gate.sh
 # Purpose: Unified gatekeeper for git worktree protocol enforcement
-# Version: 1.0.0
+# Version: 1.1.0
 # Protocol: C04 (Git Worktree Protocol v2.0), C06 (AI-Native Environment)
 #
 # Enforces:
@@ -16,6 +16,13 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
+# Early fail-closed guard: no verdict is reached before the self-heal EXIT trap below
+# is installed, so ANY exit in this window is a fault and BLOCKS (exit 2), e.g. a
+# failure while allocating the run log. Replaced by `trap self_heal EXIT`.
+# _MAOS_VERDICT is set right before each legitimate exit: an exit 0 without it is a
+# fault too (macOS bash 3.2 reports a `set -u` abort as status 0 to the EXIT trap).
+_MAOS_VERDICT=0
+trap 'exit 2' EXIT
 
 # ─────────────────────────────────────────────────────────────────────────────
 # self-heal-relay (Anima: "self-heal-relay", soul-name "Phoenix") — pattern doc:
@@ -24,28 +31,42 @@ set -euo pipefail
 # On an UNEXPECTED fault (unbound var, require_jq failure, a `source` failing, an
 # unexpected non-0/non-2 exit under `set -e`) this hook captures a run log + writes
 # an UNTRUSTED-labelled prompt file, then RELAYS the error to an AI harness through
-# a harness-agnostic fallback chain (kiro-cli → claude → codex → opencode → gemini →
-# crush → amp), most-qualified-first, each with its OWN headless syntax + a SCOPED
-# (never trust-all) tool set. The human still reviews the diff.
+# the VERIFIED read-only chain (kiro-cli → claude → codex). PROPOSAL ONLY: this is a
+# governance hook, so the harness gets read-only tools (SHR_TIER_LOCK=propose, see
+# docs/self-heal-relay.md), never write or shell, and its answer is saved to a
+# proposal file for a human to review. Unverified harnesses are never launched.
+#
+# FAIL CLOSED: an unexpected fault while gating a git command (or an unreadable
+# input) exits 2 = BLOCK. A non-2 exit is a non-blocking hook error in Claude Code,
+# so the old `exit $ec` let the very command the gate exists to check run unchecked.
+# Commands that do not start with `git` (the gate's own scope, e.g. `cd x && git commit`)
+# are outside it and keep the original exit code.
+#
+# Relay is OPT-IN (MAOS_SELFHEAL=1, default 0 = off). Even when enabled it launches
+# an installed AI CLI with READ-ONLY tools on a prompt that embeds the (untrusted)
+# run log, and writes nothing but a proposal file.
 #
 # CRITICAL — fires ONLY on an UNEXPECTED fault, NEVER on the legitimate `exit 2`
-# BLOCK (a valid gate verdict). Two guards enforce this:
-#   1. `trap self_heal ERR` — ERR only, never EXIT; a plain `exit 2` does NOT trip ERR.
-#   2. self_heal re-exits 2 verbatim if the captured code is 2 (defensive: treat 2
-#      as a legitimate gate verdict, never a repair trigger).
+# BLOCK or `exit 0` allow (valid gate verdicts). It is an EXIT trap, not ERR: bash
+# does not run an ERR trap for a failure inside a function (no errtrace) nor for a
+# `set -u` abort, and both exit 1, which Claude Code treats as non-blocking. The
+# trap passes 0 and 2 through verbatim; any other code is a fault. The one
+# deliberate non-0/non-2 exit, require_jq's documented "degraded no-op" when jq is
+# missing, is exempted via _MAOS_DEGRADED (known exception, unchanged behaviour).
 #
 # STDOUT CONTRACT — this hook communicates via stdout JSON-RPC. The runlog tee goes
 # to STDERR ONLY; stdout is left pristine so the verdict JSON is never corrupted.
 #
-# Opt out: MAOS_SELFHEAL=0.  Override harness order: MAOS_AI_HARNESS="claude kiro-cli …".
+# Opt in: MAOS_SELFHEAL=1.  Override harness order: MAOS_AI_HARNESS="claude kiro-cli …".
 # ─────────────────────────────────────────────────────────────────────────────
-MAOS_SELFHEAL="${MAOS_SELFHEAL:-1}"
+MAOS_SELFHEAL="${MAOS_SELFHEAL:-0}"
+_MAOS_DEGRADED=0   # never inherited from the environment; set below only when jq is missing
 # Normalize TMPDIR (strip trailing slash so "$TMPDIR/tmpl" never becomes "dir//tmpl",
 # which some BSD mktemp builds reject). Portable temp: template form, then -t prefix,
 # then a $$ fallback — identical technique to bin/kirocrew-extras.
 _MAOS_TMP="${TMPDIR:-/tmp}"; _MAOS_TMP="${_MAOS_TMP%/}"
 RUNLOG="$(mktemp "${_MAOS_TMP}/worktree-gate.run.XXXXXX" 2>/dev/null \
-          || mktemp -t worktree-gate.run 2>/dev/null)"
+          || mktemp -t worktree-gate.run 2>/dev/null)" || RUNLOG=""
 : "${RUNLOG:=${_MAOS_TMP}/worktree-gate.run.$$.log}"
 SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
@@ -53,37 +74,41 @@ SELF_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOUR
 # verdict on stdout is never touched by the tee.
 exec 2> >(tee -a "$RUNLOG" >&2)
 
-AI_HARNESS_ORDER_DEFAULT="kiro-cli claude codex opencode gemini crush amp"
+# Only harnesses with a verified READ-ONLY headless mode (docs/self-heal-relay.md).
+AI_HARNESS_ORDER_DEFAULT="kiro-cli claude codex"
 
 harness_available() { command -v "$1" >/dev/null 2>&1; }
 
+heal_scope() {
+  # The repository that contains this script (its git top level), else the script's own directory.
+  local d top
+  d="$(cd "$(dirname "${SELF_PATH:-$0}")" 2>/dev/null && pwd -P)" || return 1
+  top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  [[ -n "$top" && -d "$top" ]] && printf '%s' "$top" || printf '%s' "$d"
+}
+
 run_harness() {
-  # $1 = harness name, $2 = prompt file. Each uses its OWN headless syntax; a
-  # SCOPED tool set where the CLI supports it — never trust-all.
-  local h="$1" pf="$2" prompt
-  prompt="$(cat "$pf")"
+  # $1 = harness name, $2 = prompt file, $3 = proposal file. PROPOSAL ONLY: each
+  # harness runs with READ-ONLY tools (the verified propose tier of
+  # docs/self-heal-relay.md), prompt on stdin, answer saved to the proposal file
+  # (never to stdout, which carries the hook's JSON-RPC verdict). No fallback to a
+  # broader tool set; a harness without a verified read-only mode is not run.
+  # Reads are limited to the SCOPE (the repository that holds the script under repair), not any
+  # path: the run log is untrusted data and could steer a harness at files outside it. Only a
+  # harness with a verified PATH-SCOPED read rule runs; one that can read anywhere is not launched.
+  local h="$1" pf="$2" out="$3" scope
+  scope="$(heal_scope)" || { echo "    cannot resolve the read scope; not launched" >&2; return 127; }
   case "$h" in
-    kiro-cli) kiro-cli chat --no-interactive \
-                --trust-tools=fs_read,fs_write,execute_bash "$prompt" ;;
-    claude)   claude -p "$prompt" \
-                --allowedTools "Read,Edit,Write,Bash" 2>/dev/null \
-              || claude -p "$prompt" ;;
-    codex)    codex exec "$prompt" 2>/dev/null \
-              || codex --quiet "$prompt" ;;
-    opencode) opencode run "$prompt" 2>/dev/null \
-              || opencode -p "$prompt" ;;
-    gemini)   gemini -p "$prompt" 2>/dev/null \
-              || gemini prompt "$prompt" ;;
-    crush)    crush run "$prompt" 2>/dev/null \
-              || crush -p "$prompt" ;;
-    amp)      amp -x "$prompt" 2>/dev/null \
-              || amp run "$prompt" ;;
-    *)        return 127 ;;
+    claude)   ( cd "$scope" && claude -p "--allowedTools=Read(//${scope#/}/**),Grep,Glob" < "$pf" > "$out" ) ;;
+    kiro-cli|codex)
+              echo "    $h has no verified path-scoped read mode (fs_read / read-only sandbox read any path); not launched" >&2
+              return 127 ;;
+    *)        echo "    $h has no verified read-only mode; not launched" >&2; return 127 ;;
   esac
 }
 
 dispatch_ai_harness() {
-  local pf="$1"
+  local pf="$1" out="$2"
   local order="${MAOS_AI_HARNESS:-$AI_HARNESS_ORDER_DEFAULT}"
   local tried=() h
   set -f
@@ -91,8 +116,8 @@ dispatch_ai_harness() {
     harness_available "$h" || continue
     tried+=("$h")
     echo "    trying harness: $h" >&2
-    if run_harness "$h" "$pf"; then
-      echo "    ✓ repair dispatched via: $h" >&2
+    if run_harness "$h" "$pf" "$out"; then
+      echo "    ✓ repair proposal written via $h: $out" >&2
       set +f
       return 0
     fi
@@ -105,22 +130,42 @@ dispatch_ai_harness() {
   return 1
 }
 
+# Verdict on a fault: 2 (BLOCK) when the input is a git command or cannot be read,
+# else the original code. Raw-text match, no jq: jq may be the thing that failed.
+fault_exit_code() {
+  local ec="$1"
+  if [[ -z "${TOOL_INPUT:-}" ]] || [[ "$TOOL_INPUT" != *'"command"'* ]]; then
+    echo 2; return
+  fi
+  # Bash regex, no pipe: `printf | grep -q` can SIGPIPE the writer on a large input and,
+  # under pipefail, read a git command as non-git (non-blocking).
+  local git_rx='"command"[[:space:]]*:[[:space:]]*"[[:space:]]*git([[:space:]]|\\[nt]|")'
+  if [[ "$TOOL_INPUT" =~ $git_rx ]]; then
+    echo 2; return
+  fi
+  echo "$ec"
+}
+
 self_heal() {
   local ec=$?
   set +e
-  trap - ERR
+  trap - EXIT
 
-  # DEFENSIVE: exit 2 is a legitimate gate BLOCK, never a fault. Re-exit 2 verbatim
-  # and never dispatch a repair. (ERR should not fire on a plain `exit 2`, but this
-  # guard makes the contract structural rather than incidental.)
-  if [[ "$ec" == "2" ]]; then
-    exit 2
+  # 0 (allow) and 2 (block) are gate verdicts, never faults: pass them through.
+  # An exit 0 counts as an allow only when a verdict was reached (_MAOS_VERDICT=1).
+  if [[ ( "$ec" == "0" && "${_MAOS_VERDICT:-0}" == "1" ) || "$ec" == "2" || "${_MAOS_DEGRADED:-0}" == "1" ]]; then
+    exit "$ec"
   fi
 
+  local verdict
+  verdict="$(fault_exit_code "$ec")"
   echo "✖ worktree-gate failed unexpectedly (exit $ec)." >&2
+  if [[ "$verdict" == "2" ]]; then
+    echo "  Blocking this git command (fail closed): the gate could not evaluate it." >&2
+  fi
   if [[ "$MAOS_SELFHEAL" != "1" ]]; then
-    echo "  Self-heal disabled (MAOS_SELFHEAL=$MAOS_SELFHEAL). Log: $RUNLOG" >&2
-    exit "$ec"
+    echo "  Self-heal relay is opt-in (MAOS_SELFHEAL=1). Log: $RUNLOG" >&2
+    exit "$verdict"
   fi
   local _order="${MAOS_AI_HARNESS:-$AI_HARNESS_ORDER_DEFAULT}" _h _found=0
   set -f
@@ -129,7 +174,7 @@ self_heal() {
   if (( ! _found )); then
     echo "  No AI harness found on PATH (order: $_order) — cannot self-heal." >&2
     echo "  Log kept at: $RUNLOG" >&2
-    exit "$ec"
+    exit "$verdict"
   fi
 
   local prompt_file
@@ -154,19 +199,27 @@ self_heal() {
     echo '```'
     echo
     echo "## Task"
-    echo "Root-cause the fault and fix \`$SELF_PATH\`. DO NOT weaken the gate's block"
-    echo "semantics: exit 2 must remain an intentional BLOCK, exit 0 an allow, and the"
-    echo "hook's stdout JSON-RPC verdict must stay uncorrupted. Follow the"
-    echo "executable-scripts standard in ~/.kiro/steering/. Keep changes minimal"
-    echo "and show a diff."
+    echo "PROPOSAL ONLY: you have read-only tools, limited to the repository that holds the script"
+    echo "(\`$(heal_scope)\`). Do NOT read outside it, and do NOT edit, write or run anything."
+    echo "Root-cause the fault and PROPOSE a minimal fix to \`$SELF_PATH\` as a unified"
+    echo "diff for a human to review. The fix must not weaken the gate's block semantics:"
+    echo "exit 2 must remain an intentional BLOCK, exit 0 an allow, and the hook's stdout"
+    echo "JSON-RPC verdict must stay uncorrupted. Follow the executable-scripts standard"
+    echo "in ~/.kiro/steering/."
   } > "$prompt_file"
 
-  echo "  → dispatching an AI harness for auto-repair (prompt: $prompt_file)" >&2
-  dispatch_ai_harness "$prompt_file" || \
+  # The proposal may quote the run log or files the harness read: owner-only (0600),
+  # created before the redirect so the harness output never lands in a world-readable file.
+  ( umask 077 && : > "$prompt_file.proposal.md" ) 2>/dev/null || true
+  echo "  → asking an AI harness (read-only) for a repair proposal (prompt: $prompt_file)" >&2
+  dispatch_ai_harness "$prompt_file" "$prompt_file.proposal.md" || \
     echo "  no AI harness could run the repair; review $prompt_file and $RUNLOG" >&2
-  exit "$ec"
+  exit "$verdict"
 }
-trap self_heal ERR
+trap self_heal EXIT
+
+# Read tool input first, so a later fault can still tell whether it was gating git.
+TOOL_INPUT="$(cat)"
 
 # =============================================================================
 # INITIALIZATION
@@ -182,21 +235,21 @@ source "${LIB_DIR}/worktree-utils.sh"
 
 # Enforce jq as hard requirement — worktree-gate uses json_get with nested
 # paths (.tool_input.command) that the fallback cannot parse reliably.
+command -v jq >/dev/null 2>&1 || _MAOS_DEGRADED=1
 require_jq
 
 # =============================================================================
 # MAIN GATE LOGIC
 # =============================================================================
 
-# Read tool input from stdin (Claude passes JSON)
-TOOL_INPUT=$(cat)
+# Tool input (Claude passes JSON) was read right after the EXIT trap was set.
 
 # Extract command from tool input
 COMMAND=$(json_get "$TOOL_INPUT" '.tool_input.command')
 
 # Early exit if no command or not a git command
 if [[ -z "$COMMAND" ]] || [[ ! "$COMMAND" =~ ^git[[:space:]] ]]; then
-    exit "$EXIT_SUCCESS"
+    _MAOS_VERDICT=1; exit "$EXIT_SUCCESS"
 fi
 
 # Check for bypass flag
@@ -206,7 +259,7 @@ if has_bypass_flag "$COMMAND"; then
     if is_interactive; then
         echo "⚠️  MAOS: Bypass flag detected. Proceeding with worktree policy override." >&2
     fi
-    exit "$EXIT_SUCCESS"
+    _MAOS_VERDICT=1; exit "$EXIT_SUCCESS"
 fi
 
 # =============================================================================
@@ -231,7 +284,7 @@ if is_branch_creation "$COMMAND"; then
                 "git worktree add .worktrees/${BRANCH_NAME} -b ${BRANCH_NAME}"
         fi
 
-        exit "$EXIT_BLOCKED"
+        _MAOS_VERDICT=1; exit "$EXIT_BLOCKED"
     fi
 fi
 
@@ -257,7 +310,7 @@ if is_checkout_command "$COMMAND"; then
                 "git worktree add .worktrees/${TARGET} ${TARGET}"
         fi
 
-        exit "$EXIT_BLOCKED"
+        _MAOS_VERDICT=1; exit "$EXIT_BLOCKED"
     fi
 fi
 
@@ -283,7 +336,7 @@ if is_commit_command "$COMMAND"; then
                 "Create a feature branch: git worktree add .worktrees/feature -b feature/your-change"
         fi
 
-        exit "$EXIT_BLOCKED"
+        _MAOS_VERDICT=1; exit "$EXIT_BLOCKED"
     fi
 fi
 
@@ -291,4 +344,4 @@ fi
 # ALLOW COMMAND
 # =============================================================================
 
-exit "$EXIT_SUCCESS"
+_MAOS_VERDICT=1; exit "$EXIT_SUCCESS"

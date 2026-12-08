@@ -1,6 +1,6 @@
 # morning-briefing — distribution & SSOT
 
-> **SSOT**: `ekson73/multi-agent-os` → `skills/morning-briefing/SKILL.md`. This is the
+> **SSOT**: `eko-im/multi-agent-os` → `skills/morning-briefing/SKILL.md`. This is the
 > **single source of truth** for the skill. Every other copy on the machine is a
 > *projection* of this file and must never be hand-edited — edit here, open a PR, let
 > the projections refresh.
@@ -19,7 +19,7 @@ fix is structural — one owner, one SSOT, projections downstream.
 | Harness / loader | Mechanism | Symlink-safe? |
 |---|---|---|
 | Claude Code (`~/.claude/skills`, plugin marketplace) | plugin install / `npx skills add` | **copy** — Claude Desktop skips symlinked skills (claude-code #37435) |
-| kiro-cli + Kiro IDE (`~/.kiro/skills`) | `npx skills add ekson73/multi-agent-os -g -a kiro-cli` (writes real **copies**; each becomes a `/slash` command) | copy (CLI default) |
+| kiro-cli + Kiro IDE (`~/.kiro/skills`) | `npx skills add eko-im/multi-agent-os -g -a kiro-cli` (writes real **copies**; each becomes a `/slash` command) | copy (CLI default) |
 | Kiro Crew (`~/.kiro/crew/skills` + `skills.extra_paths`) | point `skills.extra_paths` at `~/.kiro/skills` — zero-copy, hot-reloaded | **symlink/zero-copy** (the preferred form) |
 | opencode (`~/.config/opencode/skills`), agentskills roots | `npx skills add … -a '*' --copy` for loaders that ignore symlinks; symlink otherwise | mixed |
 

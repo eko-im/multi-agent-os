@@ -10,7 +10,7 @@
 #   variance is high. Acceptable as MVP advisory. Future evolution: use tiktoken
 #   or chars/4 as explicit estimate.
 #
-# PROV: https://github.com/ekson73/multi-agent-os/blob/main/plugin-scripts/governance/token-budget-gate.sh
+# PROV: https://github.com/eko-im/multi-agent-os/blob/main/plugin-scripts/governance/token-budget-gate.sh
 # Version: 1.0.0 | Created: 2026-04-10
 # Protocol: RULE-009 (Token Bloat)
 
