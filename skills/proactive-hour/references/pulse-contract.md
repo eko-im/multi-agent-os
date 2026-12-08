@@ -95,4 +95,5 @@ No decision -> no post. One log line per decision.
 Instance id: {{instance_id}}. Use the target repository's identification key; without one, `Pulse-Instance:`.
 ```
 
-`{{instance_id}}` is opaque: `sha256[:12]` of harness + host + session + script SHA.
+`{{instance_id}}` is opaque: `sha256[:12]` of harness + host + `{{pulse}}`, one id per installation.
+It holds across ACTs and upgrades, so the 2 h guard never stops a pulse on its own earlier ACT; never add the session or the script SHA.
