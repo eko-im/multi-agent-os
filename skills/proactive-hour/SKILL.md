@@ -11,10 +11,10 @@ description: >
   heartbeat", "hora da proatividade", "acordar e agir de hora em hora", "/proactive-hour", "initiative-pulse",
   "Anima-Forge hour" (both merged here).
   Composes on-call-shift, work-compass, pulse, work-drain, ooda-loop and virtuous-spiral.
-version: "0.2.3"
+version: "0.2.4"
 license: MIT
 metadata:
-  version: "0.2.3"
+  version: "0.2.4"
   family: orchestration-convergence
   display_name: "A Hora da Pró-atividade"
   dogfood_status: read-only-inventory-dogfood  # one read-only inventory on the orchestrator's runtime; no live hourly cycle yet
@@ -22,12 +22,8 @@ metadata:
 
 # A Hora da Pró-atividade
 
-This is the single hourly proactive heartbeat preset, identified technically as `proactive-hour`;
-it is not a new agent, loop or scheduler. Decision record:
-[`docs/adrs/ADR-021-proactive-hour.md`](../../docs/adrs/ADR-021-proactive-hour.md).
-**Adopting or activating it is class 2 and needs the explicit order of the human owner (nothing
-starts under spend containment), the cost opinion of the cost reviewer and an installer (the orchestrator). Merging
-this skill switches nothing on.** Trust, pins, kill-switch and cost: [`references/operations.md`](references/operations.md).
+This is the single hourly proactive heartbeat preset, identified technically as `proactive-hour`; it is not a new agent, loop or scheduler. Decision record: [`docs/adrs/ADR-021-proactive-hour.md`](../../docs/adrs/ADR-021-proactive-hour.md).
+**Adopting or activating it is class 2 and needs the explicit order of the human owner (nothing starts under spend containment), the cost opinion of the cost reviewer and an installer (the orchestrator). Merging this skill switches nothing on.** Trust, pins, kill-switch and cost: [`references/operations.md`](references/operations.md).
 
 ## Composition (referenced, never restated)
 
@@ -57,8 +53,7 @@ The only prompt is [`references/heartbeat-prompt.md`](references/heartbeat-promp
 (vendor-neutral, `{{slots}}`). Each harness adapter is a scheduler entry plus filled slots.
 
 1. **Wake.** Stage 1 runs before any model session: kill-switch file first (exit 3), pins, then
-   `inventory`; `verdict: SILENT` and no P0 → no session, no message (≤ 1 log line/day).
-   14 days without a decision → pause the schedule.
+   `inventory`; `verdict: SILENT` and no P0 → no session, no message (≤ 1 log line/day). 14 days without a decision → pause the schedule.
 2. **Stop bleeding** (every hour): incident, refused charge, failing routine, red CI on main,
    exposed secret. Stanch, then root cause (5 whys; Ishikawa only for P0/P1).
 3. **Sweep** (FULL hours only: every 3 h): one item per finding, kind

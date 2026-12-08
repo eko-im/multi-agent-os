@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `proactive-hour` 0.2.4: roles instead of names in the references and ADR-021
+
+- `skills/proactive-hour/references/operations.md`, `references/heartbeat-prompt.md` and `docs/adrs/ADR-021-proactive-hour.md` name roles (the human owner, the cost reviewer, the orchestrator) instead of people, and drop message ids. The ADR decision is unchanged.
+- `skills/proactive-hour/SKILL.md` joins wrapped lines to stay under the 150-line limit of `test_62`; no rule removed. `test_proactive_hour.py` checks the roles.
+
 ### Changed — `proactive-hour` 0.2.3: instance id field in the pulse prompt template
 
 - `skills/proactive-hour/references/pulse-contract.md`: the prompt template carries an instance id slot. The id goes in the target repository's own identification key; without one, in a `Pulse-Instance:` line. The id is opaque: `sha256[:12]` of harness + host + session + script SHA. `test_pulse_contract.py` (p05) covers it. `proactive_hour.py` and the contract mechanics are unchanged.

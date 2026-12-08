@@ -1,8 +1,8 @@
 # Operations: trust boundary, two-stage adapter, kill-switch, cost
 
 How to run `proactive-hour` safely. Installing it, creating any routine and turning it on are
-outside this PR: they need the explicit order of Emilson (t443u: spend containment, nothing starts
-under it) and the cost opinion of Penny Purser (t318u). The PR switches nothing on.
+outside this PR: they need the explicit order of the human owner (spend containment: nothing starts
+under it) and the cost opinion of the cost reviewer. The PR switches nothing on.
 
 ## Trust boundary
 
@@ -22,7 +22,7 @@ under it) and the cost opinion of Penny Purser (t318u). The PR switches nothing 
   catalog and script paths are read-only for the agent.
 - **Pin mismatch: report once and exit.** No probes, and no falling back to the rules from memory. Only the
   kill-switch and an already-known P0 are still read.
-- **Who updates a pin:** only the installer (Oscar), after a merge of a reviewed SHA. Any change
+- **Who updates a pin:** only the installer (the orchestrator), after a merge of a reviewed SHA. Any change
   to the script is class 2 and needs red-team CLEARED before the pin moves.
 
 ## Two-stage adapter (what makes SILENT free)
@@ -134,8 +134,8 @@ Ids that are long, sentence-like, or have a letter run longer than 20 characters
 A stop **file**, not a sentence: `inventory` checks `{{KILL_SWITCH_FILE}}` (flag
 `--kill-switch-file` or env `PROACTIVE_HOUR_KILL_SWITCH_FILE`; the flag is required) before the
 manifest, between probes and again before it returns a verdict, so a stop created mid-run halts the
-remaining probes and never yields ACT. It exists (or cannot be checked) → exit 3. Emilson
-decides to stop, in his own words; Oscar pauses the scheduler and creates the file. The rule of
+remaining probes and never yields ACT. It exists (or cannot be checked) → exit 3. The human owner
+decides to stop, in their own words; the orchestrator pauses the scheduler and creates the file. The rule of
 14 days without a decision in the run log stays as a second, text-level stop. Keep the file in an
 operator-owned directory.
 
@@ -145,7 +145,7 @@ Estimate (suposição, from the read-only dogfood): 24 wake-ups per day per agen
 always run. LIGHT hours run on a hash delta, and `command` worlds carrying `updatedAt` and `path`
 worlds with moving mtimes change almost every hour, so expect **8 to 24 ACT cycles per day, about
 240 to 720 per month per agent**, plus one session per SILENT hour when the adapter is
-session-first. Activation needs the cost opinion of Penny Purser and the explicit yes of Emilson.
+session-first. Activation needs the cost opinion of the cost reviewer and the explicit yes of the human owner.
 A mind is a posture inside the same session, never an extra model call.
 
 ## Operator floor
