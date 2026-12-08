@@ -76,6 +76,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `skills/goal-recovery/bin/validate_envelope.py`: a handoff or DoD envelope with `confidence>0`, `inconclusive.flag=false` and no `recovered_from` entry with `read: true` (only `read:false`, non-boolean `read`, `read` missing or non-object entries) is now a SpecError (exit 3), the same as an empty list. Setting `inconclusive.flag=true` still defers it. Schemas and SKILL.md list the new case. Tests in `skills/goal-recovery/tests/run-tests.sh`; mutation-checked manually (the new gates fail on main) (ekson73/eko-backlog#364).
 
+### Fixed — fail closed in hooks and test fixtures (#399, #495)
+
+- `session-fission/snapshot.sh`: a gitleaks scanner error is no longer reported as
+  `findings`, and a non-zero gitleaks exit no longer aborts before the manifest (#399).
+- `preflight` SessionStart heal never rebases; a diverged branch DEFERs. Rebase is
+  opt-in via `GSS_ALLOW_REBASE=1`. Fast-forward of a clean tree is unchanged.
+- `session-fission/snapshot.sh`: the gitleaks log check no longer pipes into
+  `grep -q` (SIGPIPE 141 under pipefail turned an ERR scan into `clean`); a manifest
+  whose scan did not complete (`scan-error`/`skipped`) is never reused, so a retry
+  re-scans instead of reporting `cached`. ANSI codes are stripped with a literal ESC byte (BSD sed does not expand `\x1b`).
+- `worktree-gate.sh`: an unexpected fault while gating a git command now blocks
+  (exit 2) instead of letting the command run, including a run-log allocation
+  failure before the self-heal trap, an exit 0 that reached no verdict (how macOS bash 3.2 reports a `set -u` abort) and a large git input (no SIGPIPE in the fault classifier). The AI-CLI self-heal relay is opt-in
+  (`MAOS_SELFHEAL=1`, off by default) and proposal-only: verified read-only
+  harnesses (kiro-cli, claude, codex), answer saved to an owner-only (0600) proposal file, no write or
+  shell tools.
+- `worktree-gate.sh` self-heal (opt-in): reads are limited to the repository of the script under repair (Claude: `Read(//<repo>/**),Grep,Glob` with that repo as cwd); a harness whose read tool can reach any path (kiro-cli `fs_read`, codex read-only sandbox) is no longer launched by the gate. `snapshot.sh`: reusing a snapshot returns its recorded scan state (`clean` or `findings`) with `"cached":true`, instead of a bare `"gitleaks":"cached"` that hid findings.
+- Test fixtures: new `tests/lib/fixture-guard.sh` stops allocation, mkdir and
+  directory-entry failures and inherited `GIT_DIR` before any git mutation; applied to
+  the locus, gitleaks-config, preflight-r0 and worktree-gate suites (#495).
+
 ### Added — `cloud-iac-engineer` agent
 
 - New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
