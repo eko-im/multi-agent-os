@@ -97,3 +97,4 @@ Instance id: {{instance_id}}. Use the target repository's identification key; wi
 
 `{{instance_id}}` is opaque: `sha256[:12]` of harness + host + `{{pulse}}`, one id per installation.
 It holds across ACTs and upgrades, so the 2 h guard never stops a pulse on its own earlier ACT; never add the session or the script SHA.
+In this formula `{{pulse}}` is the slug of the installation (the `slug` of its overlay), not the name of the skill: two installations of the same skill on one host get different ids.
