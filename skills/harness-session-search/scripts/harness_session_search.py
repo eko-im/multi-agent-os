@@ -73,10 +73,11 @@ REDACTIONS: List[Tuple[str, re.Pattern, int]] = [
                                     r"x-amz-credential)=)[^&#\s]+"), 1),
     # value: a quoted string (escapes kept inside), a string quoted with escaped quotes as it sits inside a
     # raw JSON line (taken up to the next delimiter, so an embedded \" cannot end it early; a nested
-    # escaped quote, \\\" in the raw line, is one escape pair and does not close it), or a bare word
+    # escaped quote, \\\" in the raw line, is one escape pair and does not close it; the escape units
+    # are mutually exclusive, so a value clipped before its closing quote cannot backtrack), or a bare word
     ("assignment", re.compile(r"(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*?(?:" + _KW + r"))([\"']?\s*[:=]\s*)"
                               r"(\"(?:[^\"\\\r\n]|\\.)+\"|'(?:[^'\\\r\n]|\\.)+'|"
-                              r"\\\"(?:\\\\.|(?!\\\")[^\r\n])*\\\"|\\'(?:(?!\\')[^\r\n])*\\'|"
+                              r"\\\"(?:\\\\(?:\\.|[^\\\r\n])|\\[^\"\\\r\n]|[^\\\r\n])*\\\"|\\'(?:(?!\\')[^\r\n])*\\'|"
                               r"\\[\"'][^\s,;{}\[\]]*|[^\s\"',;\\]+)"), 2),
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), 0),
     ("cpf", re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), 0),

@@ -778,6 +778,15 @@ class TestReviewRound4(unittest.TestCase):
         self.assertNotIn("tailphrase", ctx)
         self.assertIn("and more", ctx)
 
+    def test_clipped_escaped_value_redacts_without_backtracking(self):
+        word = "pass" + "word"
+        # a raw JSON line whose escaped-quoted value lost its closing quote (a clipped match window)
+        line = '{"text": "%s: \\"' % word + "ab\\\\n" * 24 + "Tail" + "Secret"
+        t0 = time.monotonic()
+        out = hss.redact(line)
+        self.assertLess(time.monotonic() - t0, 1.0)  # the overlapping escape branches took ~6 s here
+        self.assertNotIn("TailSecret", out)
+
     def test_since_keeps_a_session_whose_transcript_is_newer_than_its_metadata(self):
         base = os.path.join(self.tmp, ".kiro", "sessions", "h1", "sess_b")
         put(os.path.join(base, "messages.jsonl"), jl({"m": "talk about %s" % TERM}))
