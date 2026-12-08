@@ -38,6 +38,7 @@ The skill owns only the deterministic part, one stdlib script: `bin/proactive_ho
 | `rank` | bleeding sort key, skip rules, score, autonomy A/B/C, picks | no |
 | `minds` | 3 dominant + 1 opposite inside an 11/15/23/33 set | no |
 | `matrix` | regenerates `references/minds-matrix.md` (drift-tested) | no |
+| `health` | liveness OK/IDLE/STALE (exit 6) from the state file and run log, report-only | no |
 | `cadence` | pulse gate and recorder: usage band, due check, no-op backoff 60→120→240, FULL ≤ 1/24 h with novelty ([`references/pulse-contract.md`](references/pulse-contract.md)) | no |
 
 Run it only as `python3 -I`, from a `mktemp -d` copy already hashed against the pins (script,
@@ -53,7 +54,7 @@ The only prompt is [`references/heartbeat-prompt.md`](references/heartbeat-promp
 (vendor-neutral, `{{slots}}`). Each harness adapter is a scheduler entry plus filled slots.
 
 1. **Wake.** Stage 1 runs before any model session: kill-switch file first (exit 3), pins, then
-   `inventory`; `verdict: SILENT` and no P0 → no session, no message (≤ 1 log line/day). 14 days without a decision → pause the schedule.
+   `inventory`; `verdict: SILENT` and no P0 → no session, no message (≤ 1 log line/day). 14 days without a decision about an item (`--run-log`, exit 5) → pause the schedule.
 2. **Stop bleeding** (every hour): incident, refused charge, failing routine, red CI on main,
    exposed secret. Stanch, then root cause (5 whys; Ishikawa only for P0/P1).
 3. **Sweep** (FULL hours only: every 3 h): one item per finding, kind
@@ -67,7 +68,7 @@ The only prompt is [`references/heartbeat-prompt.md`](references/heartbeat-promp
 6. **Continue.** Every open item has an owner and a next date; nudge ≤ 1 per 6 h (24 h when it
    waits on a person); restate a human gate once.
 7. **Tidy and report.** Remove only what this run created; one log line per decision; the
-   register is a **delta over the dependency map**, capped (drop the lowest-score queued first).
+   register is a **delta over the dependency map**, capped (drop the lowest-score unpinned queued first).
    No decision, no post.
 
 ## Cadence and human hours
