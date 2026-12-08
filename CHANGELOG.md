@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `panoptes` 5.2.0 contract (reviewed candidate, outside every loaded path)
+
+- `docs/candidates/panoptes-5.2.0/CANDIDATE.md`: multi-harness coordination contract (status beacon, anti-entropy
+  gate, Executor ≠ Reviewer pinned by SHA-256, single-entry bus, Rule 28). Approving or merging a
+  PR by another person is a STOP unless the operator gave express, recorded authorization for that
+  repository. The 15-thread ceiling is concurrency, not budget: each round declares its cost and
+  follows the operator's monetary cap. Activating any n8n flow is a new routine and needs an
+  explicit operator order. Installation needs a PASS by a distinct model on the final bytes.
+- The candidate is **not** under `skills/`, so `pi install ...@main` (the `pi` manifest loads `./skills`), the plugin and skills.sh do not distribute or trigger it; merging this PR installs nothing. `docs/candidates/README.md` states the promotion rule (PASS on the final bytes by a distinct model, technical review and installation with green checks, cost cap zero until the FinOps agent sets one). `tests/test-candidates-not-loaded.sh` guards the separation.
+
 ### Fixed — `proactive-hour` 0.2.2: pulse wrapper keeps `record.json` for the stage 2 session
 
 - `references/operations.md`, pulse adapter: the capped-P0 summary is still delivered before any exit. `record.json` is now removed only on NOOP (after the decision) and, on ACT, only after the stage 2 session, so the session reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The `EXIT` trap still cleans `$W` at the end.
