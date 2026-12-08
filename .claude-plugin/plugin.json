@@ -5,9 +5,9 @@
   "description": "MAOS (Multi-Agent OS) - Coordination Framework for AI Agents with Orchestration, Sentinel Protocol, Worktree Governance, Status Maps, Forge Meta-Agent, Governance Protocols",
   "author": {
     "name": "MAOS Community",
-    "url": "https://github.com/ekson73/multi-agent-os"
+    "url": "https://github.com/eko-im/multi-agent-os"
   },
-  "repository": "https://github.com/ekson73/multi-agent-os",
+  "repository": "https://github.com/eko-im/multi-agent-os",
   "license": "MIT",
   "keywords": [
     "maos",

@@ -1,0 +1,17 @@
+[Unit]
+Description=pair-sync: two-way mirror of non-secret Kiro Crew setup between the emilson pair (see pair-sync.sh header)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+OnFailure=pair-sync-alert.service
+
+[Service]
+Type=oneshot
+User=ec2-user
+Environment=HOME=/home/ec2-user
+Environment=PATH=/home/ec2-user/.local/bin:/usr/local/bin:/usr/bin:/bin
+# instance role only: ignore ~/.aws (it holds admin SSO profiles)
+Environment=AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
+ExecStart=/usr/local/lib/pair-sync/pair-sync.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1200

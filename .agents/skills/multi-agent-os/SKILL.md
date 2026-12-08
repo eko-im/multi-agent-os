@@ -12,7 +12,7 @@ description: >-
 
 ## Domain
 This repository is the **product** (agentic-tools). Distribution index is
-`ekson73/eko-claude-plugins` (target name eko-plugin-marketplace) — do not
+`eko-im/eko-claude-plugins` (target name eko-plugin-marketplace) — do not
 vendor skills into eko.
 
 ## Layout (high signal)
@@ -29,14 +29,14 @@ vendor skills into eko.
 ## Install (consumers)
 ```bash
 # Portable (many harnesses)
-npx skills add ekson73/multi-agent-os -g -a '*' -y
+npx skills add eko-im/multi-agent-os -g -a '*' -y
 
 # Claude
-# /plugin marketplace add ekson73/eko-claude-plugins
+# /plugin marketplace add eko-im/eko-claude-plugins
 # /plugin install maos@eko-claude-plugins
 
 # Pi
-pi install git:github.com/ekson73/multi-agent-os@main
+pi install git:github.com/eko-im/multi-agent-os@main
 ```
 
 ## Skill authoring rules
