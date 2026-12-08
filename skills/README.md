@@ -56,6 +56,7 @@ This folder contains reusable Agent Skills for the Multi-Agent OS framework. Ski
 | `gap-loop` | `gap-loop/SKILL.md` | Harness-agnostic, self-driven, self-scored condition-loop that drives a GAP-REGISTER (G1..Gn) to convergence — loops until [every gap dispositioned (f |
 | `goal-recovery` | `goal-recovery/SKILL.md` | Recover a work session's real INTENT from its own live/context state — motivations, DoR, context, scope, and the objective tree {originating, primary, |
 | `harness-concierge` | `harness-concierge/SKILL.md` | Researched expert on ~40 AI-coding harnesses (MCP config paths/formats/CLIs); drives `bin/harness-mcp-sync` to plan/apply/verify one MCP SSOT across all of them. Soul-name Dragoman |
+| `harness-session-search` | `harness-session-search/SKILL.md` | Find which AI-harness sessions on this machine mention a term (path, worktree, branch, text): one redacted JSON line per session with liveness, lifecycle hint and resume command. Read-only. |
 | `hierarchical-merge` | `hierarchical-merge/SKILL.md` | Enforce hierarchical merge protocol - branches merge to parent, not directly to main |
 | `ichnos` | `ichnos/SKILL.md` | Use to apply Google-Analytics-style usage analytics to our OWN agentic-tools corpus — attribution (how was a skill actually reached: a direct /command |
 | `lens-dispatch` | `lens-dispatch/SKILL.md` | Deterministic dispatcher of cognitive lens-stacks per work-graph node. |

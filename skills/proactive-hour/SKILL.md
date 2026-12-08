@@ -46,9 +46,9 @@ The skill owns only the deterministic part, one stdlib script: `bin/proactive_ho
 
 Run it only as `python3 -I`, from a `mktemp -d` copy already hashed against the pins (script,
 world manifest and mind catalog); a pin mismatch means **report once and exit**, never fall back to
-applying the rules without the script. Only Oscar moves a pin, after a merge of a reviewed SHA; a script change is class 2.
+applying the rules without the script. Only the orchestrator moves a pin, after a merge of a reviewed SHA; a script change is class 2.
 `inventory` and `cadence` need the kill-switch file, `inventory` needs `--worlds-sha256`, `minds` needs `--catalog-sha256`.
-The event-first pulses (`project-push-pulse`, `prosperity-pulse`, the `self-evolution-pulse` mode of
+The event-first pulses (`project-push-pulse`, `prosperity-pulse`, the `self-evolution-pulse` and `cure-research-pulse` modes of
 `virtuous-spiral`) reuse this script through `cadence`; their shared rules are in `references/pulse-contract.md`.
 
 ## The cycle
