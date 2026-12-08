@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `proactive-hour`: council proposals of 2026-12-07 (ADR-021)
+
+- `inventory --run-log PATH --idle-days N`: the 14-day stop is now mechanical (exit 5, `PAUSE`) and counts only `proactive-hour/decision@1` lines about an item; a first run is never idle. The state file gains `last_run_at` and `since`.
+- New read-only subcommand `health` (OK / IDLE / STALE, exit 6; STOPPED and PAUSED) for a dead-man check from another cycle; it opens no item.
+- `rank` rows carry `pinned` (bleeding, security or production type, or a human gate): never dropped at the register cap nor closed as lost value.
+- Heartbeat prompt: level-triggered acts with existence checks, events only wake stage 1, JSON decision lines with closed fields, an independent subagent reviews every diff (no self-review), and the engine never edits its own script, prompt, catalog, manifest, pins or kill-switch.
+- Not taken, with reasons in ADR-021: a lease in the register, dropping the risk-sized mind sets, self-evolution triggers with automatic rollback, an auditor pinned to the previous version.
+
 ### Changed — `proactive-hour` 0.2.3: instance id field in the pulse prompt template
 
 - `skills/proactive-hour/references/pulse-contract.md`: the prompt template carries an instance id slot. The id goes in the target repository's own identification key; without one, in a `Pulse-Instance:` line. The id is opaque: `sha256[:12]` of harness + host + session + script SHA. `test_pulse_contract.py` (p05) covers it. `proactive_hour.py` and the contract mechanics are unchanged.
