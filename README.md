@@ -77,6 +77,8 @@ pi install git:github.com/eko-im/multi-agent-os@main
 
 Loads MAOS `skills/` via the root `package.json` `pi` manifest. See [docs/multi-host-packaging.md](./docs/multi-host-packaging.md).
 
+Reviewed drafts that have no PASS yet live in [`docs/candidates/`](./docs/candidates/README.md), outside every loaded path: `pi install` does not load them. They move into `skills/` only after a PASS on their final bytes.
+
 ### OpenCode plugin (thin entry)
 
 ```bash
