@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour`: `{{pulse}}` in the instance id is the installation slug
+
+- `skills/proactive-hour/references/pulse-contract.md`: `{{pulse}}` in the `{{instance_id}}` formula is the slug of the installation (the `slug` of its overlay), not the name of the skill. Two installations of the same skill on one host now get different ids, whatever each fleet calls them. `test_pulse_contract.py` p05 fails without the sentence.
+
 ### Fixed — `proactive-hour`: stable instance id in the pulse contract
 
 - `skills/proactive-hour/references/pulse-contract.md`: `{{instance_id}}` is `sha256[:12]` of harness + host + `{{pulse}}`, one id per installation. The previous formula added the session and the script SHA, so the 2 h guard would stop a pulse on its own earlier ACT or after an upgrade. `test_pulse_contract.py` p05 fails on the old formula.

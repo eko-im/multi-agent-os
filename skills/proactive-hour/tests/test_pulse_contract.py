@@ -80,6 +80,7 @@ class PulseContract(unittest.TestCase):
         for needle in ("{{instance_id}}", "target repository's identification key", "`Pulse-Instance:`",
                        "opaque", "`sha256[:12]` of harness + host + `{{pulse}}`", "one id per installation"):
             self.assertIn(needle, template, needle)
+        self.assertIn("slug of the installation (the `slug` of its overlay), not the name of the skill", template)
         formula = template.split("`sha256[:12]` of", 1)[1].split(",", 1)[0]
         for unstable in ("session", "script"):  # each ACT opens a new session; each upgrade moves the script SHA
             self.assertNotIn(unstable, formula, unstable)
