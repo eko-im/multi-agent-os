@@ -17,6 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Review round 3: registry/lease/lock PIDs count as live only when the process is that harness's binary (a reused PID is not live); sqlite stores that are FIFOs or devices are a coverage gap, never opened; large buffers are matched in 4 MiB chunks so `--timeout` interrupts them (a partial scan sets `timed_out`); `--since` judges multi-file sessions (Kiro, Grok, Copilot) by their newest file or recorded `last_ts`; VS Code workspace folders are searched; Claude subagent files use their own sidechain entries for `lifecycle`; Codex hits found only in the index carry no `resume_cmd` (tag `resume-suppressed:session-type-unknown`); the escaped-quote password form with spaces is redacted whole; `ps`/`lsof` output is decoded with replacement.
 - Tests: `skills/harness-session-search/tests/test_harness_session_search.py` (synthetic omp, Claude Code and Codex stores, redaction, liveness, exit codes, timeouts, FIFOs, unlistable directories, dedup, unsafe resume ids), run by `.github/workflows/harness-session-search-tests.yml`.
 
+### Changed — org-agnostic skills, docs and research; name-hygiene check (report-only)
+
+- Skills, commands, docs, research, tips and audit notes use neutral placeholders instead of maintainer-, employer- or client-specific identifiers. `.gitleaks.toml` rule ids become `app-*` (title "MAOS Secret Scanning Rules"); `tests/test-gitleaks-config.sh` follows. Downstream repositories that copy `.gitleaks.toml` must update allowlists or baselines that reference the previous rule ids.
+- `scripts/check-name-hygiene.py` (stdlib only): flags org/person identifiers from a hashed denylist (`.github/name-hygiene/denylist.txt`, no plain names in the repo), real-looking e-mail, CPF/CNPJ with valid check digits, local home paths and SSH host aliases. Every exception lives in `.github/name-hygiene/allow.json` with a reason. Unit test: `tests/test-name-hygiene.sh`.
+- No CI job: run `python3 scripts/check-name-hygiene.py --report-only` locally. An optional helper, `scripts/name-hygiene-pre-commit.sh`, checks the staged files (advisory; `NAME_HYGIENE_BLOCK=1` makes it block). It is not installed anywhere: a contributor opts in on their own clone. Making the check a CI gate is tracked in #641.
+- `--index` scans the staged blobs of `--paths` (read as literal pathspecs); the pre-commit helper uses it, so a partial `git add -p` or an unstaged edit cannot change the verdict.
+- "Neutral" is partial: on this branch the check still reports about 170 findings (hashed identifiers, e-mails and home paths, mostly test fixtures and signed fixtures), listed for follow-up.
+- Allow rules are scoped: the CHANGELOG-history, PR #515 and signed-fixture exemptions cover name detectors only, so e-mail, CPF, CNPJ, home-path and SSH-alias detectors still scan those paths. The blanket exemption for the privacy-pending paths was removed, and the third-party role address is matched on the address itself. Temporary rules expire on 2026-12-31 with a tracking reference.
+- The file name of a binary file is scanned too.
+- The report no longer prints a flagged name inside a file path: a path component that carries one is shown as `[masked:<hash>]` (text and JSON).
+- Identifiers detected on the whole path (home path, SSH alias, a CNPJ whose slash spans two components) are masked in the printed path too.
+- Temporary allow rules now cite real issues: #638 (regenerate the signed almanac fixture), #639 (review or remove rules before 2026-12-31), #640 (maintainer-identity leftovers); #641 tracks the CI gate and #642 the role-based wording of the placeholder organization name.
+- Review fixes in docs: redacted tracker references no longer pair a stale label with a dead link, the secret-prefix pre-flight no longer searches by a company name, and the loop-closure script runs validation, staging, commit and push inside the feature worktree (only cleanup returns to the root).
+- Anima naming examples and the wacli dogfood note get neutral file names.
+
 ### Added — `panoptes` 5.2.0 contract (reviewed candidate, outside every loaded path)
 
 - `docs/candidates/panoptes-5.2.0/CANDIDATE.md`: multi-harness coordination contract (status beacon, anti-entropy
