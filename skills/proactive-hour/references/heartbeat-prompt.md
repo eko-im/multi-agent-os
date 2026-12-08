@@ -11,8 +11,8 @@ scheduler that starts a fresh agent session.
 | `{{RULES_PATH}}`, `{{MEMORY_INDEX}}`, `{{DEPENDENCY_MAP}}` | rules SSOT, memory index, attack order of record |
 | `{{RUN_LOG}}`, `{{LOG_CAP}}`, `{{OPPORTUNITY_REGISTER}}` | one-line-per-decision log, its size cap, the register |
 | `{{WORLDS_MANIFEST}}`, `{{STATE_FILE}}` | inputs of `inventory` (stage 1) |
-| `{{SCRIPT}}`, `{{SCRIPT_SHA256}}`, `{{WORLDS_SHA256}}`, `{{CATALOG_SHA256}}` | the originals and the three SHA-256 pins; only Oscar moves a pin, after a merge of a reviewed SHA |
-| `{{KILL_SWITCH_FILE}}` | stop file read by `inventory` first (exit 3). Emilson decides, Oscar pauses and creates it |
+| `{{SCRIPT}}`, `{{SCRIPT_SHA256}}`, `{{WORLDS_SHA256}}`, `{{CATALOG_SHA256}}` | the originals and the three SHA-256 pins; only the orchestrator moves a pin, after a merge of a reviewed SHA |
+| `{{KILL_SWITCH_FILE}}` | stop file read by `inventory` first (exit 3). The human owner decides, the orchestrator pauses and creates it |
 | `{{WORK_DIR}}` | `mktemp -d` made by stage 1, holding the hashed copies and `inventory.json` |
 | `{{MIN_GUT}}`, `{{MAX_PICKS}}` | rank thresholds (defaults 8 and 3) |
 | `{{REPORT_CHANNEL}}`, `{{REPORT_PREFIX}}`, `{{REPORT_WORDS}}` | where and how decisions are reported |
