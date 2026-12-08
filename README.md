@@ -2,8 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-Plugin-blueviolet)](https://claude.ai/code)
-[![Version](https://img.shields.io/badge/Version-1.23.1-blue)](https://github.com/ekson73/multi-agent-os)
-[![Sentinel](https://img.shields.io/badge/Sentinel-Protocol-green)](https://github.com/ekson73/multi-agent-os/tree/main/sentinel)
+[![Version](https://img.shields.io/badge/Version-1.23.1-blue)](https://github.com/eko-im/multi-agent-os)
+[![Sentinel](https://img.shields.io/badge/Sentinel-Protocol-green)](https://github.com/eko-im/multi-agent-os/tree/main/sentinel)
 [![Branching: GitHub Flow](https://img.shields.io/badge/branching-GitHub%20Flow%20(Class%20B)-0a7bbb)](./AGENTS.md)
 
 A comprehensive Claude Code plugin for orchestrating AI agents in software development workflows.
@@ -61,7 +61,7 @@ A comprehensive Claude Code plugin for orchestrating AI agents in software devel
 Plugin management runs **inside a Claude Code session** via the `/plugin` command (not a shell `claude plugins` subcommand):
 
 ```text
-/plugin marketplace add ekson73/eko-claude-plugins
+/plugin marketplace add eko-im/eko-claude-plugins
 /plugin install maos@eko-claude-plugins
 /reload-plugins
 ```
@@ -72,7 +72,7 @@ Then run `/plugin` (Installed tab) to confirm, and `/help` to see the `/maos:*` 
 ### Pi package
 
 ```bash
-pi install git:github.com/ekson73/multi-agent-os@main
+pi install git:github.com/eko-im/multi-agent-os@main
 ```
 
 Loads MAOS `skills/` via the root `package.json` `pi` manifest. See [docs/multi-host-packaging.md](./docs/multi-host-packaging.md).
@@ -82,10 +82,10 @@ Loads MAOS `skills/` via the root `package.json` `pi` manifest. See [docs/multi-
 ```bash
 mkdir -p ~/.config/opencode/plugins
 curl -fsSL -o ~/.config/opencode/plugins/maos.js \
-  https://raw.githubusercontent.com/ekson73/multi-agent-os/main/packaging/opencode-maos/index.js
+  https://raw.githubusercontent.com/eko-im/multi-agent-os/main/packaging/opencode-maos/index.js
 ```
 
-Full skills: `npx skills add ekson73/multi-agent-os -g -a opencode`. Details: [packaging/opencode-maos](./packaging/opencode-maos/).
+Full skills: `npx skills add eko-im/multi-agent-os -g -a opencode`. Details: [packaging/opencode-maos](./packaging/opencode-maos/).
 
 
 ### Kiro (kiro-cli + Kiro IDE + Kiro Crew)
@@ -94,7 +94,7 @@ Kiro has **two independent skill loaders**, and the `skills` CLI reaches only on
 
 ```bash
 # 1 — kiro-cli AND the Kiro IDE default agent. Skills auto-become /slash commands.
-npx skills add ekson73/multi-agent-os -g -a kiro-cli
+npx skills add eko-im/multi-agent-os -g -a kiro-cli
 # 2 — Kiro Crew: a separate loader the skills CLI can't reach.
 #     Point it at what step 1 already wrote (one copy on disk, no clone, no repo path).
 kirocrew config set skills.extra_paths '["~/.kiro/skills"]'
@@ -108,7 +108,7 @@ The agent id is **`kiro-cli`** — `kiro`, `kiro-ide` and `kiro-crew` are **not*
 ### From source (local dev / self-use)
 
 ```bash
-git clone https://github.com/ekson73/multi-agent-os.git
+git clone https://github.com/eko-im/multi-agent-os.git
 claude --plugin-dir ./multi-agent-os     # load for this session
 claude plugin validate ./multi-agent-os  # validate the manifest
 ```
@@ -123,7 +123,7 @@ To make `maos` available to **everyone on a repository**, add to that project's 
 {
   "extraKnownMarketplaces": {
     "eko-claude-plugins": {
-      "source": { "source": "github", "repo": "ekson73/eko-claude-plugins" }
+      "source": { "source": "github", "repo": "eko-im/eko-claude-plugins" }
     }
   },
   "enabledPlugins": ["maos@eko-claude-plugins"]
