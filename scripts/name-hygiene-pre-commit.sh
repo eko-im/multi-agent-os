@@ -3,7 +3,8 @@
 #
 # Nothing installs this: no CI job runs it and no hook is wired for anyone. A contributor who wants it
 # opts in on their own clone, e.g.  ln -s ../../scripts/name-hygiene-pre-commit.sh .git/hooks/pre-commit
-# (or calls it from an existing hook). It checks only the staged files.
+# (or calls it from an existing hook). It checks only the staged files, as staged (the index), so
+# a partial `git add -p` or an unstaged edit cannot change the verdict.
 #
 # Default is advisory: it prints the findings (path, rule id, short hash; never the matched name) and
 # exits 0. Set NAME_HYGIENE_BLOCK=1 to make findings fail the commit.
@@ -19,7 +20,7 @@ while IFS= read -r -d '' f; do staged+=("$f"); done < <(git diff --cached --name
 
 mode=(--report-only)
 [ "${NAME_HYGIENE_BLOCK:-0}" = 1 ] && mode=()
-python3 "$CHECK" --root "$ROOT" "${mode[@]}" --paths "${staged[@]}"
+python3 "$CHECK" --root "$ROOT" "${mode[@]}" --index --paths "${staged[@]}"
 rc=$?
 [ "$rc" -eq 2 ] && echo "name-hygiene: configuration error (see above); commit not blocked by it" >&2 && exit 0
 exit "$rc"

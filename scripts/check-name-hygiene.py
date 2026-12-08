@@ -177,6 +177,19 @@ def email_ignored(addr: str) -> bool:
     return bool(re.match(r"^v?\d", dom.split(".")[0]))  # package@1.2.3 etc.
 
 
+def index_blobs(root: str, paths: list[str]) -> dict:
+    """path -> blob id of the file as staged, for --index. Symlinks (120000) and submodules (160000)
+    are left out, as the working-tree scan skips symlinks."""
+    out = subprocess.run(["git", "ls-files", "-s", "-z", "--", *paths], cwd=root, capture_output=True,
+                         check=True).stdout
+    blobs = {}
+    for rec in out.decode("utf-8", "replace").split("\0"):
+        meta, sep, path = rec.partition("\t")
+        if sep and meta.split()[0] in ("100644", "100755"):
+            blobs[path] = meta.split()[1]
+    return blobs
+
+
 def list_files(root: str, paths: list[str] | None):
     if paths:
         return [p for p in paths if os.path.isfile(os.path.join(root, p))]
@@ -199,7 +212,7 @@ def allowed(rules, path, detector, line, token):
     return False
 
 
-def scan(root, files, salt, deny, rules, self_paths):
+def scan(root, files, salt, deny, rules, self_paths, blobs=None):
     exact = {e["hash"]: e for e in deny if e["mode"] == "x"}
     prefix = {e["hash"]: e for e in deny if e["mode"] == "p"}
     findings = []
@@ -231,21 +244,37 @@ def scan(root, files, salt, deny, rules, self_paths):
         return any(cpf_ok(re.sub(r"\D", "", m.group(0))) for m in CPF_RE.finditer(comp)) or \
             any(cnpj_ok(re.sub(r"\D", "", m.group(0))) for m in CNPJ_RE.finditer(comp))
 
-    def shown(path: str) -> str:
-        """The path as printed: a component that carries a flagged identifier is replaced by a
-        salted-hash placeholder, so the report never republishes the name it exists to keep out."""
-        return "/".join(("[masked:%s]" % short_hash(salt, c.lower())) if comp_flagged(c) else c
-                        for c in path.split("/"))
+    def shown(path: str, toks=()) -> str:
+        """The path as printed: every identifier detected on the whole path (toks: a home-path name, an
+        SSH alias, a CNPJ whose slash spans two components) and every component that carries a flagged
+        identifier is replaced by a salted-hash placeholder, so the report never republishes the name
+        it exists to keep out."""
+        toks = sorted({t for t in toks if t}, key=len, reverse=True)
+        rx = re.compile("|".join(re.escape(t) for t in toks), re.I) if toks else None
+        pieces, found = (rx.split(path), rx.findall(path)) if rx else ([path], [])
+        out = ""
+        for i, piece in enumerate(pieces):
+            out += "/".join(("[masked:%s]" % short_hash(salt, c.lower())) if c and comp_flagged(c) else c
+                            for c in piece.split("/"))
+            if i < len(found):
+                out += "[masked:%s]" % short_hash(salt, found[i])
+        return out
     for path in files:
         if path in self_paths:
             continue
         full = os.path.join(root, path)
-        if os.path.islink(full):
+        if blobs is None and os.path.islink(full):
             continue
         try:
-            with open(full, "rb") as fh:
-                blob = fh.read(TEXT_LIMIT)
-        except OSError:
+            if blobs is not None:  # --index: what will be committed, not the working tree
+                if path not in blobs:
+                    continue
+                blob = subprocess.run(["git", "cat-file", "blob", blobs[path]], cwd=root, capture_output=True,
+                                      check=True).stdout[:TEXT_LIMIT]
+            else:
+                with open(full, "rb") as fh:
+                    blob = fh.read(TEXT_LIMIT)
+        except (OSError, subprocess.CalledProcessError):
             continue
         name_text = path  # file names leak too, binary or not: the name is always scanned
         if b"\0" in blob[:8000] or blob.startswith(b"%PDF"):
@@ -283,11 +312,13 @@ def scan(root, files, salt, deny, rules, self_paths):
             for m in (SSH_ALIAS_RE.finditer(line) if "git@github.com-" in line else ()):
                 if m.group(1).lower() not in GENERIC_ALIAS:
                     hits.append(("ssh-alias", m.group(1)))
+            if lineno == 0:
+                disp = shown(path, [tok for _d, tok in hits])
             for det, tok in hits:
                 if allowed(rules, path, det, line, tok):
                     continue
                 findings.append({
-                    "file": shown(path),
+                    "file": disp,
                     "line": lineno,
                     "detector": det,
                     "hash": short_hash(salt, tok),
@@ -301,6 +332,8 @@ def main(argv=None) -> int:
     ap.add_argument("--denylist", default=None)
     ap.add_argument("--allow", default=None)
     ap.add_argument("--paths", nargs="*", help="limit to these repo-relative files (e.g. the PR diff)")
+    ap.add_argument("--index", action="store_true",
+                    help="scan the staged (index) contents of --paths instead of the working tree")
     ap.add_argument("--report-only", action="store_true", help="always exit 0 (advisory mode)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -310,12 +343,13 @@ def main(argv=None) -> int:
     try:
         salt, deny = load_denylist(deny_path)
         rules = load_allow(allow_path)
-        files = list_files(root, a.paths)
+        blobs = index_blobs(root, a.paths or []) if a.index else None
+        files = list(blobs) if blobs is not None else list_files(root, a.paths)
     except (OSError, ValueError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         print(f"check-name-hygiene: config error: {exc}", file=sys.stderr)
         return 2
     self_paths = {os.path.relpath(p, root) for p in (deny_path, allow_path)}
-    findings = scan(root, files, salt, deny, rules, self_paths)
+    findings = scan(root, files, salt, deny, rules, self_paths, blobs)
     warnings = warn_expired(rules)
     if a.json:
         print(json.dumps({"findings": findings, "count": len(findings)}, indent=2))

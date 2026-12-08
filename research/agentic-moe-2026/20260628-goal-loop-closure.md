@@ -99,7 +99,7 @@ rm -f .git/index.lock              # SÓ se stale + seu sign-off
 # 1) mover o trabalho raiz → worktree (C04). main==origin/main (#176) → stash pop sem conflito
 git stash push -u -m maos-agora-loop-closure
 git worktree add .worktrees/loop-closure -b feature/TICKET-XX-maos-agora-loop-closure origin/main
-(cd .worktrees/loop-closure && git stash pop)   # subshell: the shell stays at the repo root
+cd .worktrees/loop-closure && git stash pop   # steps 2-4 run HERE, inside the worktree
 
 # 2) gates C07 verdes ANTES do commit
 gitleaks detect --no-banner && openspec validate --specs && bash tests/validate-plugin.sh
@@ -124,7 +124,8 @@ gh pr create --base main --title "feat(maos-hub): gating-seam + goal-loop closur
 # PDCA até convergência (Amazon Q + CI verdes; Snyk ERROR≠finding; CodeRabbit PENDING≠blocker)
 # gh pr merge --squash --delete-branch        # ← só após "merge" explícito seu
 
-# 5) boy-scout: limpar worktrees prunable (de DENTRO de uma worktree; no raiz os hooks bloqueiam)
+# 5) boy-scout: voltar ao raiz só para a limpeza (nenhum commit aqui), depois remover a worktree
+cd ~/Projects/multi-agent-os
 git worktree prune && git worktree remove .worktrees/loop-closure
 ```
 

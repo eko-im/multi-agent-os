@@ -127,5 +127,30 @@ NAME_HYGIENE_BLOCK=1 bash "$HOOK" >/dev/null 2>&1; brc=$?
 [ "$brc" -eq 1 ] && ok "pre-commit helper blocks with NAME_HYGIENE_BLOCK=1" || bad "pre-commit helper block mode (rc=$brc)"
 git reset -q docs/staged.md; rm -f docs/staged.md
 
+# The helper judges the index, not the working tree: a partial add or an unstaged edit cannot flip it.
+# A fresh repo holds only this file, so nothing else staged can decide the verdict.
+I="$(mktemp -d)" && [ -d "$I" ] && cp -r scripts .github "$I/" && cd "$I" && git init -q . && mkdir -p docs || exit 1
+printf 'Talk to Zorblax today\n' > docs/staged2.md; git add docs/staged2.md
+printf 'clean text only\n' > docs/staged2.md                      # unstaged edit hides the token on disk
+NAME_HYGIENE_BLOCK=1 bash "$HOOK" >/dev/null 2>&1; irc=$?
+[ "$irc" -eq 1 ] && ok "pre-commit helper blocks a token that is only in the index" || bad "index-only token passed (rc=$irc)"
+git add docs/staged2.md
+printf 'Talk to Zorblax today\n' > docs/staged2.md                 # token only in the unstaged edit
+NAME_HYGIENE_BLOCK=1 bash "$HOOK" >/dev/null 2>&1; irc=$?
+[ "$irc" -eq 0 ] && ok "pre-commit helper ignores a token only in the working tree" || bad "unstaged-only token blocked (rc=$irc)"
+cd "$T" && rm -rf "$I" || exit 1
+
+# Identifiers detected on the whole path (home path, SSH alias) are masked in the printed path too.
+mkdir -p mirror/home/samplemaintainer && printf 'x\n' > mirror/home/samplemaintainer/readme.md
+printf 'x\n' > 'mirror/git@github.com-samplealias:o.md'; git add -A
+pout="$(python3 "$CHECK" --root "$T" --paths mirror/home/samplemaintainer/readme.md 'mirror/git@github.com-samplealias:o.md' 2>&1)"
+pjson="$(python3 "$CHECK" --root "$T" --json --paths mirror/home/samplemaintainer/readme.md 'mirror/git@github.com-samplealias:o.md' 2>&1)"
+if printf '%s\n%s' "$pout" "$pjson" | grep -qi 'samplemaintainer\|samplealias'; then
+  bad "path-level identifier printed unmasked ($pout)"
+else
+  printf '%s' "$pout" | grep -q 'home-path' && printf '%s' "$pout" | grep -q 'ssh-alias' \
+    && ok "path-level identifiers masked in the printed path" || bad "path-level detections missing ($pout)"
+fi
+
 echo "test-name-hygiene: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
