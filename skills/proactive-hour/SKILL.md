@@ -11,10 +11,10 @@ description: >
   heartbeat", "hora da proatividade", "acordar e agir de hora em hora", "/proactive-hour", "initiative-pulse",
   "Anima-Forge hour" (both merged here).
   Composes on-call-shift, work-compass, pulse, work-drain, ooda-loop and virtuous-spiral.
-version: "0.1.0"
+version: "0.2.2"
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.2.2"
   family: orchestration-convergence
   display_name: "A Hora da Pró-atividade"
   dogfood_status: read-only-inventory-dogfood  # one read-only box inventory; no live hourly cycle yet
@@ -43,11 +43,14 @@ The skill owns only the deterministic part, one stdlib script: `bin/proactive_ho
 | `minds` | 3 dominant + 1 opposite inside an 11/15/23/33 set | no |
 | `matrix` | regenerates `references/minds-matrix.md` (drift-tested) | no |
 | `health` | liveness OK/IDLE/STALE (exit 6) from the state file and run log, report-only | no |
+| `cadence` | pulse gate and recorder: usage band, due check, no-op backoff 60→120→240, FULL ≤ 1/24 h with novelty ([`references/pulse-contract.md`](references/pulse-contract.md)) | no |
 
 Run it only as `python3 -I`, from a `mktemp -d` copy already hashed against the pins (script,
 world manifest and mind catalog); a pin mismatch means **report once and exit**, never fall back to
 applying the rules without the script. Only Oscar moves a pin, after a merge of a reviewed SHA; a script change is class 2.
-`inventory` needs `--worlds-sha256` and the kill-switch file, `minds` needs `--catalog-sha256`.
+`inventory` and `cadence` need the kill-switch file, `inventory` needs `--worlds-sha256`, `minds` needs `--catalog-sha256`.
+The event-first pulses (`project-push-pulse`, `prosperity-pulse`, the `self-evolution-pulse` mode of
+`virtuous-spiral`) reuse this script through `cadence`; their shared rules are in `references/pulse-contract.md`.
 
 ## The cycle
 
@@ -143,7 +146,9 @@ operator retracts it, or after 3 false-positive picks that caused rework.
 
 `python3 -I -m unittest discover -s skills/proactive-hour/tests -v` (stdlib, no network). The
 `rank` scenarios start from the 15 of `initiative-pulse` 0.2.0.
-
 | Version | Date | Change |
 |---|---|---|
+| 0.2.2 | 2026-12-07 | Daily cap of P0 ACTs per pulse: `--max-p0-per-day` (env `PROACTIVE_HOUR_MAX_P0_PER_DAY`, default 1), rolling 24 h; over the cap → `NOOP p0-daily-cap`, no session; capped P0s summarized once on the next clock record (`p0_capped_pending`). Script SHA changes, so the pin moves after review. |
+| 0.2.1 | 2026-12-07 | Cadence hardening: the record step applies the usage bands like the gate (fail-closed, writes nothing when blocked); event dedup by `--event-id` and a configurable minimum gap between ACTs (`--min-act-gap-min`, default 60; P0 bypasses the gap, but keeps id dedup and usage bands); naive or unreadable `last_full_at` never grants FULL; explicit 5-min clock-gate slack; deferred events picked up by the next record; state lock for overlapping ticks. Script SHA changes, so the pin moves after review. |
+| 0.2.0 | 2026-12-07 | `cadence` subcommand for the pulse family (one state file: `inventory` keeps the `cadence` key); `references/pulse-contract.md`; 23 new scenarios. Script SHA changes, so the pin moves after review. |
 | 0.1.0 | 2026-12-05 | First preset: inventory + delta, rank, minds, matrix, heartbeat prompt (24x7 hourly); red-team round 1 hardening (pins, allowlist, kill-switch file, closed messages, forced FULL). |

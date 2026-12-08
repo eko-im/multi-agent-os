@@ -15,6 +15,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Heartbeat prompt: level-triggered acts with existence checks, events only wake stage 1, JSON decision lines with closed fields, an independent subagent reviews every diff (no self-review), and the engine never edits its own script, prompt, catalog, manifest, pins or kill-switch.
 - Not taken, with reasons in ADR-021: a lease in the register, dropping the risk-sized mind sets, self-evolution triggers with automatic rollback, an auditor pinned to the previous version.
 
+### Fixed — `proactive-hour` 0.2.2: pulse wrapper keeps `record.json` for the stage 2 session
+
+- `references/operations.md`, pulse adapter: the capped-P0 summary is still delivered before any exit. `record.json` is now removed only on NOOP (after the decision) and, on ACT, only after the stage 2 session, so the session reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The `EXIT` trap still cleans `$W` at the end.
+- Wrapper tests no longer depend on the caller's environment (`PULSE_PROMPT` is set by the test). New wrapper scenario w03 (ACT keeps the record for stage 2). `proactive_hour.py` unchanged.
+
+### Fixed — `proactive-hour` 0.2.2: capped-P0 summary delivered by the pulse wrapper
+
+- `references/operations.md`, pulse adapter: after every clock record and before any exit or the `EXIT` trap, the wrapper reads `p0_capped_pending` from `record.json`; if `count` > 0 it appends one JSON line to the operator's `PULSE_OUTBOX` (or prints it to stdout), even when the clock record is `NOOP`. Only then it removes `record.json` and decides ACT/NOOP. Documentation only: `proactive_hour.py` is unchanged.
+- `references/operations.md`: at activation, the operator logs the effective daily P0 cap (flag, else env, else default 1) and checks it against the private overlay.
+- `references/pulse-contract.md`: the script does not sum across pulses; the fleet P0 cap is enforced by the sum of the per-pulse caps in the private overlay and by cost control.
+- 2 new wrapper scenarios (w01, w02).
+
+### Added — `proactive-hour` 0.2.2: daily cap of P0 ACTs per pulse
+
+- `cadence` caps P0 ACTs per pulse in a rolling 24 h window: `--max-p0-per-day` (env `PROACTIVE_HOUR_MAX_P0_PER_DAY`), default 1 (most conservative); 0 disables P0 ACTs. A negative value is a usage error.
+- A P0 over the cap → `NOOP p0-daily-cap`: no session, no ACT recorded, id not added to the seen history. The check runs under the same state lock, after the event-id dedup, and also applies in the ≥ 95 % / unknown band.
+- The same P0 id counts once in the 24 h window: a repeat is `NOOP duplicate-event` even if it left the 50-id seen history.
+- Blocked P0s increment a pending counter in the state (`cadence.p0_capped`); the next clock record exposes `p0_capped_pending` (`count`, `ids`) for one summary to the orchestrator and resets it.
+- No automatic cap adjustment. `pulse-contract.md`: the sum of the per-pulse daily P0 caps must not exceed the fleet cap defined by cost control.
+- `SKILL.md` 0.2.1 history row: "(P0 bypasses the gap, but keeps id dedup and usage bands)".
+- 7 new cadence scenarios (124 in the suite). The script SHA changes; the pin moves only after review.
+
+### Fixed — `proactive-hour` 0.2.1: pulse cadence hardening
+
+- `cadence` record (with `--inventory`) now applies the same weekly-usage bands as the gate, fail-closed (unknown usage = P0 only); a blocked record writes nothing, so the novelty stays pending.
+- Event dedup: `--event-id` (opaque, stored through `safe_id`, last 50) makes a repeated event `NOOP duplicate-event`; an `event` trigger within `--min-act-gap-min` (default 60) of the last ACT is `NOOP min-act-gap`; P0 ignores the minimum gap between ACTs (it is urgent by definition), but stays subject to the event-id dedup and to the usage bands.
+- `last_full_at` that is naive or unreadable is invalid and fails closed to LIGHT (missing still allows the first FULL).
+- The clock gate slack is explicit: 5 min (`CADENCE_GATE_SLACK_SECONDS = 300`), so a fixed hourly schedule that wakes a little early is not skipped; the 24 h FULL cap has no slack.
+- An event held by the minimum gap is deferred, not dropped: the next clock or event record after the gap turns it into ACT.
+- Overlapping ticks serialize their state read-modify-write with an exclusive lock on `<state>.lock`. The kill-switch is checked again after the lock. A deferred event is picked up only after the minimum ACT gap, even when the gate slack lets a clock tick in early.
+- The deferred ids are merged into the seen history before the current event id is appended, so the current id is never evicted by the 50-id limit (review thread 13).
+- The pulse adapter wrapper passes every path as one argument (shell function, quoted).
+- `references/operations.md`: a pulse adapter wrapper in the order kill-switch → pins → cadence gate → inventory → cadence record, deciding by `cadence.decision` of the record step.
+- `tests/test_pulse_contract.py`: the private-term list (and its unsalted hash prefixes) is removed from the repository; the scan reads an operator file outside the repository via `PULSE_PRIVATE_TERMS_FILE` and skips with a notice when unset; the scan's self-test uses synthetic terms. `skills/README.md` count aligned to the 118 top-level skills tracked by git.
+- 10 new cadence scenarios (98 in the suite). The script SHA changes; the pin moves only after review.
+
+### Changed — repository moved to the `eko-im` organization
+
+- The repository moved from `ekson73/multi-agent-os` to `eko-im/multi-agent-os` on 2026-12-06 (old URLs redirect). Operational locators now name `eko-im`: install commands, `plugin.json`/`package.json` repository URLs, the `packaging/opencode-maos` files, README/SECURITY, skill docs (including `skills/ttl-policy/SKILL.md`), PROV headers, the `res-guard.service` Documentation link and the `protocols/*.md` CANONICAL headers. Historical records, PR links and the `maos-mcp-hub` stored identity (`_OWN_REPO`) are unchanged; the hub identity needs its own migration. Refs eko-im/eko-backlog#368.
+
+### Added — pulse family: `project-push-pulse`, `prosperity-pulse` 0.1.0 and the `self-evolution-pulse` mode
+
+- Event-first pulses, one owner per front: `skills/project-push-pulse/` ("A Hora da Entrega", one parameterized skill instantiated per project; woken by GitHub push, PR, issue and CI events), `skills/prosperity-pulse/` ("A Hora da Prosperidade"; woken by opportunity, metric or feedback signals; its DoD is a ready package — value thesis, prototype, unpublished landing page, proposed price — handed to the human owner, and it stops at the last reversible step: no charging, contracting, announcing or publishing on their behalf) and `skills/virtuous-spiral/references/self-evolution-pulse.md` ("A Hora da Autoevolução", a mode of `virtuous-spiral` §9 woken by "delivery completed"; `virtuous-spiral` 0.5.0, floor hash unchanged). No soul-names. The `-pulse` suffix names the family and is not derived from the `pulse` skill; each pulse composes it.
+- `skills/proactive-hour/references/pulse-contract.md`: the shared closed fields (owner, reviewers, trigger, safety-net clock, one state file, DoR, DoD, deliverable, motivation, intention, cost budget ≤ 2 % weekly per pulse, ≤ 10 % for all routines), stage 1 without a model call, weekly-usage bands (≥ 60 % daytime every 2 h, ≥ 80 % events and P0 only, ≥ 95 % P0 only; unknown usage fails closed), access failure escalates instead of degrading, GUT × Eisenhower priority, minds, the L1–L6 agency stack, the floor and a slot prompt template.
+- `proactive-hour` 0.2.0: new `cadence` subcommand in `bin/proactive_hour.py` (gate without `--inventory`, recorder with it): no-op backoff 60 → 120 → 240 min after 3 no-ops in a row, back to 60 on the first novelty (an event or P0 trigger is novel by itself; a clock tick is novel when the inventory hash differs from the last one cadence recorded), FULL at most once per 24 h (hard cap) and only with novelty, at most 1 subagent; `--local-hour` is required; `inventory` now keeps the `cadence` key so each pulse has one state file. No new orchestrator. The script SHA changes, so its pin moves only after review. 15 new `cadence` scenarios and 8 contract tests (`test_pulse_contract.py`, including a no-private-names scan that keeps private terms only as hashes); 88 scenarios in the suite.
+- Merging switches nothing on: no routine is created; activation stays with the orchestrator after red-team clearance and the cost opinion.
+
 ### Added — `proactive-hour` 0.1.0: A Hora da Pró-atividade, hourly proactive heartbeat preset
 
 - New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed (free only when the scheduler runs `inventory` before it opens a session). FULL sweeps run every 3 h and are forced when the last one is older than 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Merging it switches nothing on: activation needs the explicit order of Emilson (t443u) and a cost opinion. Before class A or B, `rank` applies the operator floor (deny by default: allowlisted action × non-trunk target, a normalized verb+object net over every string, `decision-engine` routing); reviewer corpora are kept as test fixtures and the heartbeat prompt states the executor requirements.
@@ -29,6 +76,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed — goal-recovery provenance gate refuses unread-only citations
 
 - `skills/goal-recovery/bin/validate_envelope.py`: a handoff or DoD envelope with `confidence>0`, `inconclusive.flag=false` and no `recovered_from` entry with `read: true` (only `read:false`, non-boolean `read`, `read` missing or non-object entries) is now a SpecError (exit 3), the same as an empty list. Setting `inconclusive.flag=true` still defers it. Schemas and SKILL.md list the new case. Tests in `skills/goal-recovery/tests/run-tests.sh`; mutation-checked manually (the new gates fail on main) (ekson73/eko-backlog#364).
+
+### Fixed — fail closed in hooks and test fixtures (#399, #495)
+
+- `session-fission/snapshot.sh`: a gitleaks scanner error is no longer reported as
+  `findings`, and a non-zero gitleaks exit no longer aborts before the manifest (#399).
+- `preflight` SessionStart heal never rebases; a diverged branch DEFERs. Rebase is
+  opt-in via `GSS_ALLOW_REBASE=1`. Fast-forward of a clean tree is unchanged.
+- `session-fission/snapshot.sh`: the gitleaks log check no longer pipes into
+  `grep -q` (SIGPIPE 141 under pipefail turned an ERR scan into `clean`); a manifest
+  whose scan did not complete (`scan-error`/`skipped`) is never reused, so a retry
+  re-scans instead of reporting `cached`. ANSI codes are stripped with a literal ESC byte (BSD sed does not expand `\x1b`).
+- `worktree-gate.sh`: an unexpected fault while gating a git command now blocks
+  (exit 2) instead of letting the command run, including a run-log allocation
+  failure before the self-heal trap, an exit 0 that reached no verdict (how macOS bash 3.2 reports a `set -u` abort) and a large git input (no SIGPIPE in the fault classifier). The AI-CLI self-heal relay is opt-in
+  (`MAOS_SELFHEAL=1`, off by default) and proposal-only: verified read-only
+  harnesses (kiro-cli, claude, codex), answer saved to an owner-only (0600) proposal file, no write or
+  shell tools.
+- `worktree-gate.sh` self-heal (opt-in): reads are limited to the repository of the script under repair (Claude: `Read(//<repo>/**),Grep,Glob` with that repo as cwd); a harness whose read tool can reach any path (kiro-cli `fs_read`, codex read-only sandbox) is no longer launched by the gate. `snapshot.sh`: reusing a snapshot returns its recorded scan state (`clean` or `findings`) with `"cached":true`, instead of a bare `"gitleaks":"cached"` that hid findings.
+- Test fixtures: new `tests/lib/fixture-guard.sh` stops allocation, mkdir and
+  directory-entry failures and inherited `GIT_DIR` before any git mutation; applied to
+  the locus, gitleaks-config, preflight-r0 and worktree-gate suites (#495).
 
 ### Added — `cloud-iac-engineer` agent
 

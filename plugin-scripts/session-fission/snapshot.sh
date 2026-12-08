@@ -5,7 +5,7 @@
 #  * @reason Copy the source transcript to a backup dir + write a manifest + run gitleaks,
 #  *         BEFORE any archive/reseed op. The source is read-only; this only copies OUT.
 #  * @impact Writes a snapshot + manifest under the backup dir. Never touches the source.
-#  * @version 0.1.0
+#  * @version 0.1.2
 #  */
 
 set -euo pipefail
@@ -62,18 +62,29 @@ EXISTING=""
 shopt -s nullglob
 _manifests=( "$BACKUP_DIR"/*.manifest.yaml )
 shopt -u nullglob
+# Reuse only a manifest whose scan COMPLETED (gitleaks clean or findings) and whose
+# snapshot file ITSELF still exists. A scan-error/skipped manifest must never be
+# reused: a retry after fixing the scanner has to re-scan, not report "cached" over
+# an incomplete scan; a stale manifest whose .jsonl was deleted must not report a
+# phantom reuse either. Every matching manifest is checked, not just the first.
 if [ "${#_manifests[@]}" -gt 0 ] && printf '%s' "$SHA" | grep -qE '^[0-9a-f]{64}$'; then
-  EXISTING="$(grep -l "source_sha256: \"$SHA\"" "${_manifests[@]}" 2>/dev/null | head -1 || true)"
+  for _m in "${_manifests[@]}"; do
+    grep -qF "source_sha256: \"$SHA\"" "$_m" 2>/dev/null || continue
+    _gl="$(sed -n 's/^gitleaks: "\(.*\)"$/\1/p' "$_m" | head -1 || true)"
+    case "$_gl" in clean|findings) ;; *) continue ;; esac
+    [ -f "${_m%.manifest.yaml}" ] || continue
+    EXISTING="$_m"; break
+  done
 fi
-# Only reuse when the snapshot file ITSELF still exists — a stale manifest whose
-# .jsonl was deleted must NOT report a phantom reuse; fall through to re-create.
-if [ -n "$EXISTING" ] && [ -f "${EXISTING%.manifest.yaml}" ]; then
+if [ -n "$EXISTING" ]; then
   SNAP="${EXISTING%.manifest.yaml}"
   # Mirror the cache-miss envelope's key set (gitleaks + sanitized_utc) so callers
   # parse a stable schema regardless of cache hit/miss; values come from the manifest.
   EX_UTC="$(sed -n 's/^sanitized_utc: "\(.*\)"$/\1/p' "$EXISTING" | head -1)"
-  printf '{"status":"ok","idempotent":true,"snapshot_path":"%s","manifest_path":"%s","source_sha256":"%s","gitleaks":"cached","sanitized_utc":"%s","note":"identical SHA already snapshotted — reused"}\n' \
-    "$(json_escape "$SNAP")" "$(json_escape "$EXISTING")" "$SHA" "$(json_escape "$EX_UTC")"
+  # The recorded scan state is returned as is (clean | findings): a reuse must never turn a
+  # non-clean snapshot into a bare "cached". `cached` is a separate flag.
+  printf '{"status":"ok","idempotent":true,"cached":true,"snapshot_path":"%s","manifest_path":"%s","source_sha256":"%s","gitleaks":"%s","sanitized_utc":"%s","note":"identical SHA already snapshotted — reused"}\n' \
+    "$(json_escape "$SNAP")" "$(json_escape "$EXISTING")" "$SHA" "$_gl" "$(json_escape "$EX_UTC")"
   exit 0
 fi
 
@@ -84,17 +95,55 @@ MANIFEST="$SNAP.manifest.yaml"
 cp -p "$TRANSCRIPT" "$SNAP"
 
 # gitleaks scrub (best-effort; reported, not enforced here).
-# Distinguish tool errors from real findings: gitleaks exits 0=clean, 1=leaks,
-# anything else=tool error (do NOT misreport an error as "findings"). `detect
-# --source` kept for broad version compat (newer `dir` subcommand breaks older installs).
+# gitleaks exits 1 BOTH on a real finding AND on a fatal scanner error (bad
+# --source, unreadable --config), so the exit code alone cannot tell them apart
+# (#399). Disambiguate with --report-path: a real finding writes a non-empty
+# report; a fatal error never reaches the report step. `detect --source` kept for
+# broad version compat (newer `dir` subcommand breaks older installs).
+# The `|| GL_RC=$?` keeps a non-zero exit from tripping `set -e` before the
+# manifest is written.
 GL="skipped"
 if command -v gitleaks >/dev/null 2>&1; then
-  gitleaks detect --no-git --source "$SNAP" >/dev/null 2>&1
-  case $? in
-    0) GL="clean" ;;
-    1) GL="findings" ;;
-    *) GL="scan-error" ;;
-  esac
+  # Private dir: the report path does not exist until gitleaks writes it, so
+  # "present + non-empty" can only mean gitleaks wrote a finding report.
+  GL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/snapshot-gitleaks.XXXXXX")" || GL_DIR=""
+  if [ -z "$GL_DIR" ]; then
+    GL="scan-error"
+  else
+    GL_REPORT="$GL_DIR/report.json"
+    GL_LOG="$GL_DIR/stderr.log"
+    GL_RC=0
+    trap 'rm -rf "$GL_DIR"' EXIT   # the report may name findings; never leave it behind
+    # --redact: only the report's presence is used, so secret values are never written.
+    NO_COLOR=1 gitleaks detect --no-git --redact --source "$SNAP" \
+      --report-format json --report-path "$GL_REPORT" >/dev/null 2>"$GL_LOG" || GL_RC=$?
+    # gitleaks logs a mid-scan error and keeps going, so a partial scan can still
+    # exit 0 (no findings) or 1 with a non-empty report. An ERR/FTL log line means
+    # the scan was incomplete: report scan-error, never clean/findings. The log
+    # stays in the private dir and is never printed.
+    # NO_COLOR=1 above; ANSI codes are also stripped, since coloured zerolog output
+    # writes the level as ESC[31mERR ESC[0m with no surrounding whitespace.
+    # No pipe into `grep -q`: an early match would close the pipe, the writer would
+    # take SIGPIPE (141) and, under pipefail, an ERR scan would read as "clean". The
+    # ANSI-stripped log is written to the private dir first; if that step fails, the
+    # log cannot be checked and the scan is reported as scan-error (fail closed).
+    GL_LOG_PLAIN="$GL_DIR/stderr.plain.log"
+    # A literal ESC byte, not "\x1b": BSD sed (macOS) does not expand \x1b, which
+    # would leave the colour codes in and hide a coloured ERR.
+    ESC="$(printf '\033')"
+    if ! sed "s/${ESC}\[[0-9;]*m//g" "$GL_LOG" > "$GL_LOG_PLAIN" 2>/dev/null; then
+      GL="scan-error"
+    elif grep -Eq '(^|[[:space:]])(ERR|FTL)([[:space:]]|$)|"level":"(error|fatal)"' "$GL_LOG_PLAIN"; then
+      GL="scan-error"
+    elif [ "$GL_RC" -eq 0 ]; then
+      GL="clean"
+    elif [ "$GL_RC" -eq 1 ] && [ -s "$GL_REPORT" ] && [ "$(tr -d '[:space:]' < "$GL_REPORT")" != "[]" ]; then
+      GL="findings"
+    else
+      GL="scan-error"
+    fi
+    rm -rf "$GL_DIR"; trap - EXIT
+  fi
 fi
 
 SOURCE_Y="$(yaml_sq "$TRANSCRIPT")"
