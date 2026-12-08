@@ -92,4 +92,7 @@ DoR: {{dor}}. DoD: {{dod}}. Deliverable: {{deliverable}}.
 Rank with `rank`, size minds with `minds`, act on <= 3 picks to verified delivery.
 Reviewers: {{reviewers}}. Budget: {{cost_budget}}. Floor: references/pulse-contract.md#floor.
 No decision -> no post. One log line per decision.
+Instance id: {{instance_id}}. Use the target repository's identification key; without one, `Pulse-Instance:`.
 ```
+
+`{{instance_id}}` is opaque: `sha256[:12]` of harness + host + session + script SHA.

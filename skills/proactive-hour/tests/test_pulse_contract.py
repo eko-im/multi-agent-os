@@ -10,9 +10,11 @@ PULSES = {
     "project-push-pulse": ROOT / "skills/project-push-pulse/SKILL.md",
     "prosperity-pulse": ROOT / "skills/prosperity-pulse/SKILL.md",
     "self-evolution-pulse": ROOT / "skills/virtuous-spiral/references/self-evolution-pulse.md",
+    "cure-research-pulse": ROOT / "skills/virtuous-spiral/references/cure-research-pulse.md",
 }
 DISPLAY = {"project-push-pulse": "A Hora da Entrega", "prosperity-pulse": "A Hora da Prosperidade",
-           "self-evolution-pulse": "A Hora da Autoevolução"}
+           "self-evolution-pulse": "A Hora da Autoevolução",
+           "cure-research-pulse": "A Hora da Cura"}
 FIELDS = ("owner", "reviewers", "trigger", "safety_net_clock", "state_file", "cost_budget")
 CONTRACT_WORDS = (r"\bdor\b|\*\*DoR\*\*", r"\bdod\b|\*\*DoD\*\*", r"deliverable", r"motivation", r"intention")
 # Public repository: no client, company, account, private repo or own-agent names, message ids,
@@ -74,6 +76,10 @@ class PulseContract(unittest.TestCase):
                        "at most 1 subagent", "**not quota**", "≤ 2 %", "≤ 10 %", "## Floor",
                        "a declaration is not an authorization"):
             self.assertIn(needle, text)
+        template = text.split("## Prompt template", 1)[1]
+        for needle in ("{{instance_id}}", "target repository's identification key", "`Pulse-Instance:`",
+                       "opaque", "`sha256[:12]` of harness + host + session + script SHA"):
+            self.assertIn(needle, template, needle)
 
     def test_p06_prosperity_stops_at_the_last_reversible_step(self):
         text = PULSES["prosperity-pulse"].read_text(encoding="utf-8")
@@ -97,6 +103,18 @@ class PulseContract(unittest.TestCase):
         self.assertEqual(private_hits("see zzsynthetic-alpha here", terms), ["zzsynthetic-alpha"])
         self.assertTrue(private_hits("see t" + "123u", []))
         self.assertEqual(private_hits("a generic owner and reviewers", terms), [])
+
+    def test_p09_cure_research_pulse_keeps_its_research_floor(self):
+        text = PULSES["cure-research-pulse"].read_text(encoding="utf-8")
+        for needle in ("Research and synthesis only; never medical advice", "no PII",
+                       "evidence grade explicit", "Outputs are drafts", "No spend and no external send",
+                       "Harm containment", '"in silico hypothesis, not validated"', "`--max-p0-per-day`",
+                       "mode of `virtuous-spiral`", "Never the state file or its directory",
+                       "`cure-research-draft.md`", "No pathogen enhancement", "transmissibility",
+                       "no synthesis or production protocol", "First week",
+                       "No design or optimization of harm", "gain of function", "synthesis route",
+                       "already approved drug", "dual-use finding", "do not store the detail"):
+            self.assertIn(needle, text, needle)
 
 if __name__ == "__main__":
     unittest.main()

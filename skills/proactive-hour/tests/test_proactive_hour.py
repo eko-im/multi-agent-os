@@ -745,8 +745,8 @@ class Guards(unittest.TestCase):
         self.assertIn("unprotected", prompt)
         self.assertLess(len(skill.splitlines()), 150)
         for text in (skill, adr):  # B2
-            self.assertIn("t443u", text)
             self.assertIn("explicit order", text)
+        self.assertIn("t443u", adr)  # the public SKILL.md names roles, not people or message ids
         for text in (ops, adr):  # M6
             self.assertIn("Penny Purser", text)
             self.assertIn("24", text)
