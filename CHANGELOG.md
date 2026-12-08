@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `proactive-hour` 0.2.3: instance id field in the pulse prompt template
+
+- `skills/proactive-hour/references/pulse-contract.md`: the prompt template carries an instance id slot. The id goes in the target repository's own identification key; without one, in a `Pulse-Instance:` line. The id is opaque: `sha256[:12]` of harness + host + session + script SHA. `test_pulse_contract.py` (p05) covers it. `proactive_hour.py` and the contract mechanics are unchanged.
+- `skills/proactive-hour/SKILL.md` names roles (the human owner, the cost reviewer, the orchestrator) instead of people, and drops a message id; `test_proactive_hour.py` checks that id in the ADR only.
+
 ### Added — `cure-research-pulse` mode of `virtuous-spiral` ("A Hora da Cura")
 
 - `skills/virtuous-spiral/references/cure-research-pulse.md`: signal-first pulse for in silico research on a human disease (public literature, open databases, falsifiable hypotheses, evidence review, in silico screening), under the shared pulse contract and the pulse adapter of `proactive-hour`. Floor: research and synthesis only, never medical advice; no identifiable health data or PII; cited sources with an explicit evidence grade; drafts only; no spend or external send without approval; no third-party contact, real experiment, efficacy claim, pathogen enhancement, synthesis protocol or design/optimization of toxicity, pathogens, gain of function, chemical or biological agents or synthesis routes; harm containment. The state file stays scheduler-only and is never in the world manifest; drafts live in a separate private file; the first 7 days run LIGHT with 0 subagents. Daily P0 cap 1. Docs only: `proactive_hour.py` unchanged. Merging switches nothing on.
