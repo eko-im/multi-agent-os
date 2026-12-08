@@ -759,5 +759,36 @@ class TestReviewRound3(unittest.TestCase):
         self.assertEqual([(p.pid, "codex" in p.names) for p in procs], [(77, True)])
 
 
+class TestReviewRound4(unittest.TestCase):
+    """Regressions for the fourth bot-review round on PR #632."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.mkdtemp(prefix="hss-r4-")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_nested_escaped_quote_does_not_end_a_redacted_value(self):
+        word = "pass" + "word"
+        text = '%s %s: "my \\"sec\\" tail' % (TERM, word) + 'phrase" and more'
+        line = json.dumps({"text": text})  # the raw JSON line holds \\\" for the nested quote
+        self.assertNotIn("tailphrase", hss.redact(line))
+        buf = line.encode()
+        ctx = hss.context_at(buf, buf.find(TERM.encode()), len(TERM), TERM, False)
+        self.assertNotIn("tailphrase", ctx)
+        self.assertIn("and more", ctx)
+
+    def test_since_keeps_a_session_whose_transcript_is_newer_than_its_metadata(self):
+        base = os.path.join(self.tmp, ".kiro", "sessions", "h1", "sess_b")
+        put(os.path.join(base, "messages.jsonl"), jl({"m": "talk about %s" % TERM}))
+        meta = put(os.path.join(base, "session.json"), json.dumps(
+            {"status": "idle", "workspacePaths": ["/w"], "lastModifiedAt": "2001-01-01T00:00:00Z"}))
+        os.utime(meta, (1, 1))  # stale metadata, transcript just written
+        p = subprocess.run([sys.executable, SCRIPT, TERM, "--harness", "kiro", "--since", "1d",
+                            "--home", self.tmp, "--no-procs"], capture_output=True, text=True, timeout=120)
+        recs = [json.loads(x) for x in p.stdout.splitlines() if x.strip()]
+        self.assertEqual([r["session_id"] for r in recs], ["sess_b"], p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

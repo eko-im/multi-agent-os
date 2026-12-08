@@ -72,10 +72,11 @@ REDACTIONS: List[Tuple[str, re.Pattern, int]] = [
     ("url-secret-param", re.compile(r"(?i)([?&](?:" + _KW + r"|sig|signature|code|key|auth|x-amz-signature|"
                                     r"x-amz-credential)=)[^&#\s]+"), 1),
     # value: a quoted string (escapes kept inside), a string quoted with escaped quotes as it sits inside a
-    # raw JSON line (taken up to the next delimiter, so an embedded \" cannot end it early), or a bare word
+    # raw JSON line (taken up to the next delimiter, so an embedded \" cannot end it early; a nested
+    # escaped quote, \\\" in the raw line, is one escape pair and does not close it), or a bare word
     ("assignment", re.compile(r"(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*?(?:" + _KW + r"))([\"']?\s*[:=]\s*)"
                               r"(\"(?:[^\"\\\r\n]|\\.)+\"|'(?:[^'\\\r\n]|\\.)+'|"
-                              r"\\\"(?:(?!\\\")[^\r\n])*\\\"|\\'(?:(?!\\')[^\r\n])*\\'|"
+                              r"\\\"(?:\\\\.|(?!\\\")[^\r\n])*\\\"|\\'(?:(?!\\')[^\r\n])*\\'|"
                               r"\\[\"'][^\s,;{}\[\]]*|[^\s\"',;\\]+)"), 2),
     ("email", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), 0),
     ("cpf", re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"), 0),
@@ -1742,8 +1743,11 @@ def guard_resume(rec: dict) -> None:
 
 def session_stale(ctx: Ctx, rec: dict, st) -> bool:
     """--since for a multi-file session: its last activity is the newest of its files' mtimes and the
-    recorded last_ts (a transcript can be old while the metadata file was just updated, or the reverse)."""
+    recorded last_ts (a transcript can be old while the metadata file was just updated, or the reverse).
+    The record's last_ts becomes that newest stamp, so the final --since pass in main() keeps it too."""
     stamps = [t for t in (_epoch(rec.get("last_ts")), st.st_mtime if st is not None else None) if t is not None]
+    if stamps:
+        rec["last_ts"] = iso(max(stamps))
     return bool(stamps) and ctx.old(max(stamps))
 
 
