@@ -76,6 +76,10 @@ class PulseContract(unittest.TestCase):
                        "at most 1 subagent", "**not quota**", "≤ 2 %", "≤ 10 %", "## Floor",
                        "a declaration is not an authorization"):
             self.assertIn(needle, text)
+        template = text.split("## Prompt template", 1)[1]
+        for needle in ("{{instance_id}}", "target repository's identification key", "`Pulse-Instance:`",
+                       "opaque", "`sha256[:12]` of harness + host + session + script SHA"):
+            self.assertIn(needle, template, needle)
 
     def test_p06_prosperity_stops_at_the_last_reversible_step(self):
         text = PULSES["prosperity-pulse"].read_text(encoding="utf-8")
