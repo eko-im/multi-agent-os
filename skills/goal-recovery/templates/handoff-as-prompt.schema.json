@@ -68,7 +68,7 @@
         },
         "recovered_from": {
           "type": "array",
-          "description": "NET-NEW audit trail — which inference-ladder sources were ACTUALLY read to recover this intent (Skopos recon-first + anti-theater grounding). Ordered strongest-first. An empty array with confidence>0 is a SpecError (a confident recovery must cite where it came from).",
+          "description": "NET-NEW audit trail — which inference-ladder sources were ACTUALLY read to recover this intent (Skopos recon-first + anti-theater grounding). Ordered strongest-first. An empty array with confidence>0 is a SpecError (a confident recovery must cite where it came from). Also refused: confidence>0 with inconclusive.flag=false while no entry has read:true (only unread, non-object or read-missing entries).",
           "items": {
             "type": "object",
             "required": ["source", "read"],
@@ -106,5 +106,5 @@
       }
     }
   },
-  "$comment": "Idempotency (validate_envelope.py --digest): a canonical digest is computed after (a) dropping volatile floats (confidence -> banded, timestamps stripped) and (b) key-sorting, so the SAME session-state yields the SAME digest across LLM runs (deterministic envelope over probabilistic content). Exit: 0 valid, 2 unreadable, 3 SpecError(refused). SpecError cases: absent required key; empty goal with inconclusive.flag=false; recovered_from empty while confidence>0; confidence<conf_inconclusive while inconclusive.flag=false."
+  "$comment": "Idempotency (validate_envelope.py --digest): a canonical digest is computed after (a) dropping volatile floats (confidence -> banded, timestamps stripped) and (b) key-sorting, so the SAME session-state yields the SAME digest across LLM runs (deterministic envelope over probabilistic content). Exit: 0 valid, 2 unreadable, 3 SpecError(refused). SpecError cases: absent required key; empty goal with inconclusive.flag=false; recovered_from empty while confidence>0; no recovered_from entry with read:true while confidence>0 and inconclusive.flag=false; confidence<conf_inconclusive while inconclusive.flag=false."
 }

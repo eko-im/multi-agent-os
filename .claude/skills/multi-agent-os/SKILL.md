@@ -12,8 +12,8 @@ description: >-
 
 ## Domain
 This repository is the **product** (agentic-tools). Distribution index is
-`OWNER/plugin-marketplace` (target name plugin-marketplace) — do not
-vendor skills into the plugin marketplace.
+`eko-im/eko-claude-plugins` (target name eko-plugin-marketplace) — do not
+vendor skills into eko.
 
 ## Layout (high signal)
 | Path | Role |
@@ -29,15 +29,14 @@ vendor skills into the plugin marketplace.
 ## Install (consumers)
 ```bash
 # Portable (many harnesses)
-npx skills add ekson73/multi-agent-os -g -a '*' -y
+npx skills add eko-im/multi-agent-os -g -a '*' -y
 
-# Claude (template: replace OWNER with the marketplace repository's owner; no public
-# marketplace is published yet, so use the portable command above until one is)
-# /plugin marketplace add OWNER/plugin-marketplace
-# /plugin install maos@plugin-marketplace
+# Claude
+# /plugin marketplace add eko-im/eko-claude-plugins
+# /plugin install maos@eko-claude-plugins
 
 # Pi
-pi install git:github.com/ekson73/multi-agent-os@main
+pi install git:github.com/eko-im/multi-agent-os@main
 ```
 
 ## Skill authoring rules

@@ -8,7 +8,7 @@ Thin [OpenCode](https://opencode.ai/docs/plugins/) plugin entry for **MAOS** (`m
 ```bash
 mkdir -p ~/.config/opencode/plugins
 curl -fsSL -o ~/.config/opencode/plugins/maos.js \
-  https://raw.githubusercontent.com/ekson73/multi-agent-os/main/packaging/opencode-maos/index.js
+  https://raw.githubusercontent.com/eko-im/multi-agent-os/main/packaging/opencode-maos/index.js
 ```
 Restart OpenCode.
 
@@ -22,7 +22,7 @@ Restart OpenCode.
 
 ### Skills (agentic-tools — not this package’s job)
 ```bash
-npx skills add ekson73/multi-agent-os -g -a opencode
+npx skills add eko-im/multi-agent-os -g -a opencode
 ```
 
 ## Scope
