@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `artifact-pdca` (dogfood candidate)
+
+- Added `artifact-pdca` 1.0.3, an editorial review cycle that ties objections to specific passages and verifies new media independently. The [training contrasts](skills/artifact-pdca/references/training.md) distinguish human approval, CLI/provider prompts, editorial convergence and promotion; they are not a release certification.
+
 ### Added — `panoptes` 5.2.0 contract (reviewed candidate, outside every loaded path)
 
 - `docs/candidates/panoptes-5.2.0/CANDIDATE.md`: multi-harness coordination contract (status beacon, anti-entropy
