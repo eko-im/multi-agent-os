@@ -107,7 +107,9 @@ class PulseContract(unittest.TestCase):
                        "Harm containment", '"in silico hypothesis, not validated"', "`--max-p0-per-day`",
                        "mode of `virtuous-spiral`", "Never the state file or its directory",
                        "`cure-research-draft.md`", "No pathogen enhancement", "transmissibility",
-                       "no synthesis or production protocol", "First week"):
+                       "no synthesis or production protocol", "First week",
+                       "No design or optimization of harm", "gain of function", "synthesis route",
+                       "already approved drug", "dual-use finding", "do not store the detail"):
             self.assertIn(needle, text, needle)
 
 if __name__ == "__main__":
