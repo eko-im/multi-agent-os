@@ -105,7 +105,9 @@ class PulseContract(unittest.TestCase):
         for needle in ("Research and synthesis only; never medical advice", "no PII",
                        "evidence grade explicit", "Outputs are drafts", "No spend and no external send",
                        "Harm containment", '"in silico hypothesis, not validated"', "`--max-p0-per-day`",
-                       "mode of `virtuous-spiral`"):
+                       "mode of `virtuous-spiral`", "Never the state file or its directory",
+                       "`cure-research-draft.md`", "No pathogen enhancement", "transmissibility",
+                       "no synthesis or production protocol", "First week"):
             self.assertIn(needle, text, needle)
 
 if __name__ == "__main__":

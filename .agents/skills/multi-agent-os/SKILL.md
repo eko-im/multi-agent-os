@@ -51,5 +51,5 @@ description: When to use this skill (trigger-oriented, one paragraph).
 
 ## Tests / quality
 Follow repo `AGENTS.md` / `CONTRIBUTING.md`. Run project test-runner before commit.
-Do not invent marketplace formats for hosts eko marks `n/a`.
+Do not invent marketplace formats for hosts the marketplace marks `n/a`.
 

@@ -35,6 +35,9 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "$HERE/lib/fixture-guard.sh"   # #495: fail closed before git mutations
+fx_reject_git_env || exit 1
 CONFIG="$HERE/../.gitleaks.toml"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  \033[32m✓\033[0m %s\n' "$1"; }
@@ -54,11 +57,11 @@ command -v gitleaks >/dev/null || { echo "FAIL: gitleaks not installed — the s
 # whole suite (set -e via the `return 1` surfacing) rather than passing silently.
 scan() {
   local body="$1" sbx out rc
-  sbx="$(mktemp -d)"
+  sbx="$(fx_mktemp_dir)" || return 1   # #495: never fall through to the caller checkout
   # EXIT trap: remove the fixture dir on normal completion AND early failure.
   trap 'rm -rf "$sbx"' RETURN
   printf '%s' "$body" > "$sbx/creds.env"
-  ( cd "$sbx" && git init -q && git config user.email fixture@example.com && git config user.name fixture \
+  ( fx_enter_fresh "$sbx" && git init -q && fx_assert_root "$sbx" && git config user.email fixture@example.com && git config user.name fixture \
       && git add -A && git commit -qm fixture ) >/dev/null 2>&1
   out="$sbx/report.json"
   gitleaks detect --source "$sbx" --config "$CONFIG" --no-banner \
@@ -169,7 +172,7 @@ if [ "${n_trap:-0}" -ge 2 ]; then ok "ANTI-BYPASS: real secret glued to placehol
 else bad "ANTI-BYPASS: a real secret near the placeholder was suppressed ($n_trap/2)"; fi
 
 # ══ 6. AWS-URI anti-bypass (F1) — real secret ENDING in a reference URI fires ═
-# The vek-db-password allowlist exempts a value that IS an aws:/// reference URI
+# The app-db-password allowlist exempts a value that IS an aws:/// reference URI
 # (anchored ^…$ on the extracted secret). A real password that merely ENDS in
 # such a URI (CorrectHorse1!aws:///foo#BAR) must NOT be swallowed, while the
 # pure reference URI stays suppressed.
@@ -177,13 +180,13 @@ awsmix=$'db_password=CorrectHorse1aws:///foo#BAR\n'
 r_awsmix="$(scan "$awsmix")"
 if has_secret "$r_awsmix" "CorrectHorse1aws:///foo#BAR"; then ok "AWS-URI: real secret ending in a reference URI still fires"
 else bad "AWS-URI: a real secret ending in aws:/// was suppressed (substring bypass)"; fi
-awspure=$'db_password=aws:///vek-sales/env/hml#VEK_DB_PASSWORD\n'
+awspure=$'db_password=aws:///example-app/env/hml#APP_DB_PASSWORD\n'
 r_awspure="$(scan "$awspure")"
 if [ -z "$r_awspure" ]; then ok "AWS-URI: pure reference URI correctly suppressed"
 else bad "AWS-URI: a legitimate SM reference URI produced a finding"; fi
 
 # ══ 7. REDACTED marker — whole value IS exactly `<REDACTED>`, real secrets still fire ═
-# The vek-db-password allowlist exempts an extracted value that is exactly the
+# The app-db-password allowlist exempts an extracted value that is exactly the
 # literal redaction marker (anchored ^…$ on the secret). A real password that
 # merely contains the marker, a variant such as `<REDACTED_DB>`, or a marker
 # that is not closed, must still fire.
@@ -350,20 +353,20 @@ else
 fi
 
 # Angle-bracket placeholder (the form used to redact a db password). It must
-# not fire vek-db-password or any other rule.
+# not fire app-db-password or any other rule.
 ang="$(printf '<%s>' 'REDACTED')"
 r_ang="$(scan "$(printf 'DB_PASSWORD=%s\npassword=%s\n' "$ang" '<...>')")"
 if [ -z "$r_ang" ]; then ok "ANGLE: angle-bracket placeholder fires no rule"
-else bad "ANGLE: angle-bracket placeholder fired $(nrule "$r_ang" vek-db-password) vek-db-password finding(s)"; fi
+else bad "ANGLE: angle-bracket placeholder fired $(nrule "$r_ang" app-db-password) app-db-password finding(s)"; fi
 
 # ANTI-BYPASS for the angle-bracket exemption: only the exact mask <REDACTED>
 # is a placeholder. Any other bracketed value, mixed case or uppercase with
-# digits, is not a placeholder and must still fire vek-db-password.
+# digits, is not a placeholder and must still fire app-db-password.
 wrap1="$(printf '<%s%s>' 'notA' 'Placeholder9x')"
 wrap2="$(printf '<%s%s>' 'A123' '4567')"
 r_wrap="$(scan "$(printf 'DB_PASSWORD=%s\npassword=%s\n' "$wrap1" "$wrap2")")"
-if [ "$(nrule "$r_wrap" vek-db-password)" -ge 2 ]; then ok "ANGLE ANTI-BYPASS: bracket-wrapped non-placeholder values still fire"
-else bad "ANGLE ANTI-BYPASS: a bracket-wrapped non-placeholder value was suppressed ($(nrule "$r_wrap" vek-db-password)/2)"; fi
+if [ "$(nrule "$r_wrap" app-db-password)" -ge 2 ]; then ok "ANGLE ANTI-BYPASS: bracket-wrapped non-placeholder values still fire"
+else bad "ANGLE ANTI-BYPASS: a bracket-wrapped non-placeholder value was suppressed ($(nrule "$r_wrap" app-db-password)/2)"; fi
 if [ "$(nrule "$r_wrap" app-password-assignment)" -ge 2 ]; then ok "ANGLE ANTI-BYPASS: app-password-assignment also fires on bracket-wrapped non-placeholders"
 else bad "ANGLE ANTI-BYPASS: app-password-assignment suppressed a bracket-wrapped non-placeholder ($(nrule "$r_wrap" app-password-assignment)/2)"; fi
 

@@ -9,8 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — `cure-research-pulse` mode of `virtuous-spiral` ("A Hora da Cura")
 
-- `skills/virtuous-spiral/references/cure-research-pulse.md`: signal-first pulse for in silico research on a human disease (public literature, open databases, falsifiable hypotheses, evidence review, in silico screening), under the shared pulse contract and the pulse adapter of `proactive-hour`. Floor: research and synthesis only, never medical advice; no identifiable health data or PII; cited sources with an explicit evidence grade; drafts only; no spend or external send without approval; harm containment. Daily P0 cap 1. Docs only: `proactive_hour.py` unchanged. Merging switches nothing on.
+- `skills/virtuous-spiral/references/cure-research-pulse.md`: signal-first pulse for in silico research on a human disease (public literature, open databases, falsifiable hypotheses, evidence review, in silico screening), under the shared pulse contract and the pulse adapter of `proactive-hour`. Floor: research and synthesis only, never medical advice; no identifiable health data or PII; cited sources with an explicit evidence grade; drafts only; no spend or external send without approval; no third-party contact, real experiment, efficacy claim, pathogen enhancement or synthesis protocol; harm containment. The state file stays scheduler-only and is never in the world manifest; drafts live in a separate private file; the first 7 days run LIGHT with 0 subagents. Daily P0 cap 1. Docs only: `proactive_hour.py` unchanged. Merging switches nothing on.
 - Registered in the `virtuous-spiral` modes line, `AGENTS.md` and `skills/proactive-hour/SKILL.md`; `test_pulse_contract.py` covers the new mode (p09).
+
+### Added — `harness-session-search` 0.1.0: who still uses this worktree or branch?
+
+- `skills/harness-session-search/scripts/harness_session_search.py` searches the session stores of 13 harness surfaces (omp, Claude Code, Claude Desktop, Codex, prime-agent, VS Code chat, opencode, Kiro, kiro-cli, Grok, Copilot CLI; ChatGPT desktop and omp-web report a stat line only) for literal terms and prints one JSON line per matching session: id, title, cwd, branch, first/last timestamps, match count, redacted context (≤ 160 characters), liveness (`live` from the harness's own registry, `cwd-match`, `not-live`, `unknown`), lifecycle hint and resume command. Read-only (files `rb`, non-blocking, regular files only; SQLite `mode=ro`, or `immutable=1` when `mode=ro` would create WAL sidecars), per-harness wall-clock `--timeout` covering discovery, the threaded Codex scan and `zstd` decompression, one coverage stat line per harness on stderr. Exit 0 match · 1 none · 2 usage. **0 results = unknown, never "free"**: on no match a final `{"stat":"verdict","result":"unknown"}` stderr line is always written (even with `--no-stats`). `-i` also searches the lower/upper/casefold spellings (literal and JSON-escaped); kiro-cli keys (the working directory) are searched; the SQLite busy wait is bounded by the harness deadline.
+- Coverage is honest: an unlistable directory or an unreadable/non-regular metadata file counts in `skipped_unreadable`; an absent optional file counts nowhere.
+- Redaction runs on the raw JSON window and again after unescaping (JSON cookies, escaped quotes in passwords, token prefixes split across text blocks); `resume_cmd` is printed only for a bounded shell-safe id (tag `resume-suppressed:unsafe-id` otherwise).
+- omp subagent transcripts copied into resumed sessions collapse to one record (`copies:N` tag; Claude subagents of different parents stay separate); omp change and mutation logs are skipped. Codex sessions are also found by their `state_N.sqlite` title, cwd or branch; Claude and Codex `cwd` is the latest one recorded. Codex child threads and opencode child sessions are subagent records without `resume_cmd`; `CLAUDE_CONFIG_DIR` is honoured.
+- Matching also covers the JSON-escaped forms of a term (quotes, `\uXXXX`); escaped surrogate pairs decode to one character, so output never fails to encode. Grok liveness no longer guesses a pid from `active_sessions.json`.
+- Review round 3: registry/lease/lock PIDs count as live only when the process is that harness's binary (a reused PID is not live); sqlite stores that are FIFOs or devices are a coverage gap, never opened; large buffers are matched in 4 MiB chunks so `--timeout` interrupts them (a partial scan sets `timed_out`); `--since` judges multi-file sessions (Kiro, Grok, Copilot) by their newest file or recorded `last_ts`; VS Code workspace folders are searched; Claude subagent files use their own sidechain entries for `lifecycle`; Codex hits found only in the index carry no `resume_cmd` (tag `resume-suppressed:session-type-unknown`); the escaped-quote password form with spaces is redacted whole; `ps`/`lsof` output is decoded with replacement.
+- Tests: `skills/harness-session-search/tests/test_harness_session_search.py` (synthetic omp, Claude Code and Codex stores, redaction, liveness, exit codes, timeouts, FIFOs, unlistable directories, dedup, unsafe resume ids), run by `.github/workflows/harness-session-search-tests.yml`.
+
+### Changed — org-agnostic skills, docs and research; name-hygiene check (report-only)
+
+- Skills, commands, docs, research, tips and audit notes use neutral placeholders instead of maintainer-, employer- or client-specific identifiers. `.gitleaks.toml` rule ids become `app-*` (title "MAOS Secret Scanning Rules"); `tests/test-gitleaks-config.sh` follows. Downstream repositories that copy `.gitleaks.toml` must update allowlists or baselines that reference the previous rule ids.
+- `scripts/check-name-hygiene.py` (stdlib only): flags org/person identifiers from a hashed denylist (`.github/name-hygiene/denylist.txt`, no plain names in the repo), real-looking e-mail, CPF/CNPJ with valid check digits, local home paths and SSH host aliases. Every exception lives in `.github/name-hygiene/allow.json` with a reason. Unit test: `tests/test-name-hygiene.sh`.
+- No CI job: run `python3 scripts/check-name-hygiene.py --report-only` locally. An optional helper, `scripts/name-hygiene-pre-commit.sh`, checks the staged files (advisory; `NAME_HYGIENE_BLOCK=1` makes it block). It is not installed anywhere: a contributor opts in on their own clone. Making the check a CI gate is tracked in #641.
+- `--index` scans the staged blobs of `--paths` (read as literal pathspecs); the pre-commit helper uses it, so a partial `git add -p` or an unstaged edit cannot change the verdict.
+- "Neutral" is partial: on this branch the check still reports about 170 findings (hashed identifiers, e-mails and home paths, mostly test fixtures and signed fixtures), listed for follow-up.
+- Allow rules are scoped: the CHANGELOG-history, PR #515 and signed-fixture exemptions cover name detectors only, so e-mail, CPF, CNPJ, home-path and SSH-alias detectors still scan those paths. The blanket exemption for the privacy-pending paths was removed, and the third-party role address is matched on the address itself. Temporary rules expire on 2026-12-31 with a tracking reference.
+- The file name of a binary file is scanned too.
+- The report no longer prints a flagged name inside a file path: a path component that carries one is shown as `[masked:<hash>]` (text and JSON).
+- Identifiers detected on the whole path (home path, SSH alias, a CNPJ whose slash spans two components) are masked in the printed path too.
+- Temporary allow rules now cite real issues: #638 (regenerate the signed almanac fixture), #639 (review or remove rules before 2026-12-31), #640 (maintainer-identity leftovers); #641 tracks the CI gate and #642 the role-based wording of the placeholder organization name.
+- Review fixes in docs: redacted tracker references no longer pair a stale label with a dead link, the secret-prefix pre-flight no longer searches by a company name, and the loop-closure script runs validation, staging, commit and push inside the feature worktree (only cleanup returns to the root).
+- Anima naming examples and the wacli dogfood note get neutral file names.
+
+### Added — `panoptes` 5.2.0 contract (reviewed candidate, outside every loaded path)
+
+- `docs/candidates/panoptes-5.2.0/CANDIDATE.md`: multi-harness coordination contract (status beacon, anti-entropy
+  gate, Executor ≠ Reviewer pinned by SHA-256, single-entry bus, Rule 28). Approving or merging a
+  PR by another person is a STOP unless the operator gave express, recorded authorization for that
+  repository. The 15-thread ceiling is concurrency, not budget: each round declares its cost and
+  follows the operator's monetary cap. Activating any n8n flow is a new routine and needs an
+  explicit operator order. Installation needs a PASS by a distinct model on the final bytes.
+- The candidate is **not** under `skills/`, so `pi install ...@main` (the `pi` manifest loads `./skills`), the plugin and skills.sh do not distribute or trigger it; merging this PR installs nothing. `docs/candidates/README.md` states the promotion rule (PASS on the final bytes by a distinct model, technical review and installation with green checks, cost cap zero until the FinOps agent sets one). `tests/test-candidates-not-loaded.sh` guards the separation.
 
 ### Fixed — `proactive-hour` 0.2.2: pulse wrapper keeps `record.json` for the stage 2 session
 
@@ -73,6 +108,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed — goal-recovery provenance gate refuses unread-only citations
 
 - `skills/goal-recovery/bin/validate_envelope.py`: a handoff or DoD envelope with `confidence>0`, `inconclusive.flag=false` and no `recovered_from` entry with `read: true` (only `read:false`, non-boolean `read`, `read` missing or non-object entries) is now a SpecError (exit 3), the same as an empty list. Setting `inconclusive.flag=true` still defers it. Schemas and SKILL.md list the new case. Tests in `skills/goal-recovery/tests/run-tests.sh`; mutation-checked manually (the new gates fail on main) (ekson73/eko-backlog#364).
+
+### Fixed — fail closed in hooks and test fixtures (#399, #495)
+
+- `session-fission/snapshot.sh`: a gitleaks scanner error is no longer reported as
+  `findings`, and a non-zero gitleaks exit no longer aborts before the manifest (#399).
+- `preflight` SessionStart heal never rebases; a diverged branch DEFERs. Rebase is
+  opt-in via `GSS_ALLOW_REBASE=1`. Fast-forward of a clean tree is unchanged.
+- `session-fission/snapshot.sh`: the gitleaks log check no longer pipes into
+  `grep -q` (SIGPIPE 141 under pipefail turned an ERR scan into `clean`); a manifest
+  whose scan did not complete (`scan-error`/`skipped`) is never reused, so a retry
+  re-scans instead of reporting `cached`. ANSI codes are stripped with a literal ESC byte (BSD sed does not expand `\x1b`).
+- `worktree-gate.sh`: an unexpected fault while gating a git command now blocks
+  (exit 2) instead of letting the command run, including a run-log allocation
+  failure before the self-heal trap, an exit 0 that reached no verdict (how macOS bash 3.2 reports a `set -u` abort) and a large git input (no SIGPIPE in the fault classifier). The AI-CLI self-heal relay is opt-in
+  (`MAOS_SELFHEAL=1`, off by default) and proposal-only: verified read-only
+  harnesses (kiro-cli, claude, codex), answer saved to an owner-only (0600) proposal file, no write or
+  shell tools.
+- `worktree-gate.sh` self-heal (opt-in): reads are limited to the repository of the script under repair (Claude: `Read(//<repo>/**),Grep,Glob` with that repo as cwd); a harness whose read tool can reach any path (kiro-cli `fs_read`, codex read-only sandbox) is no longer launched by the gate. `snapshot.sh`: reusing a snapshot returns its recorded scan state (`clean` or `findings`) with `"cached":true`, instead of a bare `"gitleaks":"cached"` that hid findings.
+- Test fixtures: new `tests/lib/fixture-guard.sh` stops allocation, mkdir and
+  directory-entry failures and inherited `GIT_DIR` before any git mutation; applied to
+  the locus, gitleaks-config, preflight-r0 and worktree-gate suites (#495).
 
 ### Added — `cloud-iac-engineer` agent
 
