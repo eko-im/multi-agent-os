@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour`: exact instance-id string and 3 prompt-template lines
+
+- `skills/proactive-hour/references/pulse-contract.md`: the `{{instance_id}}` input is the exact string `f"{harness}+{host}+{slug}"` (literal `+`, short hostname in lower case), with a worked example, so two implementations give one id for one installation.
+- The prompt template gains 3 lines: never claim an action not taken (without a tracker, write "not sent: no tracker"); end without `[OPTIONS:]` and without a question, because nobody reads the session live; never approve or merge a pull request the pulse opened, with any account.
+- `test_pulse_contract.py` p05 checks the string, recomputes the example hash and checks the 3 lines.
+
 ### Fixed — `proactive-hour`: `{{pulse}}` in the instance id is the installation slug
 
 - `skills/proactive-hour/references/pulse-contract.md`: `{{pulse}}` in the `{{instance_id}}` formula is the slug of the installation (the `slug` of its overlay), not the name of the skill. Two installations of the same skill on one host now get different ids, whatever each fleet calls them. `test_pulse_contract.py` p05 fails without the sentence.
