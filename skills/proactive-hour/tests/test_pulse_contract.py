@@ -81,6 +81,17 @@ class PulseContract(unittest.TestCase):
                        "opaque", "`sha256[:12]` of harness + host + `{{pulse}}`", "one id per installation"):
             self.assertIn(needle, template, needle)
         self.assertIn("slug of the installation (the `slug` of its overlay), not the name of the skill", template)
+        # The exact string, so two implementations give one id for one installation.
+        self.assertIn('`sha256(f"{harness}+{host}+{slug}".encode()).hexdigest()[:12]`', template)
+        self.assertIn("short hostname (up to the first `.`) in lower case", template)
+        example = re.search(r"Example: `([^`]+)` -> `([0-9a-f]{12})`", template)
+        self.assertIsNotNone(example)
+        self.assertEqual(__import__("hashlib").sha256(example[1].encode()).hexdigest()[:12], example[2])
+        prompt = template.split("```text", 1)[1].split("```", 1)[0]
+        for line in ('Never claim an action you did not take; without a tracker, write "not sent: no tracker".',
+                     "End without [OPTIONS:] and without a question: nobody reads this session live.",
+                     "Never approve or merge a pull request this pulse opened, with any account."):
+            self.assertIn(line, prompt, line)
         formula = template.split("`sha256[:12]` of", 1)[1].split(",", 1)[0]
         for unstable in ("session", "script"):  # each ACT opens a new session; each upgrade moves the script SHA
             self.assertNotIn(unstable, formula, unstable)
