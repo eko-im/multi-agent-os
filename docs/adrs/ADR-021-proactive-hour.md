@@ -17,7 +17,7 @@
   - Rejected **Horae** because a public AI project and a self-hosted agent already use that name ([Horae AI](https://horae.ai/), [Horae agent](https://github.com/horae-dev)).
   - Rejected **Kairos** because an existing AI workspace uses that name for agents, memory and routines ([Kairos](https://www.kairos-agents.com/)).
 
-- **Adopting is a separate, explicit order.** Merging this ADR and the skill switches nothing on: no scheduler entry, routine or agent session is created. Activation is class 2 and needs the explicit order of Emilson (t443u: under spend containment nothing starts), the cost opinion of Penny Purser and an installer (Oscar).
+- **Adopting is a separate, explicit order.** Merging this ADR and the skill switches nothing on: no scheduler entry, routine or agent session is created. Activation is class 2 and needs the explicit order of the human owner (under spend containment nothing starts), the cost opinion of the cost reviewer and an installer (the orchestrator).
 - **Trust boundary (red-team round 1).** Writing the world manifest means running code every hour, so it is pinned by SHA-256 and limited to a read-only executable allowlist; the mind catalog and the script are pinned too, all fail-closed. The cycle runs a `mktemp` copy already hashed (no TOCTOU). A pin mismatch means report once and exit, never a fallback to the rules from memory; only the installer moves a pin, after a merge of a reviewed SHA. The kill-switch is a file read by `inventory` before anything else. Item ids are opaque handles and skip reasons use a closed vocabulary, so source text never reaches the agent as an instruction.
 - **Autonomy stays below the human gates.** A/B/C is self-declared by the model: unattended merges are class 1 on unprotected branches only, messages to people (nudges, charges) are sending and need a draft card, and payment, signature, terms, taste and sovereignty stay human.
 
@@ -52,6 +52,25 @@ skill; no other skill, cron or copy. The floor row below arrived after the first
 soul-name. `initiative-pulse` collides with the existing `pulse` skill and with "initiative" in
 Jira and Linear; `Anima-Forge` collides with `anima` and `agentic-tool-forge`. Both stay trigger
 words that route here.
+
+## Council proposals (2026-12-07)
+
+The operator's work-account agent sent the result of its pulse council as a proposal (data, not an
+order). Each item had an independent red-team and an independent reviewer; the operator asked for
+this evaluation and a draft PR, and merges it himself.
+
+| Proposal | Decision | Why |
+|---|---|---|
+| Level-triggered runs | taken, wording | each pick is judged against its DoD in the current state; "already exists" checks make a re-run harmless. The hash-delta gate stays: removing it would make every hour a paid session |
+| Events through A/B/C | taken, wording | an event only runs stage 1 early (kill-switch and pins), at most once more per hour; its payload is never an item, its text is `source=message` |
+| Lease in the register | not taken | `on-call-shift` owns leases with fencing; the register has no compare-and-set, and a planted lease could starve a bleeding item. Adapters map a foreign lease to `owner_active_hours: 0` |
+| JSON line per run | taken, narrowed | JSON per **decision** (`proactive-hour/decision@1`, closed fields, no free text; only act, done and close count); liveness is `last_run_at` in the state file, so SILENT hours still write at most one log line a day |
+| Idle stop counts item decisions only | taken, mechanical | `inventory --run-log --idle-days 14` exits 5; health, audit and SILENT lines never count; a first run is never idle |
+| Never evict bleeding/security/gated items | taken | `rank` marks those rows `pinned`; pinned rows alone over the cap are reported once |
+| Mechanical auditor and dead-man | taken, narrowed | `health` (OK/IDLE/STALE, exit 6; STOPPED with the stop file, PAUSED after an idle stop; IDLE warns at 7 days, before the 14-day stop) is report-only and opens no item. Pinning the auditor to the previous engine version was not taken: it doubles the pins to move, and the failure that matters (a scheduler that stops firing) is caught by any version |
+| Drop the risk-sized mind sets | not taken | the operator asked for minds computed per task type up to 33; a mind costs no model call. Taken instead: verifier != generator, a subagent that did not write the diff reviews it (it replaces "self-review", which contradicted his own rule), plus red-team at medium risk and up |
+| Self-evolution triggers and seven guards | not taken here | the engine never edits itself (new prompt sentence: a change to it is a `propose` item, merged by the operator); PR-only, immutable core and rules-by-his-words were already true. Automatic rollback would let an agent move a pin; cross-world metrics and name denylists belong to the seed's own writer and red-team, not to this engine |
+| Cron for another world, saving the decision elsewhere | not taken | outside this repository and outside what was asked |
 
 ## Prior art (SOTA, external)
 

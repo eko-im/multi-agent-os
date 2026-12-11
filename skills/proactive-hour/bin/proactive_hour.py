@@ -15,6 +15,9 @@ references/heartbeat-prompt.md); otherwise every hour still costs one session.
              all 7 groups), read from references/minds.md (the SSOT). A mind is a posture inside
              the same session, never an extra model call.
   matrix     Regenerate references/minds-matrix.md (a test fails when it drifts).
+  health     Liveness of a cycle from its state file and run log: OK, IDLE (no item decision
+             in the window) or STALE (last run older than 2x the cadence, or no readable state).
+             Report-only: it opens no item and changes nothing.
   cadence    Pulse cadence gate and recorder (references/pulse-contract.md): weekly-usage band,
              due check with no-op backoff (60 -> 120 -> 240 min after 3 no-ops in a row, back to
              60 on the first novelty), FULL at most once per 24 h and only with novelty. Stored
@@ -30,7 +33,8 @@ counts and item ids; ids are opaque handles of limited size and shape, and every
 script emits uses a closed vocabulary, never source text. Paths are fingerprinted by name, size
 and mtime; file contents are never read. The state file is written atomically.
 
-Exit codes: 0 success · 2 usage/manifest/catalog/pin error (fails closed) · 3 kill-switch.
+Exit codes: 0 success · 2 usage/manifest/catalog/pin error (fails closed) · 3 kill-switch ·
+5 idle stop (`inventory --run-log`: no decision about an item in `--idle-days`) · 6 health STALE.
 """
 from __future__ import annotations
 
@@ -110,6 +114,10 @@ class UsageError(Exception):
 
 class KillSwitch(Exception):
     """The operator's stop file exists: exit 3, zero probes."""
+
+
+class IdleStop(Exception):
+    """No decision about an item inside the idle window: exit 5, zero probes; pause the schedule."""
 
 
 def _sha(data: bytes) -> str:
@@ -414,11 +422,71 @@ def _parse_ts(value) -> datetime | None:
     return ts if ts.tzinfo else None
 
 
+DECISION_SCHEMA = "proactive-hour/decision@1"
+DECISION_ALIVE = frozenset({"act", "done", "close"})  # outcomes; skip and report lines never count
+MAX_LOG_BYTES = 2_000_000  # the run log is capped by the adapter; read at most its tail
+CLOCK_SKEW_SECONDS = 300
+
+
+def last_decision_at(run_log: str | None, now: datetime) -> datetime | None:
+    """Newest `decision@1` line about an item. Health, audit and SILENT lines never count."""
+    if not run_log or not Path(run_log).is_file():
+        return None
+    try:
+        with open(run_log, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, 2) - MAX_LOG_BYTES))
+            text = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    newest = None
+    for line in text.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        item = rec.get("item") if isinstance(rec, dict) else None
+        if not (rec.get("schema") == DECISION_SCHEMA and rec.get("decision") in DECISION_ALIVE
+                and isinstance(item, str) and item.strip() and safe_id(item) == item):
+            continue  # closed fields only: an odd id or another decision word is not a decision
+        at = _parse_ts(rec.get("at"))
+        if at and at <= now and (newest is None or at > newest):  # a future stamp never extends the window
+            newest = at
+    return newest
+
+
+def _since(prev: dict, now: datetime) -> datetime | None:
+    since = _parse_ts(prev.get("since"))
+    return since if since and since <= now else None  # a future start would never expire
+
+
+def check_idle(run_log: str | None, idle_days: float, state_file: str | None, now: datetime,
+               write: bool = True) -> None:
+    """Text-level stop made mechanical: the window starts at the newest item decision, or at the
+    state's `since`. No state file yet (first run, fresh install) is never idle; a state file that
+    exists but cannot be read gets no grace, so corruption never restarts the window."""
+    if not run_log or not state_file or not os.path.lexists(state_file):
+        return
+    prev = read_state(state_file)
+    starts = [t for t in (last_decision_at(run_log, now), _since(prev, now)) if t]
+    if not starts and prev:
+        return  # a readable state from before `since` existed: this run starts the window
+    if not starts or (now - max(starts)).total_seconds() > idle_days * 86400:
+        fresh = read_state(state_file)  # re-read right before the write: keep a concurrent run's fields
+        if write and fresh:  # mark the pause for `health`; an unreadable state is left as it is
+            write_state(state_file, fresh | {"paused_at": now.isoformat(timespec="seconds")})
+        raise IdleStop()
+
+
 def inventory(manifest: str, state_file: str | None, write: bool,
               timeout: int = DEFAULT_TIMEOUT, now: datetime | None = None,
               full_every: int = FULL_EVERY_HOURS, worlds_sha256: str | None = None,
-              kill_switch: str | None = None) -> dict:
+              kill_switch: str | None = None, run_log: str | None = None,
+              idle_days: float = 14) -> dict:
     check_kill_switch(kill_switch)  # first, before the manifest and every probe
+    now = now or datetime.now(timezone.utc)
+    check_idle(run_log, idle_days, state_file, now, write)  # before any probe, too
     declared_worlds = load_manifest(manifest, worlds_sha256)
     worlds = []
     for w in declared_worlds:
@@ -442,7 +510,6 @@ def _inventory_state(worlds, state_file, write, now, full_every) -> dict:
     seen = set(prev.get("item_keys", [])) if isinstance(prev.get("item_keys"), list) else set()
     keys = sorted({f"{i['world']}:{i['id']}" for i in eligible})
     counts = {s: sum(1 for w in worlds if w["status"] == s) for s in STATUSES}
-    now = now or datetime.now(timezone.utc)
     last_full = _parse_ts(prev.get("last_full_at"))
     overdue = last_full is None or (now - last_full).total_seconds() >= full_every * 3600 - FULL_SLACK_SECONDS
     # FULL on the aligned hour, and forced when the last FULL is older than N h (a missed tick must not
@@ -469,9 +536,12 @@ def _inventory_state(worlds, state_file, write, now, full_every) -> dict:
         "verdict": "ACT" if act else "SILENT",
     }
     if state_file and write:
+        stamp = now.isoformat(timespec="seconds")
         write_state(state_file, {"state_hash": h,
-                                 "last_full_at": now.isoformat(timespec="seconds") if mode == "FULL"
-                                 else prev.get("last_full_at"), "fingerprints": {
+                                 "last_full_at": stamp if mode == "FULL" else prev.get("last_full_at"),
+                                 "last_run_at": stamp,  # liveness for `health`, SILENT hours included
+                                 "since": prev.get("since") if _since(prev, now) else stamp,
+                                 "fingerprints": {
             w["id"]: f"{w['status']}\t{w['fingerprint']}" for w in worlds}, "item_keys": keys}
                     | ({"cadence": prev["cadence"]} if isinstance(prev.get("cadence"), dict) else {}))
     return doc
@@ -1034,6 +1104,16 @@ def find_cycles(graph_in: dict[str, list[str]]) -> list[list[str]]:
     return sorted(out)
 
 
+def _pinned(r: dict, is_bleeding: bool) -> bool:
+    """Never dropped at the register cap nor closed as lost value. Text from a message with no
+    operator task never pins a row, so messages cannot plant rows that stay forever."""
+    if r.get("source") == "message" and not r.get("linked_task"):
+        return False
+    gates = r.get("human_gates")
+    gated = isinstance(gates, list) and any(isinstance(g, str) and g.strip() for g in gates)
+    return bool(is_bleeding or r.get("type") in ELEVATED or gated)
+
+
 def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: float = 2,
          bleeding_only: bool = False) -> dict:
     raw = (inventory or {}).get("items") or []
@@ -1092,7 +1172,9 @@ def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: flo
         world = r.get("world", "?") if re.fullmatch(r"[a-z0-9-]{1,32}", str(r.get("world", "?"))) else "?"
         row = {"id": rid, "label": f"{r['_kind']} · {world} · {rid}"[:120],  # closed vocabulary, never source text
                "world": world, "kind": r["_kind"], "bleeding": is_bleeding, "gut": gut, "quadrant": q,
-               "effort": r["_effort"], "autonomy": aut, "unblocks": unblocks[rid], "score": round(score, 2)}
+               "effort": r["_effort"], "autonomy": aut, "unblocks": unblocks[rid], "score": round(score, 2),
+               # never evicted at the register cap nor closed as lost value
+               "pinned": _pinned(r, is_bleeding)}
         unknown = [d for d in r["_deps"] if d not in by_id and d not in invalid_open]
         if unknown:
             row["unknown_deps"] = unknown
@@ -1131,6 +1213,33 @@ def rank(inventory: dict, max_picks: int = 3, min_gut: int = 8, fresh_hours: flo
     return {"schema": "proactive-hour/rank@1", "picked": picks,
             "queued": [r for r in out if r["id"] not in picked],
             "skipped": skipped, "cycles": cycles, "silent": not picks and not cycles}
+
+
+def health(state_file: str, cadence_hours: float, run_log: str | None = None,
+           idle_days: float = 7, now: datetime | None = None, kill_switch: str | None = None) -> dict:
+    """Dead-man check any other cycle may run on this one. Report-only, fails closed to STALE."""
+    now = now or datetime.now(timezone.utc)
+    state = read_state(state_file)
+    last = _parse_ts(state.get("last_run_at"))
+    paused = _parse_ts(state.get("paused_at"))
+    out = {"schema": "proactive-hour/health@1", "checked_at": now.isoformat(timespec="seconds"),
+           "last_run_at": last.isoformat(timespec="seconds") if last else None}
+    if kill_switch and os.path.lexists(kill_switch):
+        return out | {"status": "STOPPED", "reason": "kill-switch file present"}
+    if paused and paused <= now and (last is None or paused >= last):
+        return out | {"status": "PAUSED", "reason": "idle stop: waiting for the operator to resume"}
+    if last is not None and (last - now).total_seconds() > CLOCK_SKEW_SECONDS:
+        return out | {"status": "STALE", "reason": "last run is in the future"}
+    if last is None or (now - last).total_seconds() > 2 * cadence_hours * 3600:
+        return out | {"status": "STALE", "reason": "no readable last run" if last is None
+                      else "last run older than 2x the cadence"}
+    if run_log:
+        newest = last_decision_at(run_log, now)
+        out["last_decision_at"] = newest.isoformat(timespec="seconds") if newest else None
+        starts = [t for t in (newest, _since(state, now)) if t]
+        if not starts or (now - max(starts)).total_seconds() > idle_days * 86400:
+            return out | {"status": "IDLE", "reason": "no decision about an item in the window"}
+    return out | {"status": "OK"}
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -1350,6 +1459,8 @@ def main(argv: list[str] | None = None) -> int:
     inv.add_argument("--no-write-state", action="store_true", help="do not update the state")
     inv.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     inv.add_argument("--full-every", type=int, default=FULL_EVERY_HOURS, help="FULL mode every N hours")
+    inv.add_argument("--run-log", default=None, help="run log (JSON lines): enables the idle stop (exit 5)")
+    inv.add_argument("--idle-days", type=float, default=14, help="idle window for --run-log (default 14)")
     rk = sub.add_parser("rank", help="rank an opportunity inventory (JSON file)")
     rk.add_argument("inventory")
     rk.add_argument("--max-picks", type=int, default=3)
@@ -1359,6 +1470,12 @@ def main(argv: list[str] | None = None) -> int:
     mi.add_argument("profile", help='JSON, e.g. {"type":"code-change","risk":"medium","phase":"act"}')
     mi.add_argument("--catalog", default=str(MINDS_FILE))
     mi.add_argument("--catalog-sha256", required=True, help="pinned SHA-256 of references/minds.md (fail-closed)")
+    he = sub.add_parser("health", help="liveness: OK / IDLE / STALE (exit 6), report-only")
+    he.add_argument("--state-file", required=True)
+    he.add_argument("--cadence-hours", type=float, required=True)
+    he.add_argument("--run-log", default=None)
+    he.add_argument("--idle-days", type=float, default=7)
+    he.add_argument("--kill-switch-file", default=None, help="report STOPPED instead of STALE while it exists")
     mx = sub.add_parser("matrix", help="print references/minds-matrix.md")
     mx.add_argument("--catalog", default=str(MINDS_FILE))
     mx.add_argument("--catalog-sha256", default=None, help="optional pin")
@@ -1381,14 +1498,18 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"minimum minutes between two ACTs for event triggers (default {MIN_ACT_GAP_MIN_DEFAULT})")
     args = ap.parse_args(argv)
     try:
-        if args.cmd == "inventory" and not (1 <= args.timeout <= MAX_TIMEOUT and args.full_every >= 1):
-            raise UsageError(f"--timeout must be 1..{MAX_TIMEOUT} and --full-every >= 1")
+        if args.cmd == "inventory" and not (1 <= args.timeout <= MAX_TIMEOUT and args.full_every >= 1
+                                            and args.idle_days > 0):
+            raise UsageError(f"--timeout must be 1..{MAX_TIMEOUT}, --full-every >= 1, --idle-days > 0")
+        if args.cmd == "health" and not (args.cadence_hours > 0 and args.idle_days > 0):
+            raise UsageError("--cadence-hours and --idle-days must be > 0")
         if args.cmd == "inventory":
             if not args.kill_switch_file:
                 raise UsageError("--kill-switch-file (or PROACTIVE_HOUR_KILL_SWITCH_FILE) is required")
             out = inventory(args.worlds, args.state_file, not args.no_write_state, args.timeout,
                             full_every=args.full_every, worlds_sha256=args.worlds_sha256,
-                            kill_switch=args.kill_switch_file)
+                            kill_switch=args.kill_switch_file, run_log=args.run_log,
+                            idle_days=args.idle_days)
         elif args.cmd == "cadence":
             if not args.kill_switch_file:
                 raise UsageError("--kill-switch-file (or PROACTIVE_HOUR_KILL_SWITCH_FILE) is required")
@@ -1421,6 +1542,12 @@ def main(argv: list[str] | None = None) -> int:
             if not isinstance(doc, dict):
                 raise UsageError("inventory must be a JSON object with 'items'")
             out = rank(doc, args.max_picks, args.min_gut, bleeding_only=args.bleeding_only)
+        elif args.cmd == "health":
+            out = health(args.state_file, args.cadence_hours, args.run_log, args.idle_days,
+                         kill_switch=args.kill_switch_file)
+            if out["status"] == "STALE":
+                print(json.dumps(out, ensure_ascii=False, indent=2))
+                return 6
         elif args.cmd == "minds":
             try:
                 profile = json.loads(args.profile)
@@ -1434,6 +1561,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"schema": CADENCE_SCHEMA if args.cmd == "cadence" else SCHEMA,
                           "verdict": "STOP", "reason": "kill-switch file present"}))
         return 3
+    except IdleStop:
+        print(json.dumps({"schema": SCHEMA, "verdict": "PAUSE", "reason": "no decision about an item in the idle window"}))
+        return 5
     except UsageError as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2

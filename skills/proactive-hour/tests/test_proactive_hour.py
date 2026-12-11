@@ -745,14 +745,14 @@ class Guards(unittest.TestCase):
         self.assertIn("unprotected", prompt)
         self.assertLess(len(skill.splitlines()), 150)
         for text in (skill, adr):  # B2
-            self.assertIn("t443u", text)
             self.assertIn("explicit order", text)
+            self.assertIn("spend containment", text)  # roles, not people or message ids
         for text in (ops, adr):  # M6
-            self.assertIn("Penny Purser", text)
+            self.assertIn("cost reviewer", text)
             self.assertIn("24", text)
         self.assertIn("before", ops)  # stage 1 runs before a model session
-        self.assertIn("Oscar", ops)  # M4/M5: who updates the pin, who pauses
-        self.assertIn("Emilson", ops)
+        self.assertIn("the orchestrator", ops)  # M4/M5: who updates the pin, who pauses
+        self.assertIn("human owner", ops)
         self.assertNotIn("9/15/23/33", skill + prompt + ops + adr)  # I1
         self.assertIn("11/15/23/33", skill)
         self.assertNotIn("backlog#", minds)  # I2: no reference to a private tracker

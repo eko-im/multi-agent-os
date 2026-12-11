@@ -92,4 +92,14 @@ DoR: {{dor}}. DoD: {{dod}}. Deliverable: {{deliverable}}.
 Rank with `rank`, size minds with `minds`, act on <= 3 picks to verified delivery.
 Reviewers: {{reviewers}}. Budget: {{cost_budget}}. Floor: references/pulse-contract.md#floor.
 No decision -> no post. One log line per decision.
+Never claim an action you did not take; without a tracker, write "not sent: no tracker".
+End without [OPTIONS:] and without a question: nobody reads this session live.
+Never approve or merge a pull request this pulse opened, with any account.
+Instance id: {{instance_id}}. Use the target repository's identification key; without one, `Pulse-Instance:`.
 ```
+
+`{{instance_id}}` is opaque: `sha256[:12]` of harness + host + `{{pulse}}`, one id per installation.
+Exact string: `sha256(f"{harness}+{host}+{slug}".encode()).hexdigest()[:12]`, joined by a literal `+`, where `host` is the short hostname (up to the first `.`) in lower case.
+Example: `my-harness+host-01+my-pulse` -> `7b10bc3d5344`.
+It holds across ACTs and upgrades, so the 2 h guard never stops a pulse on its own earlier ACT; never add the session or the script SHA.
+In this formula `{{pulse}}` is the slug of the installation (the `slug` of its overlay), not the name of the skill: two installations of the same skill on one host get different ids.

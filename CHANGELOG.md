@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `proactive-hour`: exact instance-id string and 3 prompt-template lines
+
+- `skills/proactive-hour/references/pulse-contract.md`: the `{{instance_id}}` input is the exact string `f"{harness}+{host}+{slug}"` (literal `+`, short hostname in lower case), with a worked example, so two implementations give one id for one installation.
+- The prompt template gains 3 lines: never claim an action not taken (without a tracker, write "not sent: no tracker"); end without `[OPTIONS:]` and without a question, because nobody reads the session live; never approve or merge a pull request the pulse opened, with any account.
+- `test_pulse_contract.py` p05 checks the string, recomputes the example hash and checks the 3 lines.
+
+### Fixed — `proactive-hour`: `{{pulse}}` in the instance id is the installation slug
+
+- `skills/proactive-hour/references/pulse-contract.md`: `{{pulse}}` in the `{{instance_id}}` formula is the slug of the installation (the `slug` of its overlay), not the name of the skill. Two installations of the same skill on one host now get different ids, whatever each fleet calls them. `test_pulse_contract.py` p05 fails without the sentence.
+
+### Fixed — `proactive-hour`: stable instance id in the pulse contract
+
+- `skills/proactive-hour/references/pulse-contract.md`: `{{instance_id}}` is `sha256[:12]` of harness + host + `{{pulse}}`, one id per installation. The previous formula added the session and the script SHA, so the 2 h guard would stop a pulse on its own earlier ACT or after an upgrade. `test_pulse_contract.py` p05 fails on the old formula.
+
+### Changed — `proactive-hour` 0.2.4: roles instead of names in the references and ADR-021
+
+- `skills/proactive-hour/references/operations.md`, `references/heartbeat-prompt.md` and `docs/adrs/ADR-021-proactive-hour.md` name roles (the human owner, the cost reviewer, the orchestrator) instead of people, and drop message ids. The ADR decision is unchanged.
+- `skills/proactive-hour/SKILL.md` joins wrapped lines to stay under the 150-line limit of `test_62`; no rule removed. `test_proactive_hour.py` checks the roles.
+
+### Changed — `proactive-hour`: council proposals of 2026-12-07 (ADR-021)
+
+- `inventory --run-log PATH --idle-days N`: the 14-day stop is now mechanical (exit 5, `PAUSE`) and counts only `proactive-hour/decision@1` lines about an item; a first run is never idle. The state file gains `last_run_at` and `since`.
+- New read-only subcommand `health` (OK / IDLE / STALE, exit 6; STOPPED and PAUSED) for a dead-man check from another cycle; it opens no item.
+- `rank` rows carry `pinned` (bleeding, security or production type, or a human gate): never dropped at the register cap nor closed as lost value.
+- Heartbeat prompt: level-triggered acts with existence checks, events only wake stage 1, JSON decision lines with closed fields, an independent subagent reviews every diff (no self-review), and the engine never edits its own script, prompt, catalog, manifest, pins or kill-switch.
+- Not taken, with reasons in ADR-021: a lease in the register, dropping the risk-sized mind sets, self-evolution triggers with automatic rollback, an auditor pinned to the previous version.
+
+### Changed — `proactive-hour` 0.2.3: instance id field in the pulse prompt template
+
+- `skills/proactive-hour/references/pulse-contract.md`: the prompt template carries an instance id slot. The id goes in the target repository's own identification key; without one, in a `Pulse-Instance:` line. The id is opaque (see the fix above for its formula). `test_pulse_contract.py` (p05) covers it. `proactive_hour.py` and the contract mechanics are unchanged.
+- `skills/proactive-hour/SKILL.md` names roles (the human owner, the cost reviewer, the orchestrator) instead of people, and drops a message id; `test_proactive_hour.py` checks that id in the ADR only.
+
 ### Added — `cure-research-pulse` mode of `virtuous-spiral` ("A Hora da Cura")
 
 - `skills/virtuous-spiral/references/cure-research-pulse.md`: signal-first pulse for in silico research on a human disease (public literature, open databases, falsifiable hypotheses, evidence review, in silico screening), under the shared pulse contract and the pulse adapter of `proactive-hour`. Floor: research and synthesis only, never medical advice; no identifiable health data or PII; cited sources with an explicit evidence grade; drafts only; no spend or external send without approval; no third-party contact, real experiment, efficacy claim, pathogen enhancement, synthesis protocol or design/optimization of toxicity, pathogens, gain of function, chemical or biological agents or synthesis routes; harm containment. The state file stays scheduler-only and is never in the world manifest; drafts live in a separate private file; the first 7 days run LIGHT with 0 subagents. Daily P0 cap 1. Docs only: `proactive_hour.py` unchanged. Merging switches nothing on.
@@ -103,14 +135,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — `proactive-hour` 0.1.0: A Hora da Pró-atividade, hourly proactive heartbeat preset
 
-- New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed (free only when the scheduler runs `inventory` before it opens a session). FULL sweeps run every 3 h and are forced when the last one is older than 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Merging it switches nothing on: activation needs the explicit order of Emilson (t443u) and a cost opinion. Before class A or B, `rank` applies the operator floor (deny by default: allowlisted action × non-trunk target, a normalized verb+object net over every string, `decision-engine` routing); reviewer corpora are kept as test fixtures and the heartbeat prompt states the executor requirements.
+- New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed (free only when the scheduler runs `inventory` before it opens a session). FULL sweeps run every 3 h and are forced when the last one is older than 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Merging it switches nothing on: activation needs the explicit order of the human owner and a cost opinion. Before class A or B, `rank` applies the operator floor (deny by default: allowlisted action × non-trunk target, a normalized verb+object net over every string, `decision-engine` routing); reviewer corpora are kept as test fixtures and the heartbeat prompt states the executor requirements.
 - `bin/proactive_hour.py` (stdlib, run as `python3 -I`) has four subcommands:
   - `inventory`: read-only probes from an operator manifest, pinned by SHA-256 and limited to a read-only executable allowlist (`--worlds-sha256`, fail-closed); the compass script is pinned and run from a verified copy. It reads a kill-switch file first, between probes and before ACT (exit 3). It consumes `bin/work-compass-aggregate.py --json` as one world and never prints raw output, only hashes, counts and opaque, size-limited ids.
   - `rank`: bleeding is a sort key and propagates to blockers. Score = GUT × quadrant × unblocks ÷ effort ÷ √blast, with at most 3 picks and at most 1 L. Autonomy A/B/C fails closed. Skip reasons use a closed vocabulary.
   - `minds`: 3 dominant + 1 opposite inside an 11/15/23/33 set with the core six and all 7 groups; the catalog is pinned (`--catalog-sha256`). A mind is a posture, not an extra model call.
   - `matrix`: drift-tested.
 - `references/minds.md` is the single 45-mind catalog. `references/heartbeat-prompt.md` is the only prompt (vendor-neutral slots; pin mismatch means report once and exit). `references/operations.md` holds the trust boundary, the two-stage adapter, the kill-switch and the cost estimate (8–24 ACT cycles/day per agent).
-- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (Claude Duet, Vek side). 65 unittest scenarios.
+- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (Claude Duet). 65 unittest scenarios.
 
 ### Fixed — goal-recovery provenance gate refuses unread-only citations
 

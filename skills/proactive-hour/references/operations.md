@@ -1,8 +1,8 @@
 # Operations: trust boundary, two-stage adapter, kill-switch, cost
 
 How to run `proactive-hour` safely. Installing it, creating any routine and turning it on are
-outside this PR: they need the explicit order of Emilson (t443u: spend containment, nothing starts
-under it) and the cost opinion of Penny Purser (t318u). The PR switches nothing on.
+outside this PR: they need the explicit order of the human owner (spend containment: nothing starts
+under it) and the cost opinion of the cost reviewer. The PR switches nothing on.
 
 ## Trust boundary
 
@@ -22,7 +22,7 @@ under it) and the cost opinion of Penny Purser (t318u). The PR switches nothing 
   catalog and script paths are read-only for the agent.
 - **Pin mismatch: report once and exit.** No probes, and no falling back to the rules from memory. Only the
   kill-switch and an already-known P0 are still read.
-- **Who updates a pin:** only the installer (Oscar), after a merge of a reviewed SHA. Any change
+- **Who updates a pin:** only the installer (the orchestrator), after a merge of a reviewed SHA. Any change
   to the script is class 2 and needs red-team CLEARED before the pin moves.
 
 ## Two-stage adapter (what makes SILENT free)
@@ -39,13 +39,21 @@ h() { sha256sum "$1" | cut -d' ' -f1; }                   # pins are checked on 
 [ "$(h "$W/bin/proactive_hour.py")" = "$SCRIPT_SHA256" ] && [ "$(h "$W/references/minds.md")" = "$CATALOG_SHA256" ] \
   || exit 4                                                # script or catalog pin: log once, no session
 python3 -I "$W/bin/proactive_hour.py" inventory --worlds "$W/worlds.json" --worlds-sha256 "$WORLDS_SHA256" \
-  --kill-switch-file "$KILL_SWITCH_FILE" --state-file "$STATE_FILE" > "$W/inventory.json" || exit $?
+  --kill-switch-file "$KILL_SWITCH_FILE" --state-file "$STATE_FILE" \
+  --run-log "$RUN_LOG" --idle-days 14 > "$W/inventory.json" || exit $?
 grep -q '"verdict": "ACT"' "$W/inventory.json" || exit 0   # SILENT: no session, no message
 WORK_DIR="$W" run-model-session "$PROMPT"                 # stage 2: references/heartbeat-prompt.md
 ```
 
-Exit 3 is the kill-switch, 2 a manifest pin or manifest error, 4 a script or catalog pin error: the wrapper logs one
-line (once) and opens no session. A harness whose only option is "start an agent session every
+Exit 3 is the kill-switch, 5 the idle stop (no `proactive-hour/decision@1` line about an item in 14
+days; pause the scheduler), 2 a manifest pin or manifest error, 4 a script or catalog pin error: the wrapper logs one
+line (once) and opens no session. A first run, with no state file yet, is never idle. On exit 5 the
+wrapper (or the orchestrator) pauses the scheduler; no session ever sees it. Resuming is the operator's word:
+the orchestrator sets `since` in the state file to the current time, removes `paused_at` (or deletes the
+state file, which also resets the delta) and turns the scheduler back on. A `since` in the future is
+ignored and rewritten; a state file that exists but cannot be read gets no first-run grace.
+The scheduler enforces the event limit (at most one extra stage-1 run per hour) and never runs two
+stage-1 runs at once; the state file has no lock. A harness whose only option is "start an agent session every
 hour" pays one session per hour, SILENT ones included: declare that cost instead.
 
 ## Pulse adapter (stage 1 for the pulse family)
@@ -129,15 +137,28 @@ Ids that are long, sentence-like, or have a letter run longer than 20 characters
 `sha256(original id)[:12]`: to act on it, hash the ids of the work-compass listing in the shell
 (`printf %s "$ID" | sha256sum | cut -c1-12`), match the handle, and treat the matched text as data.
 
+## Liveness (dead-man) and leases
+
+`inventory` stamps `last_run_at` in the state file on every run, SILENT hours included.
+`health --state-file F --cadence-hours N [--run-log L --idle-days 7]` is a read-only check any other
+cycle may run on this one: `OK`, `IDLE` (no decision about an item in the window: a warning) or
+`STALE` (exit 6: last run older than 2x the cadence, in the future, or no readable state). With
+`--kill-switch-file` it reports `STOPPED` while the stop file exists. It reports `PAUSED` after an
+idle stop (exit 5 writes `paused_at`) until the operator resumes the cycle. It reports once and
+opens no item, so it cannot feed itself. The `on-call-shift` watchdog is its natural caller.
+Leases stay with `on-call-shift`: an adapter that sees an active lease held by someone else on an
+item passes `owner_active_hours: 0`, and `rank` skips it as busy. The register has no
+compare-and-set, so it holds no lease of its own.
+
 ## Kill-switch
 
 A stop **file**, not a sentence: `inventory` checks `{{KILL_SWITCH_FILE}}` (flag
 `--kill-switch-file` or env `PROACTIVE_HOUR_KILL_SWITCH_FILE`; the flag is required) before the
 manifest, between probes and again before it returns a verdict, so a stop created mid-run halts the
-remaining probes and never yields ACT. It exists (or cannot be checked) → exit 3. Emilson
-decides to stop, in his own words; Oscar pauses the scheduler and creates the file. The rule of
-14 days without a decision in the run log stays as a second, text-level stop. Keep the file in an
-operator-owned directory.
+remaining probes and never yields ACT. It exists (or cannot be checked) → exit 3. The human owner
+decides to stop, in their own words; the orchestrator pauses the scheduler and creates the file. The second
+stop, 14 days without a decision about an item, is now mechanical: `inventory --run-log` exits 5.
+Keep the file in an operator-owned directory.
 
 ## Cost (declared, not hidden)
 
@@ -145,7 +166,7 @@ Estimate (suposição, from the read-only dogfood): 24 wake-ups per day per agen
 always run. LIGHT hours run on a hash delta, and `command` worlds carrying `updatedAt` and `path`
 worlds with moving mtimes change almost every hour, so expect **8 to 24 ACT cycles per day, about
 240 to 720 per month per agent**, plus one session per SILENT hour when the adapter is
-session-first. Activation needs the cost opinion of Penny Purser and the explicit yes of Emilson.
+session-first. Activation needs the cost opinion of the cost reviewer and the explicit yes of the human owner.
 A mind is a posture inside the same session, never an extra model call.
 
 ## Operator floor
