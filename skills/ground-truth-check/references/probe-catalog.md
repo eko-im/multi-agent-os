@@ -27,7 +27,7 @@ A branch with no worktree is not an "active worktree".
 |---|---|---|
 | "feature X is on `<ref>`" | `git -C <repo> show <ref>:<path>` or `git grep -n <symbol> <ref> -- <path>` | the content at the ref does what the claim says |
 | "PR merged" | the host's PR view (state + merge commit) and `git branch -r --contains <merge-sha>` | state is merged and the commit is on the target |
-| "tests pass" | re-run the scoped test now, cite rc and count | rc 0 on the current tree |
+| "tests pass" | only after the resource gate returns `full` or `light`: re-run the scoped test now, cite rc and count. With `read-only` or `unavailable`, do not run it | rc 0 on the current tree; not run ⇒ `UNVERIFIABLE` |
 
 Never infer from a file name, a branch name or a commit subject. A squash merge leaves no
 branch ancestry: compare content, not `rev-list`.
@@ -38,9 +38,11 @@ branch ancestry: compare content, not `rev-list`.
 |---|---|---|
 | "comment / message sent" | the receipt: returned ID or URL, then a read of that ID | the object exists with the expected content |
 | "ticket created / transitioned" | read the ticket by key | key, state and fields match |
-| "nothing was posted" | search the target for the session's marker | search ran and returned nothing (a failed search is `UNVERIFIABLE`) |
+| "nothing was posted" | search the target by author and time window (from the action's start to now); the session marker only reinforces the search | search ran over that author and window and returned nothing (a failed search is `UNVERIFIABLE`) |
 
-No receipt ⇒ `UNVERIFIABLE`. A tool that returned an error did not produce the effect.
+No receipt ⇒ `UNVERIFIABLE`. An external write that returned an error or timed out does
+**not** prove it did not run: it stays `UNVERIFIABLE` until the receipt or a read of the
+target (or its SSOT) reconciles it, and it is never retried blindly.
 `[X] done` without a receipt or an observed state is withdrawn.
 
 ## Executor capability (before delegating)

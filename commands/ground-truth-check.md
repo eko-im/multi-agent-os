@@ -23,6 +23,11 @@ Runs its 5-step flow and prints the claim ledger plus a verdict per dependent ac
 
 Missing scope is never filled by enumerating other sessions or repos.
 
+The resource gate runs from the installed skill, not from the consumer repo's cwd:
+`python3 "$SKILL_DIR/bin/resource-gate.py" --contract <contract>`, where `SKILL_DIR` is
+the folder that holds the skill's `SKILL.md` (as a plugin:
+`$CLAUDE_PLUGIN_ROOT/skills/ground-truth-check`; otherwise the skill path the host reports).
+
 ## Examples
 
 ```text

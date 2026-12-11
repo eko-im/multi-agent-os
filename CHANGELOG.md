@@ -94,6 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user paths collapsed and secret-shaped tokens masked before rendering). `--json`, `ascii` and
   `mermaid` paths unchanged. 18 new assertions in `bin/tests/test_work_compass.py` (121 total).
 
+### Fixed — `ground-truth-check`: PR #658 bot review findings
+
+- `bin/resource-gate.py`: a non-string status (list, object, number, null) in `system`, `burn_down` or a component gives `unavailable` (rc 4) instead of a `TypeError` (rc 1); the stale reason rounds the age up and the limit down, so the printed `age > max` is always true. Tests added; the non-finite `--max-age-sec` test now uses a fresh contract so only the flag can cause rc 2.
+- `SKILL.md` and `/ground-truth-check`: run the gate from the installed skill directory (`$SKILL_DIR/bin/resource-gate.py`, e.g. `$CLAUDE_PLUGIN_ROOT/skills/ground-truth-check`), not from the consumer repo's cwd.
+- `references/probe-catalog.md`: re-running tests to check a claim waits for gate posture `full` or `light` (otherwise `UNVERIFIABLE`); an external write that errored or timed out stays `UNVERIFIABLE` until a receipt or a read of the target reconciles it; "nothing was posted" is searched by author and time window, with the session marker only as reinforcement.
+- `references/checkout-custody.md`: copy with `cp -P -p` so symlinks stay links (macOS and Linux), and verify a link with `readlink` instead of `cmp`.
+
 ### Fixed — `ground-truth-check`: independent review findings
 
 - `bin/resource-gate.py`: a non-finite `meta.interval_sec` (Infinity, NaN) gives `unavailable` (rc 4) instead of letting a stale contract pass as `full` or crashing with rc 1; a non-finite `--max-age-sec` is a usage error (rc 2); a missing, empty or non-object `system.branches` gives `unavailable`, never `full`. Regression tests added.

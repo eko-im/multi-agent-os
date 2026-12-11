@@ -100,7 +100,8 @@ def evaluate(contract: object, now: dt.datetime, max_age_sec: float | None) -> d
     if age < 0:
         reasons.append(f"contract generated in the future ({-age_sec}s ahead)")
     elif not fresh:
-        reasons.append(f"contract stale: age {age_sec}s > max {int(max_age_sec)}s")
+        # ceil(age) > floor(max) always holds when age > max, so the printed comparison is true
+        reasons.append(f"contract stale: age {math.ceil(age)}s > max {math.floor(max_age_sec)}s")
 
     components: dict[str, str] = {}
     posture = "full"
@@ -108,7 +109,10 @@ def evaluate(contract: object, now: dt.datetime, max_age_sec: float | None) -> d
     def weigh(name: str, status: object, extra_ok: frozenset | set = frozenset()) -> None:
         nonlocal posture
         components[name] = status if isinstance(status, str) else repr(status)
-        if status in extra_ok or status == "ok":
+        if not isinstance(status, str):
+            level = "unavailable"
+            reasons.append(f"{name}: non-string status {components[name]}")
+        elif status in extra_ok or status == "ok":
             level = "full"
         elif status == "warn":
             level = "light"

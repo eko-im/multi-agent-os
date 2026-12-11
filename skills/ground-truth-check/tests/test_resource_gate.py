@@ -119,10 +119,30 @@ class ResourceGateTest(unittest.TestCase):
             self.assertEqual((rc, out["posture"]), (4, "unavailable"), interval)
 
     def test_non_finite_max_age_flag_is_usage_error(self):
+        # Fresh contract: without the flag it is "full", so rc 2 can only come from the flag.
+        rc, out = self.run_gate(contract())
+        self.assertEqual((rc, out["posture"]), (0, "full"))
         for value in ("inf", "nan", "-inf"):
-            rc, out = self.run_gate(contract(generated="2025-01-01T00:00:00Z"),
-                                    extra=("--max-age-sec", value))
+            rc, out = self.run_gate(contract(), extra=("--max-age-sec", value))
             self.assertEqual((rc, out), (2, None), value)
+
+    def test_non_string_status_is_unavailable(self):
+        # G1: list/object used to raise TypeError (rc 1).
+        for status in (["ok"], {"a": 1}, 7, None):
+            for where in ("system", "burn_down", "component"):
+                payload = contract()
+                if where == "component":
+                    payload["system"]["branches"]["cpu"]["status"] = status
+                else:
+                    payload[where]["status"] = status
+                rc, out = self.run_gate(payload)
+                self.assertEqual((rc, out["posture"]), (4, "unavailable"), (where, status))
+
+    def test_stale_reason_states_a_true_comparison(self):
+        # G2: age 1200.5s vs max 1200s used to print "age 1200s > max 1200s".
+        rc, out = self.run_gate(contract(generated="2026-01-01T11:39:59.500Z"))
+        self.assertEqual((rc, out["posture"]), (4, "unavailable"))
+        self.assertIn("contract stale: age 1201s > max 1200s", out["reasons"])
 
     def test_missing_empty_or_non_object_branches_is_unavailable(self):
         for branches in (None, {}, []):

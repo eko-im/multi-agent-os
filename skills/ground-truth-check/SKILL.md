@@ -95,7 +95,10 @@ recommendation for the agent's own flow, not host enforcement.
    (read/plan · light sequential mutation · heavy) and run the resource gate:
 
    ```bash
-   python3 skills/ground-truth-check/bin/resource-gate.py --contract <contract>
+   # SKILL_DIR = the folder that holds this SKILL.md. An installed skill is not under the
+   # consumer repo's root: as a plugin it is "$CLAUDE_PLUGIN_ROOT/skills/ground-truth-check";
+   # otherwise use the skill path the host reports when it loads the skill.
+   python3 "$SKILL_DIR/bin/resource-gate.py" --contract <contract>
    ```
 
    `full` (exit 0) allows all; `light` (exit 0) forbids heavy work; `read-only` (exit 3)
