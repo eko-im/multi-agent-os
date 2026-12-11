@@ -286,6 +286,26 @@ def test_collect_bg_jobs():
               "job-orphan" in by["job:job-running"]["flags"])
         check("jobs: fresh completed → no stale flag",
               not any(f.startswith("job-") for f in by["job:job-done"]["flags"]))
+        # newer runners write the lifecycle under "state"; an old finished-ok job
+        # is a resolved signal (no >Nd-no-update), an old blocked one is still flagged
+        j3 = base / "job-state-done"; j3.mkdir()
+        (j3 / "state.json").write_text('{"state": "done"}', encoding="utf-8")
+        j4 = base / "job-state-blocked"; j4.mkdir()
+        (j4 / "state.json").write_text('{"state": "blocked"}', encoding="utf-8")
+        for j in (j3, j4):
+            os.utime(j, (old, old))
+        items, _ = wc.collect_bg_jobs(jobs_dir=td)
+        wc.detect(items, stale_days=7)
+        by = {i["id"]: i for i in items}
+        check("jobs: 'state' key read when 'status' is absent",
+              by["job:job-state-done"]["refs"]["job_status"] == "done"
+              and by["job:job-state-blocked"]["refs"]["job_status"] == "blocked")
+        check("jobs: old finished-ok job → no >Nd-no-update, not pending",
+              not by["job:job-state-done"]["flags"]
+              and wc._is_pending(by["job:job-state-done"]) is False,
+              repr(by["job:job-state-done"]["flags"]))
+        check("jobs: old blocked job still flagged by age",
+              any(">7d" in f for f in by["job:job-state-blocked"]["flags"]))
 
 
 def test_collect_stashes():
@@ -365,6 +385,116 @@ def test_collect_codex():
               "session-orphan" not in by["codex-session:abc"]["flags"])
     _, d = wc.collect_codex_sessions(index_path="/nonexistent-codex-xyz.jsonl")
     check("codex: absent index → diag not raise", isinstance(d, str))
+
+
+def test_codex_dedup_and_automation():
+    """The index repeats ids (newest updated_at wins) and a thread another agent
+    dispatched is inventoried as automated without the >Nd-no-update flag."""
+    import sqlite3
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        ids = {k: f"0000000{n}-0000-0000-0000-00000000000{n}" for n, k in enumerate(
+            ["dup", "auto_db", "user_db", "auto_rollout", "nometa"], start=1)}
+        idx = root / "session_index.jsonl"
+        idx.write_text("".join(
+            '{"id": "%s", "thread_name": "%s", "updated_at": "%s"}\n' % row for row in [
+                (ids["dup"], "first name", _old(40)),
+                (ids["dup"], "renamed", _old(20)),
+                (ids["auto_db"], "dispatched task", _old(30)),
+                (ids["user_db"], "operator thread", _old(30)),
+                (ids["auto_rollout"], "crew worker", _old(30)),
+                (ids["nometa"], "no metadata", _old(30)),
+            ]), encoding="utf-8")
+        con = sqlite3.connect(root / "state_5.sqlite")
+        con.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, originator TEXT, thread_source TEXT)")
+        con.executemany("INSERT INTO threads VALUES (?, ?, ?)", [
+            (ids["auto_db"], "Claude Code", None),
+            (ids["user_db"], "codex-tui", "user"),
+            (ids["dup"], "Codex Desktop", "subagent"),
+        ])
+        con.commit(); con.close()
+        day = root / "sessions" / "2026" / "01" / "01"; day.mkdir(parents=True)
+        (day / f"rollout-2026-01-01T00-00-00-{ids['auto_rollout']}.jsonl").write_text(
+            '{"type": "session_meta", "payload": {"originator": "kirocrew", "thread_source": null}}\n',
+            encoding="utf-8")
+        items, _ = wc.collect_codex_sessions(index_path=str(idx))
+        by = {i["id"].split(":", 1)[1]: i for i in items}
+        check("codex: duplicated id collapses to one item", len(items) == 5, repr(len(items)))
+        check("codex: duplicate keeps the newest updated_at row",
+              by[ids["dup"]]["title"] == "renamed")
+        check("codex: state DB marks a non-Codex originator as automated",
+              by[ids["auto_db"]]["refs"].get("automated") is True)
+        check("codex: thread_source=user is operator work (automated False)",
+              by[ids["user_db"]]["refs"].get("automated") is False)
+        check("codex: rollout session_meta fills ids missing from the state DB",
+              by[ids["auto_rollout"]]["refs"].get("automated") is True
+              and by[ids["auto_rollout"]]["refs"].get("originator") == "kirocrew")
+        check("codex: no metadata → automated unknown (key absent)",
+              "automated" not in by[ids["nometa"]]["refs"])
+        wc.detect(items, stale_days=7)
+        stale = {k for k, i in by.items() if any(">7d" in f for f in i["flags"])}
+        check("codex: old automated threads get no >Nd-no-update and are not pending",
+              ids["auto_db"] not in stale and ids["auto_rollout"] not in stale and ids["dup"] not in stale
+              and not wc._is_pending(by[ids["auto_db"]]), repr(stale))
+        check("codex: old operator / unknown threads are still flagged",
+              {ids["user_db"], ids["nometa"]} <= stale, repr(stale))
+
+
+def test_codex_collector_hardening():
+    """Rollout subagent marker, read-only WAL store, corrupt .zst, mixed-offset timestamps
+    and a rollout link into the sovereign tree."""
+    import sqlite3
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        sid = {k: f"1000000{n}-0000-0000-0000-00000000000{n}" for n, k in enumerate(
+            ["child", "corrupt", "tz", "linked"], start=1)}
+        idx = root / "session_index.jsonl"
+        idx.write_text("".join('{"id": "%s", "thread_name": "%s", "updated_at": "%s"}\n' % r for r in [
+            (sid["child"], "child", _old(30)),
+            (sid["corrupt"], "corrupt", _old(30)),
+            (sid["tz"], "later instant", "2026-10-01T10:00:00-05:00"),  # 15:00Z
+            (sid["tz"], "earlier instant", "2026-10-01T12:00:00Z"),     # sorts higher as text
+            (sid["linked"], "linked", _old(30)),
+        ]), encoding="utf-8")
+        db = root / "state_5.sqlite"
+        con = sqlite3.connect(db)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, originator TEXT, thread_source TEXT)")
+        con.commit()
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        con.close()
+        for side in ("-wal", "-shm"):  # some builds persist sidecars on close: start without them
+            p = Path(f"{db}{side}")
+            if p.exists():
+                p.unlink()
+        day = root / "sessions" / "2026" / "01" / "01"; day.mkdir(parents=True)
+        (day / f"rollout-x-{sid['child']}.jsonl").write_text(
+            '{"type": "session_meta", "payload": {"originator": "codex-tui", '
+            '"source": {"subagent": {"parent_thread_id": "p"}}}}\n', encoding="utf-8")
+        (day / f"rollout-x-{sid['corrupt']}.jsonl.zst").write_bytes(b"\x28\xb5\x2f\xfdnot-a-frame")
+        sovereign = root / "sovereign"; sovereign.mkdir()
+        target = sovereign / "rollout.jsonl"
+        target.write_text('{"payload": {"originator": "kirocrew"}}\n', encoding="utf-8")
+        os.symlink(target, day / f"rollout-x-{sid['linked']}.jsonl")
+        saved = wc.OPENCLAW_ROOT
+        wc.OPENCLAW_ROOT = os.path.realpath(str(sovereign))
+        try:
+            items, diag = wc.collect_codex_sessions(index_path=str(idx))
+        finally:
+            wc.OPENCLAW_ROOT = saved
+        by = {i["id"].split(":", 1)[1]: i for i in items}
+        check("codex: rollout payload.source.subagent marks a child thread automated",
+              by[sid["child"]]["refs"].get("automated") is True
+              and by[sid["child"]]["refs"].get("thread_source") == "subagent",
+              repr(by[sid["child"]]["refs"]))
+        check("codex: WAL state DB read leaves no -wal/-shm sidecars",
+              not (root / "state_5.sqlite-wal").exists() and not (root / "state_5.sqlite-shm").exists())
+        check("codex: corrupt .zst rollout degrades to unknown, collector still returns",
+              diag is None and "automated" not in by[sid["corrupt"]]["refs"])
+        check("codex: dedup compares instants, not timestamp text",
+              by[sid["tz"]]["title"] == "later instant", by[sid["tz"]]["title"])
+        check("codex: rollout link into the sovereign tree is not read",
+              "automated" not in by[sid["linked"]]["refs"], repr(by[sid["linked"]]["refs"]))
 
 
 # ── 7. guardrails: openclaw exclusion + registry + new-domain determinism ──────
@@ -930,7 +1060,8 @@ def main() -> int:
         test_renderer_determinism, test_router, test_read_only_safety,
         test_scope_validation,
         test_collect_plans, test_collect_bg_jobs, test_collect_stashes,
-        test_tree_state_and_wip, test_collect_codex,
+        test_tree_state_and_wip, test_collect_codex, test_codex_dedup_and_automation,
+        test_codex_collector_hardening,
         test_openclaw_exclusion, test_registry_flags, test_new_domains_populated,
         test_eisenhower_classifier,
         test_session_orphan_automated_queue_job_not_important,
