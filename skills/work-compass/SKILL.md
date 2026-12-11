@@ -48,8 +48,9 @@ triggers:
 **SCOPE** — *What is this, and what is it NOT?* It is a thin, stateless, read-only
 **aggregator + renderer + detector + router** (~≤600 LoC net-new). It is NOT a sync engine,
 NOT a database, NOT a web/desktop/mobile app, NOT an ML rule-suggester. *Phase boundary?*
-Phase-1 = CLI/TUI only; HTML view, drag-drop, ML, and Linear/GitLab/ClickUp adapters are
-explicitly DEFERRED (YAGNI / Gordian).
+Phase-1 = CLI/TUI only; drag-drop, ML, and Linear/GitLab/ClickUp adapters are explicitly
+DEFERRED (YAGNI / Gordian). A **static, self-contained HTML view** (`--format=html`, read-only,
+no JS/network) landed in the item-5 increment; interactive/drag-drop views remain deferred.
 
 **CAPABILITIES** — *What can it do?* (1) Fan-out aggregate sessions+worktrees+branches+PRs+
 issues+Jira into one namespaced work-item graph; (2) render an ASCII N-Tree (default) or
@@ -105,16 +106,17 @@ bin/work-compass-aggregate.py --format=mermaid
 | Flag | Effect |
 |---|---|
 | `--json` | emit the normalized work-item graph |
-| `--format=ascii\|mermaid` | renderer (default ascii) |
+| `--format=ascii\|mermaid\|html` | renderer (default ascii); `html` = static, self-contained, escaped + path/secret-sanitized page (stdout; applies to the N-Tree path, not `--json`/pendency) |
 | `--ascii-only` | no-emoji glyph fallback (statusmap convention) |
 | `--scope <verb>` | Compass verb filter; `--node <id>` anchors the traversal |
 | `--stale-days N` | staleness threshold (default 7) |
 | `--detect-only` | print only flagged candidates |
 | `--route <id> [--action A]` | print a reviewable routing command (read-only) |
 | `--no-jira / --no-github / --no-sessions / --no-git` | skip a domain |
+| `--no-ci / --no-linear / --no-harnesses` | skip the CI (`gh run list`), Linear (needs env `LINEAR_API_KEY`; otherwise reported `unavailable`) or cross-harness inventory collectors. `harnesses` lists names + mtime only (never contents) from `WORK_COMPASS_HARNESS_DIRS="name=path"` (separator = `os.pathsep`, no guessed defaults) |
 | `--repo owner/name` / `--repo-dir <path>` | provider/repo targeting |
 | `--sort [Eisenhower\|created\|updated\|urgent\|important]` | sorter (v1.3, composes `eisenhower-matrix` classifier). `Eisenhower` = Q1→Q4 `urgent×important` queue (Do/Schedule/Delegate/Eliminate; case-insensitive). Default `created` = id-order (deterministic; collectors expose no created_ts). Applies to the N-Tree rows AND gates the pendency view |
-| `--pendency-scope [current\|session\|repo\|vault\|all]` | pendency view (v1.3): filter WHERE pendencies live (id-prefix — orthogonal to the CPT `--scope` verbs). `current` = session+repo surfaces · `session` = sessions/jobs/plans · `repo` = branches/worktrees/PRs/issues/stashes · `vault` = notes-vault (no collector → honest `unavailable`) · `all` = everything incl. `jira:*`. Alias surface: `eisenhower-matrix --scope=<v>` |
+| `--pendency-scope [current\|session\|repo\|vault\|all]` | pendency view (v1.3): filter WHERE pendencies live (id-prefix — orthogonal to the CPT `--scope` verbs). `current` = session+repo surfaces · `session` = sessions/jobs/plans/`harness:*` inventory · `repo` = branches/worktrees/PRs/issues/stashes/`ci:*` runs · `vault` = notes-vault (no collector → honest `unavailable`) · `all` = everything incl. the external trackers `jira:*` and `linear:*` (only `all` shows them). Alias surface: `eisenhower-matrix --scope=<v>` |
 | `--include [pending\|all]` | pendency view: `pending` = unresolved only (done/archived suppressed) · `all` = audit view. Any of `--sort=Eisenhower`/`--pendency-scope`/`--include=pending` switches to the pendency-queue render; default invocation keeps the N-Tree byte-identical |
 
 ## The 7 CPT domains (grouping)
