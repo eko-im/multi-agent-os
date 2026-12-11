@@ -1,9 +1,7 @@
 # Checkout custody: preserve before remediating
 
-Opened by step 4 of the skill when a checkout root (or any checkout the next action
-touches) is dirty, off its default branch or divergent from its upstream. The rule is
-**detect first, preserve second, remediate only with authorization**. Nothing here runs
-automatically.
+Opened by step 4 of the skill when a checkout the next action touches is dirty, off its
+default branch or divergent. Rule: **detect, preserve, remediate only with authorization**.
 
 ## 1. Detect (read-only)
 
@@ -36,34 +34,49 @@ publish them.
 B=<backup-dir>/<repo-name>-$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$B"
 git -C <repo> diff --cached --binary > "$B/staged.patch"
 git -C <repo> diff --binary          > "$B/unstaged.patch"
-# untracked: copy ONLY the paths attributed to this owner, one by one, never a blind glob
+# untracked (??) AND ignored (!!): copy ONLY the paths attributed to this owner,
+# one by one, never a blind glob; create the parent directory first
+mkdir -p "$B/untracked/$(dirname -- <attributed-path>)"
 cp -p -- <repo>/<attributed-path> "$B/untracked/<attributed-path>"
 ( cd "$B" && find . -type f ! -name SHA256SUMS -print0 | xargs -0 shasum -a 256 > SHA256SUMS )
 ```
+
+Ignored files (`!!`) are work too: `git worktree remove` and `git clean -x` delete them.
+An attributed ignored path is copied and checked with `cmp` like an untracked one. An
+unattributed ignored path needs **the owner's decision before any removal** of it or of
+its checkout; do not copy, delete or call it regenerable on your own.
 
 Verify before trusting the backup:
 
 ```bash
 ( cd "$B" && shasum -a 256 -c SHA256SUMS )                     # checksums
-cmp <repo>/<attributed-path> "$B/untracked/<attributed-path>"   # byte for byte
-git -C <repo> apply --check --reverse --cached "$B/staged.patch"  # staged plane
-git -C <repo> apply --check --reverse "$B/unstaged.patch"         # unstaged plane
+cmp <repo>/<attributed-path> "$B/untracked/<attributed-path>"   # byte for byte, per path
+# reverse-apply-check only a non-empty patch: git apply rejects an empty one (rc 128)
+test -s "$B/staged.patch"   && git -C <repo> apply --check --reverse --cached "$B/staged.patch"
+test -s "$B/unstaged.patch" && git -C <repo> apply --check --reverse "$B/unstaged.patch"
 ```
 
-- Reverse-apply-check must run against the plane the patch came from. An empty patch is
-  valid; a failed check means the snapshot is not faithful: stop.
+- Reverse-apply-check runs against the plane the patch came from. An empty patch is a
+  valid snapshot of an unchanged plane; the check is skipped because `git apply` rejects
+  empty input (rc 128). Confirm with `git diff --cached --quiet` / `git diff --quiet`.
+- A failed check on a non-empty patch means the snapshot is not faithful: stop.
 - Submodules, binary files and unusual names (spaces, newlines, leading dashes) need a
   specific check, not a glob.
 
 ## 4. Ref survival before any switch
 
-Before `switch`, `checkout` or any move of HEAD, prove the current tip lives in another
-durable ref:
+Before `switch`, `checkout` or any move of HEAD, prove the current tip lives in a
+durable ref **other than the branch you are leaving** (that branch moves or disappears
+with the remediation, so it does not count):
 
 ```bash
 tip=$(git -C <repo> rev-parse HEAD)
-git -C <repo> for-each-ref --contains "$tip" --format='%(refname)' | grep -v '^HEAD$'
+cur=$(git -C <repo> symbolic-ref -q HEAD)   # empty when HEAD is detached
+git -C <repo> for-each-ref --contains "$tip" --format='%(refname)' \
+  | awk -v cur="$cur" '$0 != cur'
 ```
+
+`for-each-ref` never lists `HEAD`; with a detached HEAD `cur` is empty and any ref counts.
 
 No other ref contains the tip ⇒ do not switch. Recommend creating a named ref with the
 owner's authorization instead.
@@ -86,5 +99,5 @@ No pull, merge, rebase or reset. Partial containment is reported as partial.
 - No restore of paths that were not authorized.
 - No guess of an owner, a destination or a default branch.
 
-Restoring later: apply only the authorized patches and copies, then compare with
-`status --porcelain --untracked-files=all --ignored` against the snapshot.
+Restoring later: apply only the authorized patches and copies, then compare
+`status --porcelain --untracked-files=all --ignored` with the snapshot.

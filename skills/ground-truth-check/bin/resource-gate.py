@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import sys
 
 EXIT_OK = 0
@@ -88,8 +89,10 @@ def evaluate(contract: object, now: dt.datetime, max_age_sec: float | None) -> d
 
     if max_age_sec is None:
         interval = meta.get("interval_sec")
-        if isinstance(interval, bool) or not isinstance(interval, (int, float)) or interval <= 0:
-            return verdict("unavailable", ["meta.interval_sec missing or invalid and no --max-age-sec"],
+        if (isinstance(interval, bool) or not isinstance(interval, (int, float))
+                or not math.isfinite(interval) or interval <= 0):
+            return verdict("unavailable",
+                           ["meta.interval_sec missing, non-finite or <= 0 and no --max-age-sec"],
                            age_sec=age_sec)
         max_age_sec = 2 * interval
 
@@ -121,9 +124,9 @@ def evaluate(contract: object, now: dt.datetime, max_age_sec: float | None) -> d
 
     weigh("system", system.get("status"))
     weigh("burn_down", burn.get("status"))
-    branches = system.get("branches", {})
-    if not isinstance(branches, dict):
-        reasons.append("system.branches is not an object")
+    branches = system.get("branches")
+    if not isinstance(branches, dict) or not branches:
+        reasons.append("system.branches missing, empty or not an object")
         posture = "unavailable"
     else:
         for name in sorted(branches):
@@ -152,8 +155,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"resource-gate: invalid --now: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    if args.max_age_sec is not None and args.max_age_sec <= 0:
-        print("resource-gate: --max-age-sec must be > 0", file=sys.stderr)
+    if args.max_age_sec is not None and (not math.isfinite(args.max_age_sec)
+                                         or args.max_age_sec <= 0):
+        print("resource-gate: --max-age-sec must be finite and > 0", file=sys.stderr)
         return EXIT_USAGE
 
     try:

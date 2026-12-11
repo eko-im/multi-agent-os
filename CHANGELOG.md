@@ -94,6 +94,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user paths collapsed and secret-shaped tokens masked before rendering). `--json`, `ascii` and
   `mermaid` paths unchanged. 18 new assertions in `bin/tests/test_work_compass.py` (121 total).
 
+### Fixed — `ground-truth-check`: independent review findings
+
+- `bin/resource-gate.py`: a non-finite `meta.interval_sec` (Infinity, NaN) gives `unavailable` (rc 4) instead of letting a stale contract pass as `full` or crashing with rc 1; a non-finite `--max-age-sec` is a usage error (rc 2); a missing, empty or non-object `system.branches` gives `unavailable`, never `full`. Regression tests added.
+- `references/checkout-custody.md`: skip the reverse-apply-check on an empty patch (`test -s`; `git apply` rejects empty input with rc 128); copy and `cmp` attributed ignored (`!!`) paths too, and leave unattributed ignored paths to the owner's decision; create the parent directory before each `cp`; the ref-survival proof excludes the branch being left (any ref counts with a detached HEAD) instead of a `grep -v '^HEAD$'` that filtered nothing.
+
 ### Added — `skills/ground-truth-check` 0.1.0: claim-vs-observation reconciliation
 
 - New skill `skills/ground-truth-check/` and command `/ground-truth-check`: one ledger (`claim_id | domínio | origem | sujeito | afirmado | observado | evidência | UTC | classe | veredicto | próximo passo`) with verdicts `MATCH` / `DRIFT` / `UNVERIFIABLE` (`UNVERIFIABLE` never becomes `MATCH`) across five domains: drift after a gap or compaction, resource posture, checkout custody, close-out claim hygiene and executor capability. Read-only; it recommends permitted / read-only / blocked per dependent action and never remediates implicitly.

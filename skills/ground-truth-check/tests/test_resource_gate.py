@@ -111,6 +111,29 @@ class ResourceGateTest(unittest.TestCase):
             capture_output=True, text=True, check=False)
         self.assertEqual(bad_now.returncode, 2)
 
+    def test_non_finite_interval_is_unavailable(self):
+        # R1/R2: Infinity let a stale contract pass as full; NaN crashed with rc=1.
+        for interval in (float("inf"), float("nan")):
+            payload = contract(generated="2025-01-01T00:00:00Z", interval=interval)
+            rc, out = self.run_gate(payload)
+            self.assertEqual((rc, out["posture"]), (4, "unavailable"), interval)
+
+    def test_non_finite_max_age_flag_is_usage_error(self):
+        for value in ("inf", "nan", "-inf"):
+            rc, out = self.run_gate(contract(generated="2025-01-01T00:00:00Z"),
+                                    extra=("--max-age-sec", value))
+            self.assertEqual((rc, out), (2, None), value)
+
+    def test_missing_empty_or_non_object_branches_is_unavailable(self):
+        for branches in (None, {}, []):
+            payload = contract()
+            if branches is None:
+                del payload["system"]["branches"]
+            else:
+                payload["system"]["branches"] = branches
+            rc, out = self.run_gate(payload)
+            self.assertEqual((rc, out["posture"]), (4, "unavailable"), branches)
+
 
 if __name__ == "__main__":
     unittest.main()
