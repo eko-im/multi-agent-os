@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `proactive-hour`: pulse activation checklist (v2)
+
+- `references/operations.md`, new section "Pulse activation checklist (v2)": ten items checked with evidence before a pulse routine is created (manifest and adapter with recorded shas, the pulse's own state outside the worlds, pins equal to the installed pin, usage bands, dedup and spacing, effective P0 cap, authorization, fleet-standard kill-switch that also stops a round when created mid-run, written reversal, contract changes reviewed by the auditor). It points to the rules already in the file and links the contract review checklist. Docs only.
+
 ### Added — `proactive-hour`: contract review checklist (E2 invariant walk, E2b before-and-after count)
 
 - New `skills/proactive-hour/references/contract-review-checklist.md`: E2 applies only when a PR creates or changes an id, a formula, a dedup key or a persisted hash; the PR then brings a table of stable or changes for new ACT, upgrade, second installation, another host or harness, and restart or reinstall, plus the exact definition (inputs, separator, normalization, example). E2b applies to a new detector or heuristic and to a change to the criterion or item set of an existing one; the PR shows aggregate counts before and after, the sample stays local (no client data, no third-party prototype, no external provider), a synthetic sample is declared when the real one is not safe, and a trivial PR declares "no effect on detection".
