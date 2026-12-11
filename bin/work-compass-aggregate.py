@@ -1055,6 +1055,10 @@ def apply_scope(items: list[dict], scope: str, node_id: str | None) -> list[dict
         return items
     if scope == "down":   # children: items referencing this node's branch/id (exact, non-empty)
         b = sel["refs"].get("branch") or sel["refs"].get("name") or ""
+        if sel["domain"] == "branch":
+            # a branch anchor links ONLY by the branch field: a session that cites a ticket
+            # whose key looks like the branch name but works on another branch is not a child
+            return [it for it in items if it is sel or (b and it["refs"].get("branch") == b)]
         return [it for it in items
                 if (b and it["refs"].get("branch") == b) or _refs_point_to(it, sel["id"])]
     if scope == "sideways":  # siblings: same domain

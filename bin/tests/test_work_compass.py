@@ -224,6 +224,19 @@ def test_scope_validation(capsys=None):
           "session:s9" in down, repr(down))
     check("scope down: empty branch values do not link everything",
           "linear:ABC-123" not in [i["id"] for i in wc.apply_scope(lin, "down", "session:s9")])
+    br = [wc.item("branch:feat/ABC-12-x", "branch", "feat/ABC-12-x", refs={"name": "feat/ABC-12-x"}),
+          wc.item("session:A", "session", "a", refs={"branch": "feat/ABC-12-x", "tickets": []}),
+          wc.item("session:B", "session", "b", refs={"branch": "other", "tickets": ["ABC-12"]}),
+          wc.item("branch:ABC-12", "branch", "ABC-12", refs={"name": "ABC-12"}),
+          wc.item("linear:ABC-12", "ticket", "t", refs={"key": "ABC-12"})]
+    sessions = lambda anchor: sorted(i["id"] for i in wc.apply_scope(br, "down", anchor)
+                                     if i["domain"] == "session")
+    check("scope down (branch anchor): only the session ON the anchor branch is a child",
+          sessions("branch:feat/ABC-12-x") == ["session:A"], repr(sessions("branch:feat/ABC-12-x")))
+    check("scope down (branch named like a ticket): a session citing ABC-12 on another branch stays out",
+          sessions("branch:ABC-12") == [], repr(sessions("branch:ABC-12")))
+    check("scope down (ticket anchor): the session citing the ticket still links",
+          "session:B" in sessions("linear:ABC-12"), repr(sessions("linear:ABC-12")))
 
 
 # ── 6. extended blind-spot scanners (v1.1.0) ──────────────────────────────────
