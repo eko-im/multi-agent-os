@@ -11,6 +11,7 @@ Slash commands for the multi-agent-os plugin. Commands are auto-discovered by Cl
 | `/sync` | `sync.md` | Sync content from framework to consumer |
 | `/audit` | `audit.md` | On-demand session/agent/task auditing |
 | `/agentic-status` | `agentic-status.md` | Display human-readable status maps |
+| `/ground-truth-check` | `ground-truth-check.md` | Reconcile claims with observable state before the dependent action |
 | `/worktree` | `worktree.md` | Manage git worktrees |
 | `/delegate` | `delegate.md` | Delegate tasks to sub-agents |
 | `/founder-playbook` | `founder-playbook.md` | Diagnose AI-native startup stage + route to stage skills |
@@ -24,6 +25,7 @@ Slash commands for the multi-agent-os plugin. Commands are auto-discovered by Cl
 ### Observability
 - `/audit` — Deep analysis via Sentinel Protocol
 - `/agentic-status` — Quick visual status check
+- `/ground-truth-check` — Claim vs observation ledger (MATCH / DRIFT / UNVERIFIABLE)
 
 ### Coordination
 - `/worktree` — Git worktree management

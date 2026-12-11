@@ -46,6 +46,7 @@ Execute BEFORE declaring "work complete":
   - UNDERSTAND the purpose
   - Verify file belongs to this repo/scope
   - If untracked and not created by you: ask the user before deleting
+  - Dirty, off-default or divergent checkout root: preserve before remediating per `skills/ground-truth-check/references/checkout-custody.md`
 
 ### Delegation
 - [ ] Problems identified outside current scope → delegated or registered with traceability?

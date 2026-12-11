@@ -9,8 +9,11 @@ Run: python3 bin/tests/test_work_compass.py
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
+import re
 import sys
 import tempfile
 import time
@@ -95,6 +98,40 @@ def test_detector():
     check("H6 session-orphan", "session-orphan" in by["session:s1"]["flags"])
     check("H4 >Nd-no-update", any(">7d" in f for f in by["session:s1"]["flags"]))
     check("H4 sets stale-ish status", by["session:s1"]["status"] in ("stale", "orphan"))
+    lin_items, _ = wc.collect_linear(fetch=lambda q, k: {"data": {"viewer": {"assignedIssues": {"nodes": [
+        {"identifier": "ABC-123", "title": "open", "url": "https://x/ABC-123", "updatedAt": _new(),
+         "state": {"name": "Todo", "type": "unstarted"}}]}}}}, api_key="k")
+    green_old = wc.item("ci:o/r:CI", "process", "CI — success", status="ok", last_ts=_old(60))
+    red_old = wc.item("ci:o/r:Lint", "process", "Lint — failure", status="fail", last_ts=_old(60))
+    wc.detect(lin_items + [green_old, red_old], stale_days=7)
+    check("H3 linear: refs.key carries the issue identifier",
+          lin_items[0]["refs"].get("key") == "ABC-123", repr(lin_items[0]["refs"]))
+    check("H3 linear: an open Linear issue without a session gets ticket-no-session (like jira)",
+          "ticket-no-session" in lin_items[0]["flags"], repr(lin_items[0]["flags"]))
+    check("H4 ci: an old GREEN latest run stays ok and is not pending",
+          green_old["status"] == "ok" and not green_old["flags"] and wc._is_pending(green_old) is False,
+          repr((green_old["status"], green_old["flags"])))
+    check("H4 ci: an old RED run is still flagged by age and stays pending",
+          any(">7d" in f for f in red_old["flags"]) and wc._is_pending(red_old) is True)
+    off = [wc.item("linear:ABC-7", "ticket", "l", refs={"key": "ABC-7"}),
+           wc.item("jira:VKS-7", "ticket", "j", refs={"key": "VKS-7"})]
+    wc.detect(off, stale_days=7, session_inventory=False)
+    check("H3: sessions disabled/failed → no ticket-no-session (absence is not evidence)",
+          not any("ticket-no-session" in i["flags"] for i in off), repr([i["flags"] for i in off]))
+    ran = []
+    orig_agg, orig_detect = wc.aggregate, wc.detect
+    try:
+        wc.aggregate = lambda a: ([wc.item("linear:ABC-8", "ticket", "l", refs={"key": "ABC-8"})], [])
+        wc.detect = lambda items, sd, session_inventory=True: ran.append(session_inventory)
+        with contextlib.redirect_stdout(io.StringIO()):
+            wc.main(["--json", "--no-sessions"])
+        wc.aggregate = lambda a: ([], ["sessions: inventory failed (x)"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            wc.main(["--json"])
+    finally:
+        wc.aggregate, wc.detect = orig_agg, orig_detect
+    check("H3: main passes session_inventory=False for --no-sessions and a failed inventory",
+          ran == [False, False], repr(ran))
 
 
 def test_detector_no_false_positive_on_fresh_linked():
@@ -177,6 +214,29 @@ def test_scope_validation(capsys=None):
         "sideways", "branch:a")
     check("scope: sideways keeps same-domain only",
           all(i["domain"] == "branch" for i in sideways))
+    lin = [wc.item("linear:ABC-123", "ticket", "a", refs={"key": "ABC-123", "url": "https://x/ABC-123"}),
+           wc.item("linear:ABC-1234", "ticket", "b", refs={"key": "ABC-1234", "url": "https://x/ABC-1234"}),
+           wc.item("session:s9", "session", "s", refs={"tickets": ["ABC-1234"], "branch": ""})]
+    down = [i["id"] for i in wc.apply_scope(lin, "down", "linear:ABC-1234")]
+    check("scope down: an unrelated Linear issue (key is a substring) is not a child",
+          "linear:ABC-123" not in down, repr(down))
+    check("scope down: an exact reference still links (session citing ABC-1234)",
+          "session:s9" in down, repr(down))
+    check("scope down: empty branch values do not link everything",
+          "linear:ABC-123" not in [i["id"] for i in wc.apply_scope(lin, "down", "session:s9")])
+    br = [wc.item("branch:feat/ABC-12-x", "branch", "feat/ABC-12-x", refs={"name": "feat/ABC-12-x"}),
+          wc.item("session:A", "session", "a", refs={"branch": "feat/ABC-12-x", "tickets": []}),
+          wc.item("session:B", "session", "b", refs={"branch": "other", "tickets": ["ABC-12"]}),
+          wc.item("branch:ABC-12", "branch", "ABC-12", refs={"name": "ABC-12"}),
+          wc.item("linear:ABC-12", "ticket", "t", refs={"key": "ABC-12"})]
+    sessions = lambda anchor: sorted(i["id"] for i in wc.apply_scope(br, "down", anchor)
+                                     if i["domain"] == "session")
+    check("scope down (branch anchor): only the session ON the anchor branch is a child",
+          sessions("branch:feat/ABC-12-x") == ["session:A"], repr(sessions("branch:feat/ABC-12-x")))
+    check("scope down (branch named like a ticket): a session citing ABC-12 on another branch stays out",
+          sessions("branch:ABC-12") == [], repr(sessions("branch:ABC-12")))
+    check("scope down (ticket anchor): the session citing the ticket still links",
+          "session:B" in sessions("linear:ABC-12"), repr(sessions("linear:ABC-12")))
 
 
 # ── 6. extended blind-spot scanners (v1.1.0) ──────────────────────────────────
@@ -443,6 +503,15 @@ def test_pendency_scope_filter():
     check("pendency-scope: vault → empty + unavailable diag (no fabrication)",
           view["meta"]["count"] == 0
           and any("vault" in d for d in view["meta"]["unavailable"]))
+    extra = [wc.item("ci:repo:build", "process", "c"), wc.item("harness:amp", "session", "h"),
+             wc.item("linear:ABC-1", "ticket", "l"), wc.item("jira:VKS-2", "ticket", "j")]
+    xs = lambda scope: sorted(i["id"] for i in extra if wc.in_pendency_scope(i, scope))
+    check("pendency-scope: ci: runs are repo state, harness: inventory is session state",
+          xs("repo") == ["ci:repo:build"] and xs("session") == ["harness:amp"]
+          and xs("current") == ["ci:repo:build", "harness:amp"], repr((xs("repo"), xs("session"))))
+    check("pendency-scope: linear: stays external like jira: (only all)",
+          xs("all") == sorted(i["id"] for i in extra)
+          and not any(x.startswith(("linear:", "jira:")) for s in ("current", "session", "repo") for x in xs(s)))
 
 
 def test_pendency_include_pending():
@@ -453,6 +522,10 @@ def test_pendency_include_pending():
     view = wc.build_pendency_view([done, open_], "all", "pending", [])
     got = [r["id"] for q in view["quadrants"].values() for r in q]
     check("include: view honors pending filter", got == ["plan:q.md"])
+    green = wc.item("ci:o/r:CI", "process", "CI — success", status="ok")
+    red = wc.item("ci:o/r:Lint", "process", "Lint — failure", status="fail")
+    check("include: a green latest CI run is not pending, a red one is",
+          wc._is_pending(green) is False and wc._is_pending(red) is True)
 
 
 def test_pendency_next_action():
@@ -513,6 +586,341 @@ def test_q3_forward_compat():
           c["quadrant"] == "Q3" and c["disposition"] == "Delegate")
 
 
+# ── 19. --format=html (Phase 2 item 5 — static, self-contained, escaped, sanitized) ─
+def _html_graph(items, unavailable=None):
+    g = wc.build_graph(items, "current", None, unavailable or [])
+    g["meta"]["generated_utc"] = "2026-01-01T00:00:00+00:00"  # pin for determinism
+    return g
+
+
+def test_html_escapes_markup():
+    evil = wc.item("s:1", "session", "<script>alert(1)</script>", status="active")
+    out = wc.render_html(_html_graph([evil], ['x"><img src=x onerror=1>']))
+    check("html: <script> in a title never reaches the output raw",
+          "<script>alert" not in out and "&lt;script&gt;" in out)
+    check("html: unavailable diagnostics are escaped too",
+          "<img src=x" not in out and "&lt;img" in out)
+    check("html: document starts with a doctype", out.lstrip().lower().startswith("<!doctype html>"))
+
+
+def test_html_sanitizes_paths_and_secrets():
+    home = str(wc.HOME)
+    leaky = wc.item(
+        "s:2", "session", f"work in /Users/alice/private/proj and {home}/notes",
+        status="active", source="token ghp_" + "A" * 30 + " Bearer abc.def.ghi",
+    )
+    out = wc.render_html(_html_graph([leaky]))
+    check("html: absolute user paths are collapsed", "alice" not in out and home not in out)
+    check("html: path replaced by ~ marker", "~/" in out)
+    check("html: secret-shaped tokens are masked",
+          "ghp_" + "A" * 30 not in out and "abc.def.ghi" not in out and "[redacted]" in out)
+    orig_home = wc.HOME
+    try:
+        wc.HOME = Path("/Users/al")  # synthetic HOME that is a string prefix of another user's path
+        got = wc._sanitize("see /Users/alice/x and /Users/al/y")
+    finally:
+        wc.HOME = orig_home
+    check("html: HOME=/Users/al does not eat the prefix of /Users/alice", "ice" not in got, got)
+    check("html: ...and HOME itself still collapses to ~", got == "see ~/x and ~/y", got)
+    lin = "lin_api_" + "Q7" * 12
+    oauth = "lin_oauth_" + "R8" * 12
+    out = wc.render_html(_html_graph([wc.item("linear:ABC-9", "ticket", f"paste {lin} here",
+                                              status="ok", source=f"note {oauth}")]))
+    check("html: Linear API / OAuth tokens in an issue title are masked",
+          lin not in out and oauth not in out and "[redacted]" in out)
+
+
+def test_html_is_self_contained():
+    out = wc.render_html(_html_graph([wc.item("b:1", "branch", "one", status="active")]))
+    low = out.lower()
+    check("html: no script tag", "<script" not in low)
+    check("html: no external link/stylesheet/import",
+          "<link" not in low and "@import" not in low and "url(" not in low)
+    check("html: no network URL in src/href",
+          not re.search(r'(src|href)\s*=\s*["\']?\s*(https?:)?//', low))
+    check("html: CSS is inline", "<style" in low)
+
+
+def test_html_deterministic_and_complete():
+    items = [wc.item("b:2", "branch", "two"), wc.item("b:1", "branch", "one", flags=["stale"])]
+    a = wc.render_html(_html_graph(items))
+    b = wc.render_html(_html_graph(list(reversed(items))))
+    check("html: byte-identical for the same graph (deterministic)", a == b)
+    check("html: every item id is present", "b:1" in a and "b:2" in a)
+    check("html: domain sections are navigable (anchor + id)",
+          'href="#d-branch"' in a and 'id="d-branch"' in a)
+    check("html: candidates flagged visibly", "stale" in a)
+
+
+def test_html_cli_flag_and_backcompat():
+    import json as _json
+    import subprocess
+    base = [sys.executable, str(_MOD)] + [f"--no-{n}" for n in wc.COLLECTORS]
+    r = subprocess.run(base + ["--format", "html"], capture_output=True, text=True, timeout=60)
+    check("html cli: --format html exits 0", r.returncode == 0, r.stderr[:200])
+    check("html cli: stdout is an html document",
+          r.stdout.lstrip().lower().startswith("<!doctype html>"))
+    j = subprocess.run(base + ["--json"], capture_output=True, text=True, timeout=60)
+    ok = j.returncode == 0
+    try:
+        ok = ok and set(_json.loads(j.stdout)) >= {"meta", "by_domain", "items"}
+    except ValueError:
+        ok = False
+    check("html cli: --json path unchanged (backcompat)", ok)
+    m = subprocess.run(base + ["--format", "mermaid"], capture_output=True, text=True, timeout=60)
+    check("html cli: mermaid path unchanged", m.returncode == 0 and m.stdout.startswith("flowchart TD"))
+
+
+# ── 20. Phase 2 item 3 — collectors: CI · Linear (configurable) · harness inventory ──
+def test_collect_ci():
+    import json as _json
+    orig_run, orig_have = wc.run, wc.have
+    runs = [
+        {"databaseId": 3, "name": "CI", "status": "completed", "conclusion": "failure",
+         "headBranch": "main", "updatedAt": _new(), "url": "u3", "event": "push"},
+        {"databaseId": 2, "name": "CI", "status": "completed", "conclusion": "success",
+         "headBranch": "main", "updatedAt": _old(1), "url": "u2", "event": "push"},
+        {"databaseId": 5, "name": "Lint", "status": "in_progress", "conclusion": None,
+         "headBranch": "x", "updatedAt": _new(), "url": "u5", "event": "pull_request"},
+    ]
+    try:
+        wc.have = lambda c: True
+        wc.run = lambda argv, timeout=30, cwd=None: (0, _json.dumps(runs), "")
+        items, diag = wc.collect_ci("o/r")
+        by = {i["id"]: i for i in items}
+        check("ci: one item per workflow (latest run wins)", len(items) == 2 and diag is None)
+        check("ci: failure → fail, in_progress → warn",
+              by["ci:o/r:CI"]["status"] == "fail" and by["ci:o/r:Lint"]["status"] == "warn")
+        check("ci: domain process, source recorded",
+              all(i["domain"] == "process" and i["source"] for i in items))
+        wc.have = lambda c: False
+        items2, diag2 = wc.collect_ci("o/r")
+        check("ci: gh missing → unavailable, no items, no exception", items2 == [] and "gh" in diag2)
+        wc.have = lambda c: True
+        wc.run = lambda argv, timeout=30, cwd=None: (1, "", "HTTP 401")
+        items3, diag3 = wc.collect_ci("o/r")
+        check("ci: gh error → unavailable diag", items3 == [] and diag3 and "ci:" in diag3)
+        def ci_fake(captured, payload):
+            def fake(argv, timeout=30, cwd=None):
+                captured.append((argv, cwd))
+                return (0, _json.dumps(payload) if argv[1] == "run" else "o/r\n", "")
+            return fake
+        unordered = [  # older run (created first) finished LAST: updatedAt would pick it wrongly
+            {"databaseId": 10, "name": "Build", "workflowDatabaseId": 111, "status": "completed",
+             "conclusion": "success", "createdAt": "2026-12-01T00:00:00Z",
+             "updatedAt": "2026-12-01T09:00:00Z", "url": "a"},
+            {"databaseId": 11, "name": "Build", "workflowDatabaseId": 111, "status": "completed",
+             "conclusion": "failure", "createdAt": "2026-12-01T01:00:00Z",
+             "updatedAt": "2026-12-01T02:00:00Z", "url": "b"},
+            {"databaseId": 12, "name": "Build", "workflowDatabaseId": 222, "status": "completed",
+             "conclusion": "success", "createdAt": "2026-12-01T03:00:00Z",
+             "updatedAt": "2026-12-01T03:30:00Z", "url": "c"},
+        ]
+        calls: list = []
+        wc.run = ci_fake(calls, unordered)
+        items4, _ = wc.collect_ci("o/r")
+        runs4 = {i["refs"]["workflow"]: i for i in items4}
+        check("ci: newest run by createdAt wins (not the one updated last)",
+              runs4.get(111, {}).get("status") == "fail" and runs4[111]["refs"]["run"] == 11,
+              repr([(i["id"], i["status"]) for i in items4]))
+        check("ci: two workflows with the same name stay two rows, distinct ids",
+              len(items4) == 2 and len({i["id"] for i in items4}) == 2 and 222 in runs4)
+        calls.clear()
+        wc.run = ci_fake(calls, runs)
+        wc.collect_ci(None, "/tmp/chosen-checkout")
+        check("ci: without --repo, gh runs inside --repo-dir",
+              calls and all(cwd == "/tmp/chosen-checkout" for _, cwd in calls), repr(calls))
+        calls.clear()
+        wc.collect_ci("o/r", "/tmp/chosen-checkout")
+        check("ci: with --repo, gh does not depend on the cwd",
+              calls and all(cwd is None for _, cwd in calls), repr(calls))
+        for bad in ({"x": 1}, ["junk", 3]):
+            wc.run = ci_fake([], bad)
+            try:
+                got, d5 = wc.collect_ci("o/r")
+            except Exception as exc:  # noqa: BLE001
+                got, d5 = None, repr(exc)
+            check(f"ci: malformed payload {type(bad).__name__} degrades, never raises",
+                  got is not None and (got == [] or all(i["id"].startswith("ci:") for i in got)), d5 or "")
+    finally:
+        wc.run, wc.have = orig_run, orig_have
+
+
+def test_collect_linear():
+    key = "lin_api_" + "Z" * 30
+    prev = os.environ.pop("LINEAR_API_KEY", None)
+    try:
+        items, diag = wc.collect_linear()
+        check("linear: no credential → unavailable (degrades, never raises)",
+              items == [] and diag and "LINEAR_API_KEY" in diag)
+        payload = {"data": {"viewer": {"assignedIssues": {"nodes": [
+            {"identifier": "ABC-1", "title": "Fix thing", "url": "https://x/ABC-1",
+             "updatedAt": _new(), "state": {"name": "In Progress", "type": "started"}},
+            {"identifier": "ABC-2", "title": "Old", "url": "https://x/ABC-2",
+             "updatedAt": _old(30), "state": {"name": "Todo", "type": "unstarted"}}]}}}}
+        seen = {}
+        def fake(query, k):
+            seen["k"] = k
+            return payload
+        items, diag = wc.collect_linear(fetch=fake, api_key=key)
+        check("linear: assigned open issues become ticket items",
+              diag is None and {i["id"] for i in items} == {"linear:ABC-1", "linear:ABC-2"}
+              and all(i["domain"] == "ticket" for i in items))
+        check("linear: key is passed to the fetcher only", seen["k"] == key)
+        def boom(query, k):
+            raise OSError(f"401 for {k}")
+        items, diag = wc.collect_linear(fetch=boom, api_key=key)
+        check("linear: fetch failure → unavailable", items == [] and diag and diag.startswith("linear:"))
+        check("linear: credential never appears in a diagnostic", key not in (diag or ""))
+        bad = {"data": {"viewer": {"assignedIssues": {"nodes": {"identifier": "X"}}}}}
+        items, diag = wc.collect_linear(fetch=lambda q, k: bad, api_key=key)
+        check("linear: nodes that is not a list → (items, 'linear: ...'), no raise",
+              items == [] and diag and diag.startswith("linear:"), diag or "")
+        mixed = {"data": {"viewer": {"assignedIssues": {"nodes": [
+            "junk", None, 7, {"identifier": "ABC-3", "title": "ok", "state": "weird"}]}}}}
+        try:
+            items, diag = wc.collect_linear(fetch=lambda q, k: mixed, api_key=key)
+        except Exception as exc:  # noqa: BLE001
+            items, diag = None, repr(exc)
+        check("linear: non-dict nodes are skipped, well-formed ones kept",
+              items is not None and [i["id"] for i in items] == ["linear:ABC-3"] and diag is None, diag or "")
+        gql = {"errors": [{"message": f"Authentication required, token {key} is not valid"}]}
+        items, diag = wc.collect_linear(fetch=lambda q, k: gql, api_key=key)
+        check("linear: GraphQL errors without data → readable diagnostic, not KeyError",
+              items == [] and diag and diag.startswith("linear:") and "KeyError" not in diag
+              and "Authentication required" in diag, diag or "")
+        check("linear: the error message is sanitized (credential masked)", key not in (diag or ""), diag or "")
+    finally:
+        if prev is not None:
+            os.environ["LINEAR_API_KEY"] = prev
+
+
+def test_collect_harnesses():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "amp" / "threads").mkdir(parents=True)
+        (root / "amp" / "threads" / "t1.json").write_text("SECRET-CONTENT-MUST-NOT-BE-READ")
+        (root / "amp" / "secrets.json").write_text("TOPSECRET")
+        (root / "empty").mkdir()
+        spec = f"amp={root / 'amp'}{os.pathsep}ghost={root / 'ghost'}{os.pathsep}empty={root / 'empty'}"
+        items, diag = wc.collect_harnesses(spec)
+        by = {i["id"]: i for i in items}
+        check("harness: configured existing dir becomes one inventory item", "harness:amp" in by)
+        check("harness: domain session, inventory-only marker",
+              by["harness:amp"]["domain"] == "session" and by["harness:amp"]["refs"].get("inventory_only"))
+        check("harness: secret-like files are not counted", "1 entries" in by["harness:amp"]["title"]
+              or by["harness:amp"]["refs"].get("entries") == 1)
+        check("harness: contents are never read into the item",
+              "SECRET-CONTENT" not in repr(by) and "TOPSECRET" not in repr(by))
+        check("harness: missing path reported as unavailable, not guessed",
+              "ghost" in (diag or "") and "harness:ghost" not in by)
+        items, diag = wc.collect_harnesses("")
+        check("harness: nothing configured → unavailable, no default guessing",
+              items == [] and diag and "WORK_COMPASS_HARNESS_DIRS" in diag)
+        oc = Path(wc.OPENCLAW_ROOT)
+        items, diag = wc.collect_harnesses(f"claw={oc}")
+        check("harness: openclaw tree is detect-only (skipped)", all(i["id"] != "harness:claw" for i in items))
+        cwd = os.getcwd()
+        try:
+            os.chdir(root / "amp")  # a cwd inventory would show up as an item here
+            spec = f"nosep{os.pathsep}blank={os.pathsep}spaces=   {os.pathsep}amp={root / 'amp'}"
+            items, diag = wc.collect_harnesses(spec)
+        finally:
+            os.chdir(cwd)
+        ids = sorted(i["id"] for i in items)
+        check("harness: entry without '=' or with an empty path never inventories the cwd",
+              ids == ["harness:amp"], repr(ids))
+        check("harness: invalid entries are reported in the diagnostic",
+              diag and "invalid entry" in diag and all(n in diag for n in ("nosep", "blank", "spaces")),
+              diag or "")
+
+
+def test_html_row_ids_are_opaque():
+    home = str(wc.HOME)
+    leaky = [wc.item("/Users/alice/proj", "session", "t", status="active"),
+             wc.item(f"{home}/notes", "session", "t2", status="active"),
+             wc.item("session:ghp_" + "Z" * 30, "session", "t3", status="active")]
+    out = wc.render_html(_html_graph(leaky))
+    ids = re.findall(r'\bid="([^"]*)"', out)
+    blob = " ".join(ids)
+    check("html: no attribute carries a user path or token fragment",
+          "alice" not in blob and "Users" not in blob and home not in blob and "Z" * 30 not in blob,
+          blob)
+    check("html: every id attribute is opaque (i-<n>-<domain> or d-<domain>)",
+          all(re.fullmatch(r"(i-\d+-[a-z]+|d-[a-z]+)", i) for i in ids), blob)
+    check("html: row ids are unique", len(ids) == len(set(ids)))
+    check("html: visible id cell is still sanitized", "alice" not in out and home not in out)
+
+
+def test_collect_harnesses_degrades_per_directory_and_entry():
+    class _Ent:
+        def __init__(self, name, fail):
+            self.name, self._fail = name, fail
+
+        def stat(self, follow_symlinks=True):
+            if self._fail:
+                raise FileNotFoundError(self.name)
+            return os.stat_result((0, 0, 0, 1, 0, 0, 0, 0, 1_700_000_000, 0))
+
+    class _Scan:
+        def __init__(self, ents):
+            self._e = ents
+
+        def __enter__(self):
+            return iter(self._e)
+
+        def __exit__(self, *a):
+            return False
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "ok").mkdir()
+        (root / "ok" / "a.json").write_text("x")
+        (root / "dangling").mkdir()
+        os.symlink(str(root / "nowhere"), str(root / "dangling" / "broken-link"))
+        (root / "denied").mkdir()
+        (root / "denied" / "f").write_text("x")
+        os.chmod(root / "denied", 0)
+        spec = os.pathsep.join(f"{n}={root / n}" for n in ("denied", "dangling", "ok"))
+        try:
+            items, diag = wc.collect_harnesses(spec)
+        except Exception as exc:  # noqa: BLE001 — the point of the test
+            check("harness: an unreadable dir / dangling symlink must not raise", False, repr(exc))
+            return
+        finally:
+            os.chmod(root / "denied", 0o755)
+        by = {i["id"]: i for i in items}
+        check("harness: dangling symlink does not drop the directory",
+              "harness:dangling" in by and by["harness:dangling"]["refs"]["entries"] == 1)
+        check("harness: other harnesses survive an unreadable one", "harness:ok" in by)
+        if os.geteuid() != 0:  # root ignores mode 000
+            check("harness: denied directory is reported, not fatal",
+                  "harness:denied" not in by and "denied" in (diag or ""), diag or "")
+        real_scandir = wc.os.scandir
+        wc.os.scandir = lambda p: _Scan([_Ent("gone.json", True), _Ent("here.json", False)])
+        try:
+            items, diag = wc.collect_harnesses(f"race={root / 'ok'}")
+        finally:
+            wc.os.scandir = real_scandir
+        check("harness: entry removed between scandir and stat is skipped, dir still reported",
+              len(items) == 1 and items[0]["refs"]["entries"] == 2 and items[0]["last_ts"])
+        wc.os.scandir = lambda p: (_ for _ in ()).throw(PermissionError(13, "denied"))
+        try:
+            items, diag = wc.collect_harnesses(f"race={root / 'ok'}")
+        finally:
+            wc.os.scandir = real_scandir
+        check("harness: scandir failure degrades to a diagnostic (no exception)",
+              items == [] and "race" in (diag or ""))
+
+
+def test_new_collectors_registered():
+    for n in ("ci", "linear", "harnesses"):
+        check(f"registry: {n} in COLLECTORS", n in wc.COLLECTORS)
+    src = open(wc.__file__, encoding="utf-8").read()
+    check("registry: --no-<name> is generated from COLLECTORS (not hand-listed)",
+          'for _name in COLLECTORS' in src)
+
+
 def main() -> int:
     print("test_work_compass — work-compass v1.3.1")
     print("=" * 60)
@@ -531,6 +939,12 @@ def main() -> int:
         test_pendency_scope_filter, test_pendency_include_pending,
         test_pendency_next_action, test_sort_flags_and_backcompat,
         test_stale_session_routes_to_reap, test_q3_forward_compat,
+        test_html_escapes_markup, test_html_sanitizes_paths_and_secrets,
+        test_html_is_self_contained, test_html_deterministic_and_complete,
+        test_html_cli_flag_and_backcompat,
+        test_collect_ci, test_collect_linear, test_collect_harnesses,
+        test_html_row_ids_are_opaque, test_collect_harnesses_degrades_per_directory_and_entry,
+        test_new_collectors_registered,
     ]:
         print(f"\n[{fn.__name__}]")
         fn()

@@ -7,6 +7,112 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Phase-2 B4 independent-review findings (`bin/work-state`, work-compass)
+
+- `work-state append` now validates the transition under the lock: `claimed` / `dead-lettered`
+  are reserved to `claim`; unknown events are refused; `--status` may only repeat the status the
+  event derives (no fabricated `running`, no reopening a terminal item); while an item is `running`
+  only its owner of record (`--owner` + `--incarnation`) may heartbeat/complete/release it, and a
+  stale or foreign writer is refused (exit 5) — once the lease has EXPIRED anyone may reap it with
+  `released`/`failed`/`enqueued`, but ownership never moves without a `claim`. No claim cycle is
+  imposed: `done` without a prior claim and `failed`/`released`/`heartbeat` on non-terminal items stay valid,
+  and any append event may still create an unknown item directly (no mandatory `enqueued` step).
+- `work-state claim` checks a LIVE lease before the launch budget (a racing claimant gets exit 5 and
+  nothing is written; it no longer dead-letters a leased item). Absurd `--lease-sec` is exit 2, not a traceback.
+- `work-state` reads fail closed on structurally invalid lines (not only unparseable JSON — e.g. a lone
+  `{"seq":1}`) before any append; writes complete short `os.write`s and, on a partial failure, never
+  truncate: the evidence stays, the error says so, and the next command refuses the torn line.
+  A non-empty log that does not end in LF is refused byte-untouched even when its last JSON object is
+  complete (a write that died exactly before the LF would otherwise let the next append glue two objects
+  on one line); lines are split on LF only, so U+2028/U+0085 inside a note cannot lock the log.
+- `work-state` validates the outgoing event against the same schema the reader enforces BEFORE opening
+  the log: `append --item "" --event enqueued` is now exit 2 and writes nothing (it used to record a
+  line the next read would refuse).
+- `work-compass --format=html`: row `id` attributes are opaque ordinals (`i-<n>-<domain>`) — the old
+  normalise-then-sanitize order let `/Users/<name>` survive into attributes.
+- `collect_harnesses` degrades per directory and per entry (denied dir, dangling symlink, entry removed
+  between `scandir` and `stat`) with a diagnostic instead of escaping to the self-heal relay, and the other
+  harnesses are still collected.
+- `work-state` idempotency keys are scoped to the request: replaying a key with the same (item, event,
+  owner, incarnation) stays a reported no-op, but reusing it for a different item/event/owner is a
+  conflict (exit 2) that writes nothing — a key can no longer silently drop another event, and a claim
+  by owner B with A's key never returns 0. A `claim` replay returns 0 only while that same owner and
+  incarnation still hold a live lease; once the lease expired or moved, the replay is exit 5 and writes nothing.
+- `collect_harnesses`: a `WORK_COMPASS_HARNESS_DIRS` entry without `=` or with an empty path is reported
+  as `invalid entry` instead of inventorying the current directory.
+- `collect_linear`: a response whose `nodes` is not a list degrades to a `linear: ...` diagnostic;
+  non-dict nodes are skipped and the well-formed ones are kept. `LINEAR_API_KEY` is only ever sent to the
+  fixed `https://api.linear.app/graphql` endpoint (no URL override).
+- `--pendency-scope`: `ci:*` runs count as `repo`, `harness:*` inventory as `session`; `linear:*` stays
+  external like `jira:*` (only `all`).
+- `$HOME` redaction (`work-state manifest`, `work-compass` display) only replaces `$HOME` as a whole path
+  component: with `HOME=/Users/al`, `/Users/alice/x` is no longer rewritten to `~ice/x`.
+- PR #657 bot review: both sanitizers mask Linear tokens (`lin_api_*`, `lin_oauth_*`). `work-state claim`
+  refuses `--lease-sec` <= 0 (exit 2, no attempt spent), and a replayed claim key returns 0 only if it is
+  the key of the claim that granted the current live lease. The first append also fsyncs the state
+  directory, and a failed `flock` closes its handle. `ci` picks the newest run by `createdAt` per workflow
+  id (two workflows with one name stay two rows), runs `gh` inside `--repo-dir` when `--repo` is not given,
+  degrades on a non-list or non-dict payload, and a green latest run is no longer listed as pending.
+  `linear` reports a GraphQL `errors` response as `linear: <sanitized message>` instead of `KeyError`.
+- PR #657 second round: Linear items carry `refs.key` (the issue identifier), so an open Linear issue with
+  no session gets `ticket-no-session` like a Jira ticket; an old green latest CI run is no longer marked
+  stale by age (and so never counts as pending), while an old red run still is.
+- PR #657 third round: `ticket-no-session` is raised only when the session inventory was collected; with
+  `--no-sessions` or a failed inventory no ticket (Jira, Linear, GitHub) gets it, because a missing session
+  is then not evidence. `--scope down` links an item only when a ref names the anchor exactly (full id or
+  key, never a substring or an empty value), so `linear:ABC-123` is no longer a child of `linear:ABC-1234`.
+- PR #657 fourth round: a branch-anchored `--scope down` view links only items whose `branch` is exactly the
+  anchor branch; a session that cites a ticket matching the branch name but works on another branch stays
+  out (it still appears under the ticket anchor).
+- PR #657 fifth round: `work-state claim` never replays a claim key as success on a terminal item (done,
+  dead-letter, or a terminal marker written by a heartbeat while the lease is still live); it exits 3 like a
+  new claim on that item and writes nothing.
+- Tests: `bin/tests/test_work_state.py` 174 checks, `bin/tests/test_work_compass.py` 181 assertions.
+
+### Added — work-compass collectors: `ci`, `linear`, `harnesses`
+
+- `ci` (`gh run list`, latest run per workflow; read-only), `linear` (opt-in: requires the
+  `LINEAR_API_KEY` env var — without it the collector reports `unavailable`; the key is never
+  logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
+  come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
+  secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
+  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (181 total with the fixes above).
+
+### Added — `bin/work-state` (durable work-item state)
+
+- Append-only local JSONL (`$WORK_STATE_DIR`, default `${XDG_STATE_HOME:-~/.local/state}/work-compass`,
+  never in git) with lease, `idempotency_key`, ownership (`owner`/`incarnation`/`last_activity_at`/
+  `children`/`terminal_marker`). `claim` is the only way to start an attempt: `attempts` is derived from
+  events, capped at 2 launches, then dead-letter. Writes are serialized with `flock` (no stale locks).
+  `manifest` prints a sanitized summary safe to commit. No launcher/scheduler/installer here.
+  Tests: `bin/tests/test_work_state.py` (fail-visible under pytest; mutation-checked).
+
+### Added — work-compass `--format=html`
+
+- `bin/work-compass-aggregate.py --format=html`: static, self-contained HTML view of the unified
+  work landscape (stdlib only; no JS, no network, inline CSS; every value HTML-escaped; absolute
+  user paths collapsed and secret-shaped tokens masked before rendering). `--json`, `ascii` and
+  `mermaid` paths unchanged. 18 new assertions in `bin/tests/test_work_compass.py` (121 total).
+
+### Fixed — `ground-truth-check`: PR #658 bot review findings
+
+- `bin/resource-gate.py`: a non-string status (list, object, number, null) in `system`, `burn_down` or a component gives `unavailable` (rc 4) instead of a `TypeError` (rc 1); the stale reason rounds the age up and the limit down, so the printed `age > max` is always true. Tests added; the non-finite `--max-age-sec` test now uses a fresh contract so only the flag can cause rc 2.
+- `SKILL.md` and `/ground-truth-check`: run the gate from the installed skill directory (`$SKILL_DIR/bin/resource-gate.py`, e.g. `$CLAUDE_PLUGIN_ROOT/skills/ground-truth-check`), not from the consumer repo's cwd.
+- `references/probe-catalog.md`: re-running tests to check a claim waits for gate posture `full` or `light` (otherwise `UNVERIFIABLE`); an external write that errored or timed out stays `UNVERIFIABLE` until a receipt or a read of the target reconciles it; "nothing was posted" is searched by author and time window, with the session marker only as reinforcement.
+- `references/checkout-custody.md`: copy with `cp -P -p` so symlinks stay links (macOS and Linux), and verify a link with `readlink` instead of `cmp`.
+
+### Fixed — `ground-truth-check`: independent review findings
+
+- `bin/resource-gate.py`: a non-finite `meta.interval_sec` (Infinity, NaN) gives `unavailable` (rc 4) instead of letting a stale contract pass as `full` or crashing with rc 1; a non-finite `--max-age-sec` is a usage error (rc 2); a missing, empty or non-object `system.branches` gives `unavailable`, never `full`. Regression tests added.
+- `references/checkout-custody.md`: skip the reverse-apply-check on an empty patch (`test -s`; `git apply` rejects empty input with rc 128); copy and `cmp` attributed ignored (`!!`) paths too, and leave unattributed ignored paths to the owner's decision; create the parent directory before each `cp`; the ref-survival proof excludes the branch being left (any ref counts with a detached HEAD) instead of a `grep -v '^HEAD$'` that filtered nothing.
+
+### Added — `skills/ground-truth-check` 0.1.0: claim-vs-observation reconciliation
+
+- New skill `skills/ground-truth-check/` and command `/ground-truth-check`: one ledger (`claim_id | domínio | origem | sujeito | afirmado | observado | evidência | UTC | classe | veredicto | próximo passo`) with verdicts `MATCH` / `DRIFT` / `UNVERIFIABLE` (`UNVERIFIABLE` never becomes `MATCH`) across five domains: drift after a gap or compaction, resource posture, checkout custody, close-out claim hygiene and executor capability. Read-only; it recommends permitted / read-only / blocked per dependent action and never remediates implicitly.
+- `bin/resource-gate.py` (stdlib-only, read-only): maps a per-component health contract to a posture `full` / `light` / `read-only` / `unavailable`; any `crit` (system, burn-down forecast or a component) ⇒ `read-only`; missing, malformed, stale or future-dated contract ⇒ `unavailable`, never `full`. Injectable clock (`--now`), freshness default 2 × `interval_sec`. Exit 0 / 3 / 4, 2 for usage errors. Tests in `tests/test_resource_gate.py` (unittest).
+- References: `references/checkout-custody.md` (preserve before remediating: staged/unstaged patches, attributed untracked copies, SHA-256, `cmp`, reverse-apply-check, `--ignored`, ref survival before a switch) and `references/probe-catalog.md` (safe probe per claim type).
+- One-line pointers in `skills/session-reentry`, `skills/agentic-delegation` and `protocols/exit-hygiene.md`; their behaviour is unchanged.
+
 ### Fixed — `proactive-hour`: exact instance-id string and 3 prompt-template lines
 
 - `skills/proactive-hour/references/pulse-contract.md`: the `{{instance_id}}` input is the exact string `f"{harness}+{host}+{slug}"` (literal `+`, short hostname in lower case), with a worked example, so two implementations give one id for one installation.

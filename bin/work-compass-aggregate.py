@@ -26,7 +26,7 @@ Stdlib only. AAIF cross-vendor. Capability-detected (missing producer → domain
 "unavailable", never blocks). LF endings. No secrets in output.
 
 Usage:
-  work-compass-aggregate.py [--json | --format=ascii|mermaid]
+  work-compass-aggregate.py [--json | --format=ascii|mermaid|html]
                             [--scope current|down|sideways|up|forward] [--node ID]
                             [--stale-days N] [--repo owner/name] [--inventory PATH]
                             [--no-jira] [--no-github] [--no-sessions] [--no-git]
@@ -38,6 +38,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
@@ -196,11 +197,11 @@ def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
 
-def run(argv: list[str], timeout: int = 30) -> tuple[int, str, str]:
+def run(argv: list[str], timeout: int = 30, cwd: str | None = None) -> tuple[int, str, str]:
     """Run a command read-only; never raises. Returns (rc, stdout, stderr)."""
     try:
         p = subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout, check=False
+            argv, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd
         )
         return p.returncode, p.stdout, p.stderr
     except (OSError, subprocess.TimeoutExpired) as e:  # degrade gracefully
@@ -414,8 +415,9 @@ def collect_github(repo: str | None) -> tuple[list[dict], str | None]:
     return items, None
 
 
-def _infer_repo_slug() -> str:
-    rc, out, _ = run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
+def _infer_repo_slug(cwd: str | None = None) -> str:
+    rc, out, _ = run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+                     cwd=cwd)
     return out.strip() if rc == 0 and out.strip() else "github"
 
 
@@ -592,8 +594,173 @@ def collect_codex_sessions(index_path: str | Path | None = None) -> tuple[list[d
     return items, None
 
 
+# ── Phase-2 collectors: CI · Linear (configurable) · harness inventory ───────────────
+_CI_STATUS = {"success": "ok", "failure": "fail", "timed_out": "fail", "cancelled": "warn",
+              "action_required": "warn", "skipped": "unknown", "neutral": "unknown"}
+
+
+def collect_ci(repo: str | None, repo_dir: str | None = None) -> tuple[list[dict], str | None]:
+    """`gh run list` → the LATEST run (by createdAt) per workflow (one item each). Without
+    --repo, gh runs inside --repo-dir so the runs belong to the selected checkout. Degrades
+    without gh or on a malformed payload."""
+    if not have("gh"):
+        return [], "ci: gh CLI not available"
+    cwd = None if repo else repo_dir
+    rc, out, err = run(
+        ["gh", "run", "list", "--limit", "50"] + (["--repo", repo] if repo else [])
+        + ["--json", "databaseId,name,workflowDatabaseId,status,conclusion,headBranch,"
+                     "createdAt,updatedAt,url,event"], cwd=cwd)
+    if rc != 0:
+        return [], f"ci: {err.strip()[:80] or 'unavailable'}"
+    try:
+        runs = json.loads(out or "[]")
+    except json.JSONDecodeError:
+        return [], "ci: unparseable gh output"
+    if not isinstance(runs, list):
+        return [], "ci: unparseable gh output (not a list)"
+    rname = repo or _infer_repo_slug(cwd)
+    latest: dict[str, dict] = {}  # key = workflow id (two workflows may share a name)
+    for r in runs:
+        if not isinstance(r, dict):
+            continue
+        wf = r.get("workflowDatabaseId")
+        key = f"id:{wf}" if wf not in (None, "") else f"name:{r.get('name') or 'workflow'}"
+        if key not in latest or str(r.get("createdAt", "")) > str(latest[key].get("createdAt", "")):
+            latest[key] = r
+    names = [str(r.get("name") or "workflow") for r in latest.values()]
+    items = []
+    for key, r in sorted(latest.items(), key=lambda kv: (str(kv[1].get("name") or "workflow"), kv[0])):
+        name = str(r.get("name") or "workflow")
+        wf = r.get("workflowDatabaseId")
+        suffix = f"#{wf}" if names.count(name) > 1 and wf not in (None, "") else ""
+        status = ("warn" if r.get("status") in ("in_progress", "queued", "waiting", "pending")
+                  else _CI_STATUS.get(str(r.get("conclusion")), "unknown"))
+        items.append(item(
+            f"ci:{rname}:{name}{suffix}", "process", f"{name} — {r.get('conclusion') or r.get('status')}",
+            status=status, last_ts=r.get("updatedAt", ""), source="gh run list",
+            refs={"branch": r.get("headBranch", ""), "url": r.get("url", ""),
+                  "run": r.get("databaseId"), "workflow": wf, "repo": rname}))
+    return items, None
+
+
+_LINEAR_QUERY = ("{ viewer { assignedIssues(first: 50, filter: {state: {type: "
+                 "{nin: [\"completed\", \"canceled\"]}}}) { nodes { identifier title url "
+                 "updatedAt state { name type } } } } }")
+
+
+_LINEAR_URL = "https://api.linear.app/graphql"
+
+
+def _linear_fetch(query: str, key: str) -> dict:
+    import urllib.request
+    req = urllib.request.Request(
+        _LINEAR_URL, data=json.dumps({"query": query}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": key})
+    # noqa: S310 — the URL is the module constant above (https, not configurable), so the key
+    # can never be sent to another endpoint; tests inject `fetch` instead of overriding it.
+    with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
+        return json.loads(resp.read().decode())
+
+
+def collect_linear(fetch=None, api_key: str | None = None) -> tuple[list[dict], str | None]:
+    """Open issues assigned to the credential's owner. Credential ONLY via env (or injected);
+    no credential → unavailable. The key is never written to an item or a diagnostic."""
+    key = api_key if api_key is not None else os.environ.get("LINEAR_API_KEY", "")
+    if not key:
+        return [], "linear: LINEAR_API_KEY not set"
+    items = []
+    try:
+        data = (fetch or _linear_fetch)(_LINEAR_QUERY, key)
+        if isinstance(data, dict) and data.get("errors") and not data.get("data"):
+            errs = data["errors"]
+            first = errs[0] if isinstance(errs, list) and errs else errs
+            msg = first.get("message") if isinstance(first, dict) else first
+            return [], f"linear: {_sanitize(msg).replace(key, '[redacted]')[:120] or 'graphql error'}"
+        nodes = data["data"]["viewer"]["assignedIssues"]["nodes"]
+        if not isinstance(nodes, list):
+            return [], "linear: malformed response (nodes is not a list)"
+        for n in nodes:
+            if not isinstance(n, dict):
+                continue  # a malformed node is skipped; the well-formed ones still count
+            st = n.get("state")
+            st = st if isinstance(st, dict) else {}
+            items.append(item(
+                f"linear:{n.get('identifier')}", "ticket", str(n.get("title", ""))[:80],
+                status="warn" if st.get("type") == "started" else "ok",
+                last_ts=str(n.get("updatedAt") or ""), source="linear graphql",
+                refs={"key": str(n.get("identifier") or ""), "url": str(n.get("url") or ""),
+                      "state": str(st.get("name") or "")}))
+    except Exception as exc:  # noqa: BLE001 — degrade, never block the other collectors
+        return items, f"linear: {type(exc).__name__}"
+    return items, None
+
+
+_HARNESS_SECRETISH = re.compile(r"secret|token|credential|passw|\.env|api[-_]?key", re.I)
+
+
+def collect_harnesses(spec: str | None = None) -> tuple[list[dict], str | None]:
+    """INVENTORY ONLY for extra agent harnesses: entry count + newest mtime of a directory the
+    operator CONFIGURED (WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"). No default
+    paths are guessed, file CONTENTS are never read, secret-looking names are skipped, and the
+    openclaw tree is detect-only (skipped)."""
+    spec = os.environ.get("WORK_COMPASS_HARNESS_DIRS", "") if spec is None else spec
+    pairs = [p for p in spec.split(os.pathsep) if p.strip()]
+    if not pairs:
+        return [], "harnesses: no paths configured (set WORK_COMPASS_HARNESS_DIRS=name=path)"
+    items: list[dict] = []
+    missing: list[str] = []
+    unreadable: list[str] = []
+    invalid: list[str] = []
+    for pair in pairs:
+        name, sep, raw = pair.partition("=")
+        name = re.sub(r"[^A-Za-z0-9_.-]", "", name) or "harness"
+        if not sep or not raw.strip():  # never fall back to Path("") == the cwd
+            invalid.append(name)
+            continue
+        # Degrade per directory AND per entry: a denied/vanished/dangling path must never
+        # escape (it would reach the top-level self-heal relay) nor drop the other harnesses.
+        try:
+            path = Path(raw).expanduser()
+            if _is_openclaw(path):
+                continue
+            if not path.is_dir():
+                missing.append(name)
+                continue
+            count, newest = 0, None
+            with os.scandir(path) as it:
+                for e in it:
+                    if _HARNESS_SECRETISH.search(e.name):
+                        continue
+                    count += 1
+                    try:  # lstat: a dangling symlink / racing removal skips only its mtime
+                        m = e.stat(follow_symlinks=False).st_mtime
+                    except OSError:
+                        continue
+                    newest = m if newest is None else max(newest, m)
+        except (OSError, RuntimeError, ValueError):
+            unreadable.append(name)
+            continue
+        ts = datetime.fromtimestamp(newest, timezone.utc).isoformat() if newest else ""
+        age = days_since(ts) if ts else None
+        items.append(item(
+            f"harness:{name}", "session", f"{name}: {count} entries",
+            status=("unknown" if age is None else "ok" if age <= DEFAULT_STALE_DAYS else "stale"),
+            last_ts=ts, source="dir inventory (names+mtime only)",
+            refs={"vendor": name, "inventory_only": True, "entries": count}))
+    notes = []
+    if invalid:
+        notes.append(f"invalid entry (expected name=path) for {', '.join(invalid)}")
+    if missing:
+        notes.append(f"path not found for {', '.join(missing)}")
+    if unreadable:
+        notes.append(f"path unreadable (denied/removed) for {', '.join(unreadable)}")
+    return items, (f"harnesses: {'; '.join(notes)}" if notes else None)
+
+
 # ── detector (≤10 transparent heuristics; surfaces CANDIDATES, never auto-actions) ──
-def detect(items: list[dict], stale_days: int) -> None:
+def detect(items: list[dict], stale_days: int, session_inventory: bool = True) -> None:
+    """session_inventory=False: the Claude session inventory was disabled or failed, so the
+    absence of a session is not evidence and H3 ticket-no-session is not raised."""
     by_id = {it["id"]: it for it in items}
     branches = {it["refs"].get("name", "") for it in items if it["domain"] == "branch"}
     # branch -> has a PR?
@@ -623,16 +790,18 @@ def detect(items: list[dict], stale_days: int) -> None:
         if it["id"].startswith("pr:") and not (refs.get("number") in ticket_keys
                                                or _title_has_ticket(it["title"])):
             it["flags"].append("PR-no-ticket")
-        # H3 ticket-no-session
-        if d == "ticket":
+        # H3 ticket-no-session (only when the session inventory was actually collected)
+        if d == "ticket" and session_inventory:
             key = refs.get("key") or (f"#{refs.get('number')}" if refs.get("number") else "")
             if key and key not in sess_ticket_refs and str(refs.get("number")) not in {
                 str(x) for x in sess_ticket_refs
             }:
                 it["flags"].append("ticket-no-session")
-        # H4 >Nd-no-update (any domain with a timestamp)
+        # H4 >Nd-no-update (any domain with a timestamp). A green latest CI run is a resolved
+        # signal: its age is not neglect, so it never turns stale/orphan (and never pending).
         ds = days_since(it.get("last_ts"))
-        if ds is not None and ds > stale_days:
+        if ds is not None and ds > stale_days and not (it["id"].startswith("ci:")
+                                                       and it["status"] == "ok"):
             it["flags"].append(f">{stale_days}d-no-update")
             if it["status"] in ("unknown", "ok"):
                 it["status"] = "stale"
@@ -792,6 +961,85 @@ def render_mermaid(graph: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+# ── html renderer (static · self-contained · escaped · sanitized) ────────────────
+# Output-only surface: stdlib, no network, no JS, inline CSS. Every value that came
+# from a session/ticket/path is sanitized (user paths collapsed, secret-shaped tokens
+# masked) and then HTML-escaped, so the page is safe to open and to share.
+_USER_PATH_RE = re.compile(r"/(?:Users|home)/[^/\s\"'<>]+")
+_SECRET_RES = [
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{8,}"),
+    re.compile(r"\blin_(?:api|oauth)_[A-Za-z0-9]{16,}"),  # Linear personal / OAuth tokens
+]
+
+
+def _sanitize(value) -> str:
+    """Collapse absolute user paths to ~ and mask secret-shaped tokens (display only)."""
+    s = "" if value is None else str(value)
+    home = str(HOME)
+    if home and home != "/":  # whole path component only: HOME=/Users/al must not eat /Users/alice
+        s = re.sub(re.escape(home) + r"(?=/|$|[\s\"'<>])", "~", s)
+    s = _USER_PATH_RE.sub("~", s)
+    for rx in _SECRET_RES:
+        s = rx.sub("[redacted]", s)
+    return s
+
+
+_HTML_CSS = (
+    ":root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--mut:#667;--line:#d8dde3;--flag:#b35c00}"
+    "@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e8eaed;--mut:#9aa3ad;"
+    "--line:#2c313a;--flag:#ffb454}}"
+    "body{margin:0;padding:16px;background:var(--bg);color:var(--fg);"
+    "font:14px/1.45 system-ui,sans-serif}"
+    "h1{font-size:18px;margin:0 0 4px}h2{font-size:15px;margin:20px 0 6px}"
+    "nav a{margin-right:12px}.meta,.diag{color:var(--mut)}.flag{color:var(--flag);font-weight:600}"
+    "table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);"
+    "padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}"
+)
+
+
+def render_html(graph: dict) -> str:
+    def esc(v) -> str:
+        return html.escape(_sanitize(v), quote=True)
+
+    meta = graph["meta"]
+    grouped = graph["by_domain"]
+    present = [d for d in DOMAINS if grouped.get(d)]
+    out = [
+        "<!doctype html>", '<html lang="en">', "<head>", '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width,initial-scale=1">',
+        "<title>work-compass</title>", f"<style>{_HTML_CSS}</style>", "</head>", "<body>",
+        "<h1>work-compass — unified work landscape</h1>",
+        f'<p class="meta">items: {esc(meta["count"])} · domains: {esc(meta["domains_present"])}'
+        f'/{len(DOMAINS)} · candidates: {esc(meta["candidate_count"])} · scope: {esc(meta["scope"])}'
+        f' · generated: {esc(meta["generated_utc"])}</p>',
+    ]
+    for diag in meta.get("unavailable", []):
+        out.append(f'<p class="diag">unavailable: {esc(diag)}</p>')
+    out.append("<nav>" + "".join(
+        f'<a href="#d-{esc(d)}">{esc(d)} ({len(grouped[d])})</a>' for d in present) + "</nav>")
+    for d in present:
+        out += [f'<section id="d-{esc(d)}">', f"<h2>{esc(d)}</h2>", "<table>",
+                "<tr><th>id</th><th>status</th><th>title</th><th>flags</th><th>source</th>"
+                "<th>last</th></tr>"]
+        for n, it in enumerate(grouped[d], 1):
+            flags = " ".join(f'<span class="flag">{esc(f)}</span>' for f in it.get("flags", []))
+            # opaque ordinal id: normalizing the raw id first would defeat _sanitize and leak
+            # /Users/<name> into the attribute; the visible cell below is sanitized separately.
+            out.append(
+                f'<tr id="i-{n}-{esc(d)}"><td>{esc(it["id"])}</td>'
+                f'<td>{esc(it.get("status", "unknown"))}</td><td>{esc(it["title"])}</td>'
+                f"<td>{flags}</td><td>{esc(it.get('source', ''))}</td>"
+                f'<td>{esc(it.get("last_ts", ""))}</td></tr>')
+        out += ["</table>", "</section>"]
+    out += ["</body>", "</html>"]
+    return "\n".join(out) + "\n"
+
+
 # ── compass scope filter (CPT §9.5 verbs) ───────────────────────────────────────
 VALID_SCOPES = {"current", "down", "sideways", "up", "forward"}
 
@@ -805,10 +1053,14 @@ def apply_scope(items: list[dict], scope: str, node_id: str | None) -> list[dict
     sel = next((it for it in items if it["id"] == node_id), None)
     if sel is None:
         return items
-    if scope == "down":   # children: items referencing this node's branch/id
+    if scope == "down":   # children: items referencing this node's branch/id (exact, non-empty)
         b = sel["refs"].get("branch") or sel["refs"].get("name") or ""
+        if sel["domain"] == "branch":
+            # a branch anchor links ONLY by the branch field: a session that cites a ticket
+            # whose key looks like the branch name but works on another branch is not a child
+            return [it for it in items if it is sel or (b and it["refs"].get("branch") == b)]
         return [it for it in items
-                if it["refs"].get("branch") == b or _refs_point_to(it, sel["id"])]
+                if (b and it["refs"].get("branch") == b) or _refs_point_to(it, sel["id"])]
     if scope == "sideways":  # siblings: same domain
         return [it for it in items if it["domain"] == sel["domain"]]
     if scope == "up":     # parent: the branch/worktree/ticket this node hangs off
@@ -821,10 +1073,15 @@ def apply_scope(items: list[dict], scope: str, node_id: str | None) -> list[dict
 
 
 def _refs_point_to(it: dict, target_id: str) -> bool:
+    """True when a ref of `it` names the target EXACTLY: its full id or its local part
+    (`jira:VKS-1` → `VKS-1`). Never a substring (ABC-123 must not link to ABC-1234) and
+    never an empty value."""
+    local = target_id.split(":", 1)[1] if ":" in target_id else target_id
+    names = {target_id, local} - {""}
     for v in it.get("refs", {}).values():
-        if isinstance(v, list) and target_id in v:
+        if isinstance(v, list) and any(isinstance(x, str) and x in names for x in v):
             return True
-        if isinstance(v, str) and v and v in target_id:
+        if isinstance(v, str) and v in names:
             return True
     return False
 
@@ -897,22 +1154,25 @@ def classify_eisenhower(it: dict, ref=None) -> dict:
 
 
 def _is_pending(it: dict) -> bool:
-    return str(it.get("status", "")).lower() not in _DONE_STATUSES
+    status = str(it.get("status", "")).lower()
+    if it.get("id", "").startswith("ci:") and status == "ok":
+        return False  # a green latest run is a resolved signal, not delivery work
+    return status not in _DONE_STATUSES
 
 
 def in_pendency_scope(it: dict, scope: str) -> bool:
     """WHERE the pendency lives (id-prefix), orthogonal to the CPT --scope verbs.
 
-    current = session+repo surfaces · session = host session state · repo = repo state
-    · vault = notes-vault inbox (no collector yet — caller reports unavailable, never
-    fabricates) · all = everything (incl. external jira:)."""
+    current = session+repo surfaces · session = host session state (incl. harness: inventory)
+    · repo = repo state (incl. ci: runs) · vault = notes-vault inbox (no collector yet — caller
+    reports unavailable, never fabricates) · all = everything (incl. external jira:/linear:)."""
     if scope == "all":
         return True
     if scope == "vault":
         return False
     prefixes = {
-        "session": ("session:", "codex-session:", "job:", "plan:"),
-        "repo": ("branch:", "worktree:", "pr:", "gh:", "stash:"),
+        "session": ("session:", "codex-session:", "job:", "plan:", "harness:"),
+        "repo": ("branch:", "worktree:", "pr:", "gh:", "stash:", "ci:"),
     }
     if scope == "current":
         prefixes["current"] = prefixes["session"] + prefixes["repo"]
@@ -1007,7 +1267,8 @@ def build_graph(items: list[dict], scope: str, node_id: str | None,
 
 # ── main ─────────────────────────────────────────────────────────────────────────
 # collector registry — add a surface = ONE entry here (drives --no-<name> flags too).
-COLLECTORS = ["sessions", "git", "github", "jira", "stashes", "plans", "jobs", "codex"]
+COLLECTORS = ["sessions", "git", "github", "jira", "stashes", "plans", "jobs", "codex",
+              "ci", "linear", "harnesses"]
 
 
 def aggregate(args) -> tuple[list[dict], list[str]]:
@@ -1021,6 +1282,9 @@ def aggregate(args) -> tuple[list[dict], list[str]]:
         "plans":    lambda: collect_plans(),
         "jobs":     lambda: collect_bg_jobs(),
         "codex":    lambda: collect_codex_sessions(),
+        "ci":       lambda: collect_ci(args.repo, args.repo_dir),
+        "linear":   lambda: collect_linear(),
+        "harnesses": lambda: collect_harnesses(),
     }
     items: list[dict] = []
     unavailable: list[str] = []
@@ -1037,7 +1301,8 @@ def aggregate(args) -> tuple[list[dict], list[str]]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="work-compass cross-domain aggregator")
     ap.add_argument("--json", action="store_true", help="emit the work-item graph as JSON")
-    ap.add_argument("--format", choices=["ascii", "mermaid"], default="ascii")
+    ap.add_argument("--format", choices=["ascii", "mermaid", "html"], default="ascii",
+                    help="N-Tree render: ascii | mermaid | html (static, self-contained)")
     ap.add_argument("--ascii-only", action="store_true", help="no-emoji ASCII glyphs")
     ap.add_argument("--scope", default="current",
                     help="Compass verb: current|down|sideways|up|forward")
@@ -1066,7 +1331,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     items, unavailable = aggregate(args)
-    detect(items, args.stale_days)
+    sessions_ok = not args.no_sessions and not any(d.startswith("sessions:") for d in unavailable)
+    detect(items, args.stale_days, session_inventory=sessions_ok)
 
     # pendency view path (any pendency flag ⇒ the Eisenhower queue surface). Default
     # invocation (no pendency flags) keeps the N-Tree path byte-identical (backward compat).
@@ -1105,6 +1371,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.format == "mermaid":
         sys.stdout.write(render_mermaid(graph))
+        return 0
+    if args.format == "html":
+        sys.stdout.write(render_html(graph))
         return 0
     sys.stdout.write(render_ascii(graph, ascii_only=args.ascii_only))
     return 0
