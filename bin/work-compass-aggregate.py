@@ -758,7 +758,9 @@ def collect_harnesses(spec: str | None = None) -> tuple[list[dict], str | None]:
 
 
 # ── detector (≤10 transparent heuristics; surfaces CANDIDATES, never auto-actions) ──
-def detect(items: list[dict], stale_days: int) -> None:
+def detect(items: list[dict], stale_days: int, session_inventory: bool = True) -> None:
+    """session_inventory=False: the Claude session inventory was disabled or failed, so the
+    absence of a session is not evidence and H3 ticket-no-session is not raised."""
     by_id = {it["id"]: it for it in items}
     branches = {it["refs"].get("name", "") for it in items if it["domain"] == "branch"}
     # branch -> has a PR?
@@ -788,8 +790,8 @@ def detect(items: list[dict], stale_days: int) -> None:
         if it["id"].startswith("pr:") and not (refs.get("number") in ticket_keys
                                                or _title_has_ticket(it["title"])):
             it["flags"].append("PR-no-ticket")
-        # H3 ticket-no-session
-        if d == "ticket":
+        # H3 ticket-no-session (only when the session inventory was actually collected)
+        if d == "ticket" and session_inventory:
             key = refs.get("key") or (f"#{refs.get('number')}" if refs.get("number") else "")
             if key and key not in sess_ticket_refs and str(refs.get("number")) not in {
                 str(x) for x in sess_ticket_refs
@@ -1051,10 +1053,10 @@ def apply_scope(items: list[dict], scope: str, node_id: str | None) -> list[dict
     sel = next((it for it in items if it["id"] == node_id), None)
     if sel is None:
         return items
-    if scope == "down":   # children: items referencing this node's branch/id
+    if scope == "down":   # children: items referencing this node's branch/id (exact, non-empty)
         b = sel["refs"].get("branch") or sel["refs"].get("name") or ""
         return [it for it in items
-                if it["refs"].get("branch") == b or _refs_point_to(it, sel["id"])]
+                if (b and it["refs"].get("branch") == b) or _refs_point_to(it, sel["id"])]
     if scope == "sideways":  # siblings: same domain
         return [it for it in items if it["domain"] == sel["domain"]]
     if scope == "up":     # parent: the branch/worktree/ticket this node hangs off
@@ -1067,10 +1069,15 @@ def apply_scope(items: list[dict], scope: str, node_id: str | None) -> list[dict
 
 
 def _refs_point_to(it: dict, target_id: str) -> bool:
+    """True when a ref of `it` names the target EXACTLY: its full id or its local part
+    (`jira:VKS-1` → `VKS-1`). Never a substring (ABC-123 must not link to ABC-1234) and
+    never an empty value."""
+    local = target_id.split(":", 1)[1] if ":" in target_id else target_id
+    names = {target_id, local} - {""}
     for v in it.get("refs", {}).values():
-        if isinstance(v, list) and target_id in v:
+        if isinstance(v, list) and any(isinstance(x, str) and x in names for x in v):
             return True
-        if isinstance(v, str) and v and v in target_id:
+        if isinstance(v, str) and v in names:
             return True
     return False
 
@@ -1320,7 +1327,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     items, unavailable = aggregate(args)
-    detect(items, args.stale_days)
+    sessions_ok = not args.no_sessions and not any(d.startswith("sessions:") for d in unavailable)
+    detect(items, args.stale_days, session_inventory=sessions_ok)
 
     # pendency view path (any pendency flag ⇒ the Eisenhower queue surface). Default
     # invocation (no pendency flags) keeps the N-Tree path byte-identical (backward compat).

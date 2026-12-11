@@ -57,7 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PR #657 second round: Linear items carry `refs.key` (the issue identifier), so an open Linear issue with
   no session gets `ticket-no-session` like a Jira ticket; an old green latest CI run is no longer marked
   stale by age (and so never counts as pending), while an old red run still is.
-- Tests: `bin/tests/test_work_state.py` 172 checks, `bin/tests/test_work_compass.py` 173 assertions.
+- PR #657 third round: `ticket-no-session` is raised only when the session inventory was collected; with
+  `--no-sessions` or a failed inventory no ticket (Jira, Linear, GitHub) gets it, because a missing session
+  is then not evidence. `--scope down` links an item only when a ref names the anchor exactly (full id or
+  key, never a substring or an empty value), so `linear:ABC-123` is no longer a child of `linear:ABC-1234`.
+- Tests: `bin/tests/test_work_state.py` 172 checks, `bin/tests/test_work_compass.py` 178 assertions.
 
 ### Added — work-compass collectors: `ci`, `linear`, `harnesses`
 
@@ -66,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
   come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
   secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
-  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (173 total with the fixes above).
+  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (178 total with the fixes above).
 
 ### Added — `bin/work-state` (durable work-item state)
 

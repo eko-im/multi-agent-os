@@ -9,7 +9,9 @@ Run: python3 bin/tests/test_work_compass.py
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import sys
@@ -111,6 +113,25 @@ def test_detector():
           repr((green_old["status"], green_old["flags"])))
     check("H4 ci: an old RED run is still flagged by age and stays pending",
           any(">7d" in f for f in red_old["flags"]) and wc._is_pending(red_old) is True)
+    off = [wc.item("linear:ABC-7", "ticket", "l", refs={"key": "ABC-7"}),
+           wc.item("jira:VKS-7", "ticket", "j", refs={"key": "VKS-7"})]
+    wc.detect(off, stale_days=7, session_inventory=False)
+    check("H3: sessions disabled/failed → no ticket-no-session (absence is not evidence)",
+          not any("ticket-no-session" in i["flags"] for i in off), repr([i["flags"] for i in off]))
+    ran = []
+    orig_agg, orig_detect = wc.aggregate, wc.detect
+    try:
+        wc.aggregate = lambda a: ([wc.item("linear:ABC-8", "ticket", "l", refs={"key": "ABC-8"})], [])
+        wc.detect = lambda items, sd, session_inventory=True: ran.append(session_inventory)
+        with contextlib.redirect_stdout(io.StringIO()):
+            wc.main(["--json", "--no-sessions"])
+        wc.aggregate = lambda a: ([], ["sessions: inventory failed (x)"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            wc.main(["--json"])
+    finally:
+        wc.aggregate, wc.detect = orig_agg, orig_detect
+    check("H3: main passes session_inventory=False for --no-sessions and a failed inventory",
+          ran == [False, False], repr(ran))
 
 
 def test_detector_no_false_positive_on_fresh_linked():
@@ -193,6 +214,16 @@ def test_scope_validation(capsys=None):
         "sideways", "branch:a")
     check("scope: sideways keeps same-domain only",
           all(i["domain"] == "branch" for i in sideways))
+    lin = [wc.item("linear:ABC-123", "ticket", "a", refs={"key": "ABC-123", "url": "https://x/ABC-123"}),
+           wc.item("linear:ABC-1234", "ticket", "b", refs={"key": "ABC-1234", "url": "https://x/ABC-1234"}),
+           wc.item("session:s9", "session", "s", refs={"tickets": ["ABC-1234"], "branch": ""})]
+    down = [i["id"] for i in wc.apply_scope(lin, "down", "linear:ABC-1234")]
+    check("scope down: an unrelated Linear issue (key is a substring) is not a child",
+          "linear:ABC-123" not in down, repr(down))
+    check("scope down: an exact reference still links (session citing ABC-1234)",
+          "session:s9" in down, repr(down))
+    check("scope down: empty branch values do not link everything",
+          "linear:ABC-123" not in [i["id"] for i in wc.apply_scope(lin, "down", "session:s9")])
 
 
 # ── 6. extended blind-spot scanners (v1.1.0) ──────────────────────────────────
