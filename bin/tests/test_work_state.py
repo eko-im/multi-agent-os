@@ -124,6 +124,12 @@ def test_manifest_is_sanitized():
         check("manifest: absolute user path collapsed", "alice" not in man)
         check("manifest: secret-shaped token masked", "B" * 30 not in man and "[redacted]" in man)
         check("manifest: raw log stays raw/local (not rewritten)", "alice" in raw)
+        lin, oauth = "lin_api_" + "C3" * 12, "lin_oauth_" + "D4" * 12
+        ws(d, "append", "--item", "m2", "--event", "enqueued", "--idempotency-key", "e2",
+           "--note", f"key {lin} and {oauth}")
+        man = ws(d, "manifest").stdout
+        check("manifest: Linear API / OAuth tokens in a note are masked",
+              lin not in man and oauth not in man and man.count("[redacted]") >= 3, man)
 
 
 def test_home_redaction_respects_path_boundary():
@@ -584,6 +590,37 @@ def test_idempotency_key_is_scoped_to_the_request():
               len(lines(d)) == n and st["owner"] == "agent-b", repr(st))
 
 
+def test_claim_bot_review_regressions():
+    with tempfile.TemporaryDirectory() as d:
+        ws(d, "append", "--item", "z", "--event", "enqueued", "--idempotency-key", "ez")
+        n = len(lines(d))
+        for sec in ("0", "-5"):
+            r = ws(d, "claim", "--item", "z", "--owner", "a", "--incarnation", "1",
+                   "--lease-sec", sec, "--idempotency-key", f"z{sec}")
+            check(f"claim: --lease-sec {sec} is rejected with exit 2", r.returncode == 2, r.stderr)
+        st = json.loads(ws(d, "state", "--item", "z").stdout)
+        check("claim: ...no attempt spent and nothing written",
+              st["attempts"] == 0 and st["status"] == "queued" and len(lines(d)) == n, repr(st))
+        ws(d, "append", "--item", "r", "--event", "enqueued", "--idempotency-key", "er")
+        ws(d, "claim", "--item", "r", "--owner", "a", "--incarnation", "1",
+           "--lease-sec", "600", "--idempotency-key", "first")
+        ws(d, "append", "--item", "r", "--event", "released", "--owner", "a", "--incarnation", "1",
+           "--idempotency-key", "rel")
+        s = ws(d, "claim", "--item", "r", "--owner", "a", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "second")
+        check("claim: same owner re-claims with a new key", s.returncode == 0, s.stderr)
+        n = len(lines(d))
+        r = ws(d, "claim", "--item", "r", "--owner", "a", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "first")
+        check("claim: an OLD key of the same owner against a NEW live lease is exit 5",
+              r.returncode == 5 and "noop" not in r.stdout.lower(), r.stdout + r.stderr)
+        check("claim: ...nothing written", len(lines(d)) == n)
+        r = ws(d, "claim", "--item", "r", "--owner", "a", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "second")
+        check("claim: the key that granted the current lease still replays as a no-op",
+              r.returncode == 0 and "noop" in r.stdout.lower() and len(lines(d)) == n, r.stderr)
+
+
 def test_all():  # pytest-visible: a failing check must fail the run (unlike the legacy runner)
     for fn in (test_idempotent_append, test_concurrent_writers, test_claim_lease_and_attempts,
                test_terminal_marker_blocks_claim, test_manifest_is_sanitized,
@@ -597,7 +634,8 @@ def test_all():  # pytest-visible: a failing check must fail the run (unlike the
                test_short_and_failed_writes_stay_append_only_and_honest,
                test_log_without_final_newline_is_refused,
                test_outgoing_event_is_validated_before_the_log_is_opened,
-               test_idempotency_key_is_scoped_to_the_request):
+               test_idempotency_key_is_scoped_to_the_request,
+               test_claim_bot_review_regressions):
         print(f"\n[{fn.__name__}]")
         fn()
     assert not FAILS, f"failed checks: {FAILS}"

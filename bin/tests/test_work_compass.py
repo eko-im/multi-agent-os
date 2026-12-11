@@ -463,6 +463,10 @@ def test_pendency_include_pending():
     view = wc.build_pendency_view([done, open_], "all", "pending", [])
     got = [r["id"] for q in view["quadrants"].values() for r in q]
     check("include: view honors pending filter", got == ["plan:q.md"])
+    green = wc.item("ci:o/r:CI", "process", "CI — success", status="ok")
+    red = wc.item("ci:o/r:Lint", "process", "Lint — failure", status="fail")
+    check("include: a green latest CI run is not pending, a red one is",
+          wc._is_pending(green) is False and wc._is_pending(red) is True)
 
 
 def test_pendency_next_action():
@@ -559,6 +563,12 @@ def test_html_sanitizes_paths_and_secrets():
         wc.HOME = orig_home
     check("html: HOME=/Users/al does not eat the prefix of /Users/alice", "ice" not in got, got)
     check("html: ...and HOME itself still collapses to ~", got == "see ~/x and ~/y", got)
+    lin = "lin_api_" + "Q7" * 12
+    oauth = "lin_oauth_" + "R8" * 12
+    out = wc.render_html(_html_graph([wc.item("linear:ABC-9", "ticket", f"paste {lin} here",
+                                              status="ok", source=f"note {oauth}")]))
+    check("html: Linear API / OAuth tokens in an issue title are masked",
+          lin not in out and oauth not in out and "[redacted]" in out)
 
 
 def test_html_is_self_contained():
@@ -616,7 +626,7 @@ def test_collect_ci():
     ]
     try:
         wc.have = lambda c: True
-        wc.run = lambda argv, timeout=30: (0, _json.dumps(runs), "")
+        wc.run = lambda argv, timeout=30, cwd=None: (0, _json.dumps(runs), "")
         items, diag = wc.collect_ci("o/r")
         by = {i["id"]: i for i in items}
         check("ci: one item per workflow (latest run wins)", len(items) == 2 and diag is None)
@@ -628,9 +638,51 @@ def test_collect_ci():
         items2, diag2 = wc.collect_ci("o/r")
         check("ci: gh missing → unavailable, no items, no exception", items2 == [] and "gh" in diag2)
         wc.have = lambda c: True
-        wc.run = lambda argv, timeout=30: (1, "", "HTTP 401")
+        wc.run = lambda argv, timeout=30, cwd=None: (1, "", "HTTP 401")
         items3, diag3 = wc.collect_ci("o/r")
         check("ci: gh error → unavailable diag", items3 == [] and diag3 and "ci:" in diag3)
+        def ci_fake(captured, payload):
+            def fake(argv, timeout=30, cwd=None):
+                captured.append((argv, cwd))
+                return (0, _json.dumps(payload) if argv[1] == "run" else "o/r\n", "")
+            return fake
+        unordered = [  # older run (created first) finished LAST: updatedAt would pick it wrongly
+            {"databaseId": 10, "name": "Build", "workflowDatabaseId": 111, "status": "completed",
+             "conclusion": "success", "createdAt": "2026-12-01T00:00:00Z",
+             "updatedAt": "2026-12-01T09:00:00Z", "url": "a"},
+            {"databaseId": 11, "name": "Build", "workflowDatabaseId": 111, "status": "completed",
+             "conclusion": "failure", "createdAt": "2026-12-01T01:00:00Z",
+             "updatedAt": "2026-12-01T02:00:00Z", "url": "b"},
+            {"databaseId": 12, "name": "Build", "workflowDatabaseId": 222, "status": "completed",
+             "conclusion": "success", "createdAt": "2026-12-01T03:00:00Z",
+             "updatedAt": "2026-12-01T03:30:00Z", "url": "c"},
+        ]
+        calls: list = []
+        wc.run = ci_fake(calls, unordered)
+        items4, _ = wc.collect_ci("o/r")
+        runs4 = {i["refs"]["workflow"]: i for i in items4}
+        check("ci: newest run by createdAt wins (not the one updated last)",
+              runs4.get(111, {}).get("status") == "fail" and runs4[111]["refs"]["run"] == 11,
+              repr([(i["id"], i["status"]) for i in items4]))
+        check("ci: two workflows with the same name stay two rows, distinct ids",
+              len(items4) == 2 and len({i["id"] for i in items4}) == 2 and 222 in runs4)
+        calls.clear()
+        wc.run = ci_fake(calls, runs)
+        wc.collect_ci(None, "/tmp/chosen-checkout")
+        check("ci: without --repo, gh runs inside --repo-dir",
+              calls and all(cwd == "/tmp/chosen-checkout" for _, cwd in calls), repr(calls))
+        calls.clear()
+        wc.collect_ci("o/r", "/tmp/chosen-checkout")
+        check("ci: with --repo, gh does not depend on the cwd",
+              calls and all(cwd is None for _, cwd in calls), repr(calls))
+        for bad in ({"x": 1}, ["junk", 3]):
+            wc.run = ci_fake([], bad)
+            try:
+                got, d5 = wc.collect_ci("o/r")
+            except Exception as exc:  # noqa: BLE001
+                got, d5 = None, repr(exc)
+            check(f"ci: malformed payload {type(bad).__name__} degrades, never raises",
+                  got is not None and (got == [] or all(i["id"].startswith("ci:") for i in got)), d5 or "")
     finally:
         wc.run, wc.have = orig_run, orig_have
 
@@ -673,6 +725,12 @@ def test_collect_linear():
             items, diag = None, repr(exc)
         check("linear: non-dict nodes are skipped, well-formed ones kept",
               items is not None and [i["id"] for i in items] == ["linear:ABC-3"] and diag is None, diag or "")
+        gql = {"errors": [{"message": f"Authentication required, token {key} is not valid"}]}
+        items, diag = wc.collect_linear(fetch=lambda q, k: gql, api_key=key)
+        check("linear: GraphQL errors without data → readable diagnostic, not KeyError",
+              items == [] and diag and diag.startswith("linear:") and "KeyError" not in diag
+              and "Authentication required" in diag, diag or "")
+        check("linear: the error message is sanitized (credential masked)", key not in (diag or ""), diag or "")
     finally:
         if prev is not None:
             os.environ["LINEAR_API_KEY"] = prev

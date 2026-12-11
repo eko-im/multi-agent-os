@@ -197,11 +197,11 @@ def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
 
-def run(argv: list[str], timeout: int = 30) -> tuple[int, str, str]:
+def run(argv: list[str], timeout: int = 30, cwd: str | None = None) -> tuple[int, str, str]:
     """Run a command read-only; never raises. Returns (rc, stdout, stderr)."""
     try:
         p = subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout, check=False
+            argv, capture_output=True, text=True, timeout=timeout, check=False, cwd=cwd
         )
         return p.returncode, p.stdout, p.stderr
     except (OSError, subprocess.TimeoutExpired) as e:  # degrade gracefully
@@ -415,8 +415,9 @@ def collect_github(repo: str | None) -> tuple[list[dict], str | None]:
     return items, None
 
 
-def _infer_repo_slug() -> str:
-    rc, out, _ = run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
+def _infer_repo_slug(cwd: str | None = None) -> str:
+    rc, out, _ = run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+                     cwd=cwd)
     return out.strip() if rc == 0 and out.strip() else "github"
 
 
@@ -598,34 +599,47 @@ _CI_STATUS = {"success": "ok", "failure": "fail", "timed_out": "fail", "cancelle
               "action_required": "warn", "skipped": "unknown", "neutral": "unknown"}
 
 
-def collect_ci(repo: str | None) -> tuple[list[dict], str | None]:
-    """`gh run list` → the LATEST run per workflow (one item each). Degrades without gh."""
+def collect_ci(repo: str | None, repo_dir: str | None = None) -> tuple[list[dict], str | None]:
+    """`gh run list` → the LATEST run (by createdAt) per workflow (one item each). Without
+    --repo, gh runs inside --repo-dir so the runs belong to the selected checkout. Degrades
+    without gh or on a malformed payload."""
     if not have("gh"):
         return [], "ci: gh CLI not available"
+    cwd = None if repo else repo_dir
     rc, out, err = run(
         ["gh", "run", "list", "--limit", "50"] + (["--repo", repo] if repo else [])
-        + ["--json", "databaseId,name,status,conclusion,headBranch,updatedAt,url,event"])
+        + ["--json", "databaseId,name,workflowDatabaseId,status,conclusion,headBranch,"
+                     "createdAt,updatedAt,url,event"], cwd=cwd)
     if rc != 0:
         return [], f"ci: {err.strip()[:80] or 'unavailable'}"
     try:
         runs = json.loads(out or "[]")
     except json.JSONDecodeError:
         return [], "ci: unparseable gh output"
-    rname = repo or _infer_repo_slug()
-    latest: dict[str, dict] = {}
+    if not isinstance(runs, list):
+        return [], "ci: unparseable gh output (not a list)"
+    rname = repo or _infer_repo_slug(cwd)
+    latest: dict[str, dict] = {}  # key = workflow id (two workflows may share a name)
     for r in runs:
-        name = str(r.get("name") or "workflow")
-        if name not in latest or str(r.get("updatedAt", "")) > str(latest[name].get("updatedAt", "")):
-            latest[name] = r
+        if not isinstance(r, dict):
+            continue
+        wf = r.get("workflowDatabaseId")
+        key = f"id:{wf}" if wf not in (None, "") else f"name:{r.get('name') or 'workflow'}"
+        if key not in latest or str(r.get("createdAt", "")) > str(latest[key].get("createdAt", "")):
+            latest[key] = r
+    names = [str(r.get("name") or "workflow") for r in latest.values()]
     items = []
-    for name, r in sorted(latest.items()):
+    for key, r in sorted(latest.items(), key=lambda kv: (str(kv[1].get("name") or "workflow"), kv[0])):
+        name = str(r.get("name") or "workflow")
+        wf = r.get("workflowDatabaseId")
+        suffix = f"#{wf}" if names.count(name) > 1 and wf not in (None, "") else ""
         status = ("warn" if r.get("status") in ("in_progress", "queued", "waiting", "pending")
                   else _CI_STATUS.get(str(r.get("conclusion")), "unknown"))
         items.append(item(
-            f"ci:{rname}:{name}", "process", f"{name} — {r.get('conclusion') or r.get('status')}",
+            f"ci:{rname}:{name}{suffix}", "process", f"{name} — {r.get('conclusion') or r.get('status')}",
             status=status, last_ts=r.get("updatedAt", ""), source="gh run list",
             refs={"branch": r.get("headBranch", ""), "url": r.get("url", ""),
-                  "run": r.get("databaseId"), "repo": rname}))
+                  "run": r.get("databaseId"), "workflow": wf, "repo": rname}))
     return items, None
 
 
@@ -657,6 +671,11 @@ def collect_linear(fetch=None, api_key: str | None = None) -> tuple[list[dict], 
     items = []
     try:
         data = (fetch or _linear_fetch)(_LINEAR_QUERY, key)
+        if isinstance(data, dict) and data.get("errors") and not data.get("data"):
+            errs = data["errors"]
+            first = errs[0] if isinstance(errs, list) and errs else errs
+            msg = first.get("message") if isinstance(first, dict) else first
+            return [], f"linear: {_sanitize(msg).replace(key, '[redacted]')[:120] or 'graphql error'}"
         nodes = data["data"]["viewer"]["assignedIssues"]["nodes"]
         if not isinstance(nodes, list):
             return [], "linear: malformed response (nodes is not a list)"
@@ -949,6 +968,7 @@ _SECRET_RES = [
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{8,}"),
+    re.compile(r"\blin_(?:api|oauth)_[A-Za-z0-9]{16,}"),  # Linear personal / OAuth tokens
 ]
 
 
@@ -1120,7 +1140,10 @@ def classify_eisenhower(it: dict, ref=None) -> dict:
 
 
 def _is_pending(it: dict) -> bool:
-    return str(it.get("status", "")).lower() not in _DONE_STATUSES
+    status = str(it.get("status", "")).lower()
+    if it.get("id", "").startswith("ci:") and status == "ok":
+        return False  # a green latest run is a resolved signal, not delivery work
+    return status not in _DONE_STATUSES
 
 
 def in_pendency_scope(it: dict, scope: str) -> bool:
@@ -1245,7 +1268,7 @@ def aggregate(args) -> tuple[list[dict], list[str]]:
         "plans":    lambda: collect_plans(),
         "jobs":     lambda: collect_bg_jobs(),
         "codex":    lambda: collect_codex_sessions(),
-        "ci":       lambda: collect_ci(args.repo),
+        "ci":       lambda: collect_ci(args.repo, args.repo_dir),
         "linear":   lambda: collect_linear(),
         "harnesses": lambda: collect_harnesses(),
     }

@@ -47,7 +47,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   external like `jira:*` (only `all`).
 - `$HOME` redaction (`work-state manifest`, `work-compass` display) only replaces `$HOME` as a whole path
   component: with `HOME=/Users/al`, `/Users/alice/x` is no longer rewritten to `~ice/x`.
-- Tests: `bin/tests/test_work_state.py` 164 checks, `bin/tests/test_work_compass.py` 159 assertions.
+- PR #657 bot review: both sanitizers mask Linear tokens (`lin_api_*`, `lin_oauth_*`). `work-state claim`
+  refuses `--lease-sec` <= 0 (exit 2, no attempt spent), and a replayed claim key returns 0 only if it is
+  the key of the claim that granted the current live lease. The first append also fsyncs the state
+  directory, and a failed `flock` closes its handle. `ci` picks the newest run by `createdAt` per workflow
+  id (two workflows with one name stay two rows), runs `gh` inside `--repo-dir` when `--repo` is not given,
+  degrades on a non-list or non-dict payload, and a green latest run is no longer listed as pending.
+  `linear` reports a GraphQL `errors` response as `linear: <sanitized message>` instead of `KeyError`.
+- Tests: `bin/tests/test_work_state.py` 172 checks, `bin/tests/test_work_compass.py` 169 assertions.
 
 ### Added — work-compass collectors: `ci`, `linear`, `harnesses`
 
@@ -56,7 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
   come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
   secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
-  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (157 total with the fixes above).
+  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (169 total with the fixes above).
 
 ### Added — `bin/work-state` (durable work-item state)
 
