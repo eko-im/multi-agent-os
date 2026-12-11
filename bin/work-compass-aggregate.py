@@ -650,19 +650,24 @@ def collect_linear(fetch=None, api_key: str | None = None) -> tuple[list[dict], 
     key = api_key if api_key is not None else os.environ.get("LINEAR_API_KEY", "")
     if not key:
         return [], "linear: LINEAR_API_KEY not set"
+    items = []
     try:
         data = (fetch or _linear_fetch)(_LINEAR_QUERY, key)
         nodes = data["data"]["viewer"]["assignedIssues"]["nodes"]
+        if not isinstance(nodes, list):
+            return [], "linear: malformed response (nodes is not a list)"
+        for n in nodes:
+            if not isinstance(n, dict):
+                continue  # a malformed node is skipped; the well-formed ones still count
+            st = n.get("state")
+            st = st if isinstance(st, dict) else {}
+            items.append(item(
+                f"linear:{n.get('identifier')}", "ticket", str(n.get("title", ""))[:80],
+                status="warn" if st.get("type") == "started" else "ok",
+                last_ts=str(n.get("updatedAt") or ""), source="linear graphql",
+                refs={"url": str(n.get("url") or ""), "state": str(st.get("name") or "")}))
     except Exception as exc:  # noqa: BLE001 — degrade, never block the other collectors
-        return [], f"linear: {type(exc).__name__}"
-    items = []
-    for n in nodes:
-        st = n.get("state") or {}
-        items.append(item(
-            f"linear:{n.get('identifier')}", "ticket", str(n.get("title", ""))[:80],
-            status="warn" if st.get("type") == "started" else "ok",
-            last_ts=n.get("updatedAt", ""), source="linear graphql",
-            refs={"url": n.get("url", ""), "state": st.get("name", "")}))
+        return items, f"linear: {type(exc).__name__}"
     return items, None
 
 
@@ -681,9 +686,13 @@ def collect_harnesses(spec: str | None = None) -> tuple[list[dict], str | None]:
     items: list[dict] = []
     missing: list[str] = []
     unreadable: list[str] = []
+    invalid: list[str] = []
     for pair in pairs:
-        name, _, raw = pair.partition("=")
+        name, sep, raw = pair.partition("=")
         name = re.sub(r"[^A-Za-z0-9_.-]", "", name) or "harness"
+        if not sep or not raw.strip():  # never fall back to Path("") == the cwd
+            invalid.append(name)
+            continue
         # Degrade per directory AND per entry: a denied/vanished/dangling path must never
         # escape (it would reach the top-level self-heal relay) nor drop the other harnesses.
         try:
@@ -715,6 +724,8 @@ def collect_harnesses(spec: str | None = None) -> tuple[list[dict], str | None]:
             last_ts=ts, source="dir inventory (names+mtime only)",
             refs={"vendor": name, "inventory_only": True, "entries": count}))
     notes = []
+    if invalid:
+        notes.append(f"invalid entry (expected name=path) for {', '.join(invalid)}")
     if missing:
         notes.append(f"path not found for {', '.join(missing)}")
     if unreadable:
@@ -1111,16 +1122,16 @@ def _is_pending(it: dict) -> bool:
 def in_pendency_scope(it: dict, scope: str) -> bool:
     """WHERE the pendency lives (id-prefix), orthogonal to the CPT --scope verbs.
 
-    current = session+repo surfaces · session = host session state · repo = repo state
-    · vault = notes-vault inbox (no collector yet — caller reports unavailable, never
-    fabricates) · all = everything (incl. external jira:)."""
+    current = session+repo surfaces · session = host session state (incl. harness: inventory)
+    · repo = repo state (incl. ci: runs) · vault = notes-vault inbox (no collector yet — caller
+    reports unavailable, never fabricates) · all = everything (incl. external jira:/linear:)."""
     if scope == "all":
         return True
     if scope == "vault":
         return False
     prefixes = {
-        "session": ("session:", "codex-session:", "job:", "plan:"),
-        "repo": ("branch:", "worktree:", "pr:", "gh:", "stash:"),
+        "session": ("session:", "codex-session:", "job:", "plan:", "harness:"),
+        "repo": ("branch:", "worktree:", "pr:", "gh:", "stash:", "ci:"),
     }
     if scope == "current":
         prefixes["current"] = prefixes["session"] + prefixes["repo"]

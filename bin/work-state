@@ -12,7 +12,9 @@ Storage (local, never in git):
     `manifest` prints a SANITIZED summary that is safe to commit/share.
 
 Semantics:
-    append  one event line; the same --idempotency-key twice is a reported no-op.
+    append  one event line; replaying the same --idempotency-key with the same (item, event,
+            owner, incarnation) is a reported no-op; reusing a key for any other request is a
+            conflict (exit 2) and writes nothing — a key never hides a different event.
             Validated under the lock (see "Transition contract"); a rejected event is
             NEVER written.
     claim   the ONLY way to start an attempt. attempts is DERIVED from `claimed` events
@@ -270,8 +272,29 @@ def _lease_live(st: dict) -> bool:
     return bool(lu and lu > _now() and st["status"] == "running")
 
 
-def _seen(events: list[dict], key: str | None) -> bool:
-    return bool(key) and any(e.get("idempotency_key") == key for e in events)
+def _replay(events: list[dict], key: str | None, item: str, event: str,
+            owner: str | None, incarnation: int | None) -> tuple[int, str] | None:
+    """None: key unused (or absent). (0, msg): identical replay, a no-op. (2, msg): the key is
+    already recorded for a different (item, event, owner, incarnation) — a conflict, never a
+    silent no-op (it would drop an event or let a foreign claimant pass for the key holder)."""
+    if not key:
+        return None
+    prior = next((e for e in events if e.get("idempotency_key") == key), None)
+    if prior is None:
+        return None
+    if (prior["item"], prior["event"], prior.get("owner"), prior.get("incarnation")) == \
+            (item, event, owner, incarnation):
+        return 0, f"noop: idempotency_key {key!r} already recorded"
+    return 2, (f"idempotency_key {key!r} is already recorded for a different request "
+               f"(item {prior['item']!r}, event {prior['event']!r}); use a new key")
+
+
+def _report_replay(rep: tuple[int, str]) -> int:
+    if rep[0] == 0:
+        print(rep[1])
+    else:
+        print(f"work-state: rejected: {rep[1]}", file=sys.stderr)
+    return rep[0]
 
 
 def _lease_until(sec: int) -> str:
@@ -335,9 +358,9 @@ def cmd_append(a) -> int:
     new = _event_from_args(a)
     with _Locked(_state_dir()) as lk:
         events = lk.read()
-        if _seen(events, a.idempotency_key):
-            print(f"noop: idempotency_key {a.idempotency_key!r} already recorded")
-            return 0
+        rep = _replay(events, a.idempotency_key, a.item, a.event, a.owner, a.incarnation)
+        if rep:
+            return _report_replay(rep)
         err = _check_append(events, a)
         if err:
             print(f"work-state: rejected: {err[1]}", file=sys.stderr)
@@ -351,9 +374,9 @@ def cmd_claim(a) -> int:
     _lease_until(a.lease_sec)  # range check before touching the log
     with _Locked(_state_dir()) as lk:
         events = lk.read()
-        if _seen(events, a.idempotency_key):
-            print(f"noop: idempotency_key {a.idempotency_key!r} already recorded")
-            return 0
+        rep = _replay(events, a.idempotency_key, a.item, "claimed", a.owner, a.incarnation)
+        if rep:
+            return _report_replay(rep)
         st = fold(events, a.item)
         if st is None:
             print(f"work-state: unknown item {a.item!r} (append an 'enqueued' event first)", file=sys.stderr)

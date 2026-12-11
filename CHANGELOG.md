@@ -1379,6 +1379,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `collect_harnesses` degrades per directory and per entry (denied dir, dangling symlink, entry removed
   between `scandir` and `stat`) with a diagnostic instead of escaping to the self-heal relay, and the other
   harnesses are still collected.
+- `work-state` idempotency keys are scoped to the request: replaying a key with the same (item, event,
+  owner, incarnation) stays a reported no-op, but reusing it for a different item/event/owner is a
+  conflict (exit 2) that writes nothing — a key can no longer silently drop another event, and a claim
+  by owner B with A's key never returns 0.
+- `collect_harnesses`: a `WORK_COMPASS_HARNESS_DIRS` entry without `=` or with an empty path is reported
+  as `invalid entry` instead of inventorying the current directory.
+- `collect_linear`: a response whose `nodes` is not a list degrades to a `linear: ...` diagnostic;
+  non-dict nodes are skipped and the well-formed ones are kept.
+- `--pendency-scope`: `ci:*` runs count as `repo`, `harness:*` inventory as `session`; `linear:*` stays
+  external like `jira:*` (only `all`).
+- Tests: `bin/tests/test_work_state.py` 159 checks, `bin/tests/test_work_compass.py` 157 assertions.
 
 ### Added — work-compass collectors: `ci`, `linear`, `harnesses`
 
@@ -1387,7 +1398,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
   come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
   secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
-  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (142 total).
+  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (157 total with the fixes above).
 
 ### Added — `bin/work-state` (durable work-item state)
 

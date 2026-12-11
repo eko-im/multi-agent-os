@@ -525,6 +525,35 @@ def test_outgoing_event_is_validated_before_the_log_is_opened():
               r.returncode == 0 and list(json.loads(r.stdout)) == ["ok"], r.stderr)
 
 
+def test_idempotency_key_is_scoped_to_the_request():
+    with tempfile.TemporaryDirectory() as d:
+        ws(d, "append", "--item", "a1", "--event", "enqueued", "--idempotency-key", "k")
+        r = ws(d, "append", "--item", "b1", "--event", "enqueued", "--idempotency-key", "k")
+        check("idem: same key on a DIFFERENT item is a conflict (exit 2), not a no-op",
+              r.returncode == 2 and "noop" not in r.stdout.lower(), r.stdout + r.stderr)
+        check("idem: ...and the conflicting event is not written nor silently dropped as done",
+              [x["item"] for x in lines(d)] == ["a1"]
+              and ws(d, "state", "--item", "b1").returncode == 2)
+        r = ws(d, "append", "--item", "a1", "--event", "heartbeat", "--idempotency-key", "k")
+        check("idem: same key, same item, different event is a conflict (exit 2)", r.returncode == 2, r.stderr)
+        r = ws(d, "append", "--item", "a1", "--event", "enqueued", "--idempotency-key", "k")
+        check("idem: an identical replay is still a reported no-op (exit 0)",
+              r.returncode == 0 and "noop" in r.stdout.lower() and len(lines(d)) == 1, r.stderr)
+        ws(d, "append", "--item", "w", "--event", "enqueued", "--idempotency-key", "ew")
+        a = ws(d, "claim", "--item", "w", "--owner", "agent-a", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "ck")
+        b = ws(d, "claim", "--item", "w", "--owner", "agent-b", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "ck")
+        check("idem: claim by A succeeds", a.returncode == 0, a.stderr)
+        check("idem: claim by B with A's key never returns rc=0", b.returncode != 0, b.stdout + b.stderr)
+        st = json.loads(ws(d, "state", "--item", "w").stdout)
+        check("idem: ...and the lease still belongs to A", st["owner"] == "agent-a" and st["attempts"] == 1)
+        r = ws(d, "claim", "--item", "w", "--owner", "agent-a", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "ck")
+        check("idem: A replaying its own claim key is a no-op (exit 0, no new attempt)",
+              r.returncode == 0 and json.loads(ws(d, "state", "--item", "w").stdout)["attempts"] == 1, r.stderr)
+
+
 def test_all():  # pytest-visible: a failing check must fail the run (unlike the legacy runner)
     for fn in (test_idempotent_append, test_concurrent_writers, test_claim_lease_and_attempts,
                test_terminal_marker_blocks_claim, test_manifest_is_sanitized,
@@ -536,7 +565,8 @@ def test_all():  # pytest-visible: a failing check must fail the run (unlike the
                test_structurally_invalid_log_is_refused_before_any_append,
                test_short_and_failed_writes_stay_append_only_and_honest,
                test_log_without_final_newline_is_refused,
-               test_outgoing_event_is_validated_before_the_log_is_opened):
+               test_outgoing_event_is_validated_before_the_log_is_opened,
+               test_idempotency_key_is_scoped_to_the_request):
         print(f"\n[{fn.__name__}]")
         fn()
     assert not FAILS, f"failed checks: {FAILS}"

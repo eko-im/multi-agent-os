@@ -444,6 +444,15 @@ def test_pendency_scope_filter():
     check("pendency-scope: vault → empty + unavailable diag (no fabrication)",
           view["meta"]["count"] == 0
           and any("vault" in d for d in view["meta"]["unavailable"]))
+    extra = [wc.item("ci:repo:build", "process", "c"), wc.item("harness:amp", "session", "h"),
+             wc.item("linear:ABC-1", "ticket", "l"), wc.item("jira:VKS-2", "ticket", "j")]
+    xs = lambda scope: sorted(i["id"] for i in extra if wc.in_pendency_scope(i, scope))
+    check("pendency-scope: ci: runs are repo state, harness: inventory is session state",
+          xs("repo") == ["ci:repo:build"] and xs("session") == ["harness:amp"]
+          and xs("current") == ["ci:repo:build", "harness:amp"], repr((xs("repo"), xs("session"))))
+    check("pendency-scope: linear: stays external like jira: (only all)",
+          xs("all") == sorted(i["id"] for i in extra)
+          and not any(x.startswith(("linear:", "jira:")) for s in ("current", "session", "repo") for x in xs(s)))
 
 
 def test_pendency_include_pending():
@@ -644,6 +653,18 @@ def test_collect_linear():
         items, diag = wc.collect_linear(fetch=boom, api_key=key)
         check("linear: fetch failure → unavailable", items == [] and diag and diag.startswith("linear:"))
         check("linear: credential never appears in a diagnostic", key not in (diag or ""))
+        bad = {"data": {"viewer": {"assignedIssues": {"nodes": {"identifier": "X"}}}}}
+        items, diag = wc.collect_linear(fetch=lambda q, k: bad, api_key=key)
+        check("linear: nodes that is not a list → (items, 'linear: ...'), no raise",
+              items == [] and diag and diag.startswith("linear:"), diag or "")
+        mixed = {"data": {"viewer": {"assignedIssues": {"nodes": [
+            "junk", None, 7, {"identifier": "ABC-3", "title": "ok", "state": "weird"}]}}}}
+        try:
+            items, diag = wc.collect_linear(fetch=lambda q, k: mixed, api_key=key)
+        except Exception as exc:  # noqa: BLE001
+            items, diag = None, repr(exc)
+        check("linear: non-dict nodes are skipped, well-formed ones kept",
+              items is not None and [i["id"] for i in items] == ["linear:ABC-3"] and diag is None, diag or "")
     finally:
         if prev is not None:
             os.environ["LINEAR_API_KEY"] = prev
@@ -674,6 +695,19 @@ def test_collect_harnesses():
         oc = Path(wc.OPENCLAW_ROOT)
         items, diag = wc.collect_harnesses(f"claw={oc}")
         check("harness: openclaw tree is detect-only (skipped)", all(i["id"] != "harness:claw" for i in items))
+        cwd = os.getcwd()
+        try:
+            os.chdir(root / "amp")  # a cwd inventory would show up as an item here
+            spec = f"nosep{os.pathsep}blank={os.pathsep}spaces=   {os.pathsep}amp={root / 'amp'}"
+            items, diag = wc.collect_harnesses(spec)
+        finally:
+            os.chdir(cwd)
+        ids = sorted(i["id"] for i in items)
+        check("harness: entry without '=' or with an empty path never inventories the cwd",
+              ids == ["harness:amp"], repr(ids))
+        check("harness: invalid entries are reported in the diagnostic",
+              diag and "invalid entry" in diag and all(n in diag for n in ("nosep", "blank", "spaces")),
+              diag or "")
 
 
 def test_html_row_ids_are_opaque():
