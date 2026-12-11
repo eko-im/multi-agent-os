@@ -94,6 +94,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user paths collapsed and secret-shaped tokens masked before rendering). `--json`, `ascii` and
   `mermaid` paths unchanged. 18 new assertions in `bin/tests/test_work_compass.py` (121 total).
 
+### Fixed — `ground-truth-check`: PR #658 bot review findings
+
+- `bin/resource-gate.py`: a non-string status (list, object, number, null) in `system`, `burn_down` or a component gives `unavailable` (rc 4) instead of a `TypeError` (rc 1); the stale reason rounds the age up and the limit down, so the printed `age > max` is always true. Tests added; the non-finite `--max-age-sec` test now uses a fresh contract so only the flag can cause rc 2.
+- `SKILL.md` and `/ground-truth-check`: run the gate from the installed skill directory (`$SKILL_DIR/bin/resource-gate.py`, e.g. `$CLAUDE_PLUGIN_ROOT/skills/ground-truth-check`), not from the consumer repo's cwd.
+- `references/probe-catalog.md`: re-running tests to check a claim waits for gate posture `full` or `light` (otherwise `UNVERIFIABLE`); an external write that errored or timed out stays `UNVERIFIABLE` until a receipt or a read of the target reconciles it; "nothing was posted" is searched by author and time window, with the session marker only as reinforcement.
+- `references/checkout-custody.md`: copy with `cp -P -p` so symlinks stay links (macOS and Linux), and verify a link with `readlink` instead of `cmp`.
+
+### Fixed — `ground-truth-check`: independent review findings
+
+- `bin/resource-gate.py`: a non-finite `meta.interval_sec` (Infinity, NaN) gives `unavailable` (rc 4) instead of letting a stale contract pass as `full` or crashing with rc 1; a non-finite `--max-age-sec` is a usage error (rc 2); a missing, empty or non-object `system.branches` gives `unavailable`, never `full`. Regression tests added.
+- `references/checkout-custody.md`: skip the reverse-apply-check on an empty patch (`test -s`; `git apply` rejects empty input with rc 128); copy and `cmp` attributed ignored (`!!`) paths too, and leave unattributed ignored paths to the owner's decision; create the parent directory before each `cp`; the ref-survival proof excludes the branch being left (any ref counts with a detached HEAD) instead of a `grep -v '^HEAD$'` that filtered nothing.
+
+### Added — `skills/ground-truth-check` 0.1.0: claim-vs-observation reconciliation
+
+- New skill `skills/ground-truth-check/` and command `/ground-truth-check`: one ledger (`claim_id | domínio | origem | sujeito | afirmado | observado | evidência | UTC | classe | veredicto | próximo passo`) with verdicts `MATCH` / `DRIFT` / `UNVERIFIABLE` (`UNVERIFIABLE` never becomes `MATCH`) across five domains: drift after a gap or compaction, resource posture, checkout custody, close-out claim hygiene and executor capability. Read-only; it recommends permitted / read-only / blocked per dependent action and never remediates implicitly.
+- `bin/resource-gate.py` (stdlib-only, read-only): maps a per-component health contract to a posture `full` / `light` / `read-only` / `unavailable`; any `crit` (system, burn-down forecast or a component) ⇒ `read-only`; missing, malformed, stale or future-dated contract ⇒ `unavailable`, never `full`. Injectable clock (`--now`), freshness default 2 × `interval_sec`. Exit 0 / 3 / 4, 2 for usage errors. Tests in `tests/test_resource_gate.py` (unittest).
+- References: `references/checkout-custody.md` (preserve before remediating: staged/unstaged patches, attributed untracked copies, SHA-256, `cmp`, reverse-apply-check, `--ignored`, ref survival before a switch) and `references/probe-catalog.md` (safe probe per claim type).
+- One-line pointers in `skills/session-reentry`, `skills/agentic-delegation` and `protocols/exit-hygiene.md`; their behaviour is unchanged.
+
 ### Fixed — `proactive-hour`: exact instance-id string and 3 prompt-template lines
 
 - `skills/proactive-hour/references/pulse-contract.md`: the `{{instance_id}}` input is the exact string `f"{harness}+{host}+{slug}"` (literal `+`, short hostname in lower case), with a worked example, so two implementations give one id for one installation.
