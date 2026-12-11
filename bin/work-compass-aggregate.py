@@ -956,8 +956,8 @@ def _sanitize(value) -> str:
     """Collapse absolute user paths to ~ and mask secret-shaped tokens (display only)."""
     s = "" if value is None else str(value)
     home = str(HOME)
-    if home and home != "/":
-        s = s.replace(home, "~")
+    if home and home != "/":  # whole path component only: HOME=/Users/al must not eat /Users/alice
+        s = re.sub(re.escape(home) + r"(?=/|$|[\s\"'<>])", "~", s)
     s = _USER_PATH_RE.sub("~", s)
     for rx in _SECRET_RES:
         s = rx.sub("[redacted]", s)

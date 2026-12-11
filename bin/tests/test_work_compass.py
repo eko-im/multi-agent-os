@@ -551,6 +551,14 @@ def test_html_sanitizes_paths_and_secrets():
     check("html: path replaced by ~ marker", "~/" in out)
     check("html: secret-shaped tokens are masked",
           "ghp_" + "A" * 30 not in out and "abc.def.ghi" not in out and "[redacted]" in out)
+    orig_home = wc.HOME
+    try:
+        wc.HOME = Path("/Users/al")  # synthetic HOME that is a string prefix of another user's path
+        got = wc._sanitize("see /Users/alice/x and /Users/al/y")
+    finally:
+        wc.HOME = orig_home
+    check("html: HOME=/Users/al does not eat the prefix of /Users/alice", "ice" not in got, got)
+    check("html: ...and HOME itself still collapses to ~", got == "see ~/x and ~/y", got)
 
 
 def test_html_is_self_contained():

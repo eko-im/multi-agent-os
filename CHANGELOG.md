@@ -45,7 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fixed `https://api.linear.app/graphql` endpoint (no URL override).
 - `--pendency-scope`: `ci:*` runs count as `repo`, `harness:*` inventory as `session`; `linear:*` stays
   external like `jira:*` (only `all`).
-- Tests: `bin/tests/test_work_state.py` 162 checks, `bin/tests/test_work_compass.py` 157 assertions.
+- `$HOME` redaction (`work-state manifest`, `work-compass` display) only replaces `$HOME` as a whole path
+  component: with `HOME=/Users/al`, `/Users/alice/x` is no longer rewritten to `~ice/x`.
+- Tests: `bin/tests/test_work_state.py` 164 checks, `bin/tests/test_work_compass.py` 159 assertions.
 
 ### Added — work-compass collectors: `ci`, `linear`, `harnesses`
 

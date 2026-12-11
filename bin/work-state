@@ -128,8 +128,8 @@ def _parse(ts: str | None) -> datetime | None:
 def _sanitize(value) -> str:
     s = "" if value is None else str(value)
     home = str(Path.home())
-    if home and home != "/":
-        s = s.replace(home, "~")
+    if home and home != "/":  # whole path component only: HOME=/Users/al must not eat /Users/alice
+        s = re.sub(re.escape(home) + r"(?=/|$|[\s\"'<>])", "~", s)
     s = _USER_PATH_RE.sub("~", s)
     for rx in _SECRET_RES:
         s = rx.sub("[redacted]", s)

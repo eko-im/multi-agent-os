@@ -126,6 +126,19 @@ def test_manifest_is_sanitized():
         check("manifest: raw log stays raw/local (not rewritten)", "alice" in raw)
 
 
+def test_home_redaction_respects_path_boundary():
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "WORK_STATE_DIR": d, "HOME": "/Users/al"}
+        run = lambda *a: subprocess.run([sys.executable, str(TOOL), *a], env=env,
+                                        capture_output=True, text=True, timeout=60)
+        run("append", "--item", "h1", "--event", "enqueued", "--idempotency-key", "e",
+            "--note", "see /Users/alice/x and /Users/al/y")
+        man = run("manifest").stdout
+        note = json.loads(man)["items"][0]["note"]
+        check("manifest: HOME=/Users/al does not eat the prefix of /Users/alice", "ice" not in note, note)
+        check("manifest: ...and HOME itself still collapses to ~", note == "see ~/x and ~/y", note)
+
+
 def test_default_dir_is_outside_any_git_checkout():
     env = {k: v for k, v in os.environ.items() if k != "WORK_STATE_DIR"}
     r = subprocess.run([sys.executable, str(TOOL), "path"], env=env, capture_output=True,
@@ -574,6 +587,7 @@ def test_idempotency_key_is_scoped_to_the_request():
 def test_all():  # pytest-visible: a failing check must fail the run (unlike the legacy runner)
     for fn in (test_idempotent_append, test_concurrent_writers, test_claim_lease_and_attempts,
                test_terminal_marker_blocks_claim, test_manifest_is_sanitized,
+               test_home_redaction_respects_path_boundary,
                test_default_dir_is_outside_any_git_checkout,
                test_reserved_events_and_derived_status, test_terminal_items_cannot_be_reopened,
                test_non_cyclic_flows_are_preserved, test_stale_or_foreign_owner_cannot_touch_lease,
