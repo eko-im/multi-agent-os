@@ -688,7 +688,8 @@ def collect_linear(fetch=None, api_key: str | None = None) -> tuple[list[dict], 
                 f"linear:{n.get('identifier')}", "ticket", str(n.get("title", ""))[:80],
                 status="warn" if st.get("type") == "started" else "ok",
                 last_ts=str(n.get("updatedAt") or ""), source="linear graphql",
-                refs={"url": str(n.get("url") or ""), "state": str(st.get("name") or "")}))
+                refs={"key": str(n.get("identifier") or ""), "url": str(n.get("url") or ""),
+                      "state": str(st.get("name") or "")}))
     except Exception as exc:  # noqa: BLE001 — degrade, never block the other collectors
         return items, f"linear: {type(exc).__name__}"
     return items, None
@@ -794,9 +795,11 @@ def detect(items: list[dict], stale_days: int) -> None:
                 str(x) for x in sess_ticket_refs
             }:
                 it["flags"].append("ticket-no-session")
-        # H4 >Nd-no-update (any domain with a timestamp)
+        # H4 >Nd-no-update (any domain with a timestamp). A green latest CI run is a resolved
+        # signal: its age is not neglect, so it never turns stale/orphan (and never pending).
         ds = days_since(it.get("last_ts"))
-        if ds is not None and ds > stale_days:
+        if ds is not None and ds > stale_days and not (it["id"].startswith("ci:")
+                                                       and it["status"] == "ok"):
             it["flags"].append(f">{stale_days}d-no-update")
             if it["status"] in ("unknown", "ok"):
                 it["status"] = "stale"

@@ -54,7 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   id (two workflows with one name stay two rows), runs `gh` inside `--repo-dir` when `--repo` is not given,
   degrades on a non-list or non-dict payload, and a green latest run is no longer listed as pending.
   `linear` reports a GraphQL `errors` response as `linear: <sanitized message>` instead of `KeyError`.
-- Tests: `bin/tests/test_work_state.py` 172 checks, `bin/tests/test_work_compass.py` 169 assertions.
+- PR #657 second round: Linear items carry `refs.key` (the issue identifier), so an open Linear issue with
+  no session gets `ticket-no-session` like a Jira ticket; an old green latest CI run is no longer marked
+  stale by age (and so never counts as pending), while an old red run still is.
+- Tests: `bin/tests/test_work_state.py` 172 checks, `bin/tests/test_work_compass.py` 173 assertions.
 
 ### Added — work-compass collectors: `ci`, `linear`, `harnesses`
 
@@ -63,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
   come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
   secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
-  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (169 total with the fixes above).
+  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (173 total with the fixes above).
 
 ### Added — `bin/work-state` (durable work-item state)
 

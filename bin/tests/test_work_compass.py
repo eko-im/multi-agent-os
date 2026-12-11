@@ -96,6 +96,21 @@ def test_detector():
     check("H6 session-orphan", "session-orphan" in by["session:s1"]["flags"])
     check("H4 >Nd-no-update", any(">7d" in f for f in by["session:s1"]["flags"]))
     check("H4 sets stale-ish status", by["session:s1"]["status"] in ("stale", "orphan"))
+    lin_items, _ = wc.collect_linear(fetch=lambda q, k: {"data": {"viewer": {"assignedIssues": {"nodes": [
+        {"identifier": "ABC-123", "title": "open", "url": "https://x/ABC-123", "updatedAt": _new(),
+         "state": {"name": "Todo", "type": "unstarted"}}]}}}}, api_key="k")
+    green_old = wc.item("ci:o/r:CI", "process", "CI — success", status="ok", last_ts=_old(60))
+    red_old = wc.item("ci:o/r:Lint", "process", "Lint — failure", status="fail", last_ts=_old(60))
+    wc.detect(lin_items + [green_old, red_old], stale_days=7)
+    check("H3 linear: refs.key carries the issue identifier",
+          lin_items[0]["refs"].get("key") == "ABC-123", repr(lin_items[0]["refs"]))
+    check("H3 linear: an open Linear issue without a session gets ticket-no-session (like jira)",
+          "ticket-no-session" in lin_items[0]["flags"], repr(lin_items[0]["flags"]))
+    check("H4 ci: an old GREEN latest run stays ok and is not pending",
+          green_old["status"] == "ok" and not green_old["flags"] and wc._is_pending(green_old) is False,
+          repr((green_old["status"], green_old["flags"])))
+    check("H4 ci: an old RED run is still flagged by age and stays pending",
+          any(">7d" in f for f in red_old["flags"]) and wc._is_pending(red_old) is True)
 
 
 def test_detector_no_false_positive_on_fresh_linked():
