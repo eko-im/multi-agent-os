@@ -391,6 +391,10 @@ def cmd_claim(a) -> int:
         events = lk.read()
         rep = _replay(events, a.idempotency_key, a.item, "claimed", a.owner, a.incarnation)
         st = fold(events, a.item)
+        if rep and rep[0] == 0 and st is not None and _is_terminal(st):
+            # a finished item (done / dead-letter / terminal marker, even under a live lease)
+            # never replays as success: fall through to the refusals a new claim would get
+            rep = None
         if rep and rep[0] == 0:
             current = next((e for e in reversed(events)
                             if e["item"] == a.item and e["event"] == "claimed"), None)

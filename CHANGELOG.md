@@ -64,7 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PR #657 fourth round: a branch-anchored `--scope down` view links only items whose `branch` is exactly the
   anchor branch; a session that cites a ticket matching the branch name but works on another branch stays
   out (it still appears under the ticket anchor).
-- Tests: `bin/tests/test_work_state.py` 172 checks, `bin/tests/test_work_compass.py` 181 assertions.
+- PR #657 fifth round: `work-state claim` never replays a claim key as success on a terminal item (done,
+  dead-letter, or a terminal marker written by a heartbeat while the lease is still live); it exits 3 like a
+  new claim on that item and writes nothing.
+- Tests: `bin/tests/test_work_state.py` 174 checks, `bin/tests/test_work_compass.py` 181 assertions.
 
 ### Added — work-compass collectors: `ci`, `linear`, `harnesses`
 

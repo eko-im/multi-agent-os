@@ -619,6 +619,18 @@ def test_claim_bot_review_regressions():
                "--lease-sec", "600", "--idempotency-key", "second")
         check("claim: the key that granted the current lease still replays as a no-op",
               r.returncode == 0 and "noop" in r.stdout.lower() and len(lines(d)) == n, r.stderr)
+        ws(d, "append", "--item", "tm", "--event", "enqueued", "--idempotency-key", "etm")
+        ws(d, "claim", "--item", "tm", "--owner", "a", "--incarnation", "1",
+           "--lease-sec", "600", "--idempotency-key", "ktm")
+        hb = ws(d, "append", "--item", "tm", "--event", "heartbeat", "--owner", "a", "--incarnation", "1",
+                "--terminal-marker", '{"kind":"completed"}', "--idempotency-key", "hbtm")
+        n = len(lines(d))
+        r = ws(d, "claim", "--item", "tm", "--owner", "a", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "ktm")
+        check("claim: replaying the current claim key on a terminal-marked item (live lease) is exit 3",
+              hb.returncode == 0 and r.returncode == 3 and "noop" not in r.stdout.lower(),
+              hb.stderr + r.stdout + r.stderr)
+        check("claim: ...and writes nothing", len(lines(d)) == n)
 
 
 def test_all():  # pytest-visible: a failing check must fail the run (unlike the legacy runner)
