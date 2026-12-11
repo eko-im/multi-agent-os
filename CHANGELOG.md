@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `proactive-hour`: contract review checklist (E2 invariant walk, E2b before-and-after count)
+
+- New `skills/proactive-hour/references/contract-review-checklist.md`: E2 applies only when a PR creates or changes an id, a formula, a dedup key or a persisted hash; the PR then brings a table of stable or changes for new ACT, upgrade, second installation, another host or harness, and restart or reinstall, plus the exact definition (inputs, separator, normalization, example). E2b applies to a new detector or heuristic and to a change to the criterion or item set of an existing one; the PR shows aggregate counts before and after, the sample stays local (no client data, no third-party prototype, no external provider), a synthetic sample is declared when the real one is not safe, and a trivial PR declares "no effect on detection".
+- `pulse-contract.md` links the checklist. Docs only: `proactive_hour.py` unchanged.
+
 ### Fixed — work-compass `>Nd-no-update` noise
 
 - Codex threads that another agent dispatched (originator not a Codex client, or

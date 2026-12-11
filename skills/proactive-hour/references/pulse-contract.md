@@ -103,3 +103,9 @@ Exact string: `sha256(f"{harness}+{host}+{slug}".encode()).hexdigest()[:12]`, jo
 Example: `my-harness+host-01+my-pulse` -> `7b10bc3d5344`.
 It holds across ACTs and upgrades, so the 2 h guard never stops a pulse on its own earlier ACT; never add the session or the script SHA.
 In this formula `{{pulse}}` is the slug of the installation (the `slug` of its overlay), not the name of the skill: two installations of the same skill on one host get different ids.
+
+## Contract review checklist
+
+A PR that changes this contract answers [`contract-review-checklist.md`](contract-review-checklist.md):
+E2 (invariant walk) when it creates or changes an id, a formula, a dedup key or a persisted hash, and
+E2b (before-and-after count) for a new detector or heuristic or a change to an existing one.
