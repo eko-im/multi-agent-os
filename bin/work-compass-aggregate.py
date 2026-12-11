@@ -26,7 +26,7 @@ Stdlib only. AAIF cross-vendor. Capability-detected (missing producer → domain
 "unavailable", never blocks). LF endings. No secrets in output.
 
 Usage:
-  work-compass-aggregate.py [--json | --format=ascii|mermaid]
+  work-compass-aggregate.py [--json | --format=ascii|mermaid|html]
                             [--scope current|down|sideways|up|forward] [--node ID]
                             [--stale-days N] [--repo owner/name] [--inventory PATH]
                             [--no-jira] [--no-github] [--no-sessions] [--no-git]
@@ -634,13 +634,17 @@ _LINEAR_QUERY = ("{ viewer { assignedIssues(first: 50, filter: {state: {type: "
                  "updatedAt state { name type } } } } }")
 
 
+_LINEAR_URL = "https://api.linear.app/graphql"
+
+
 def _linear_fetch(query: str, key: str) -> dict:
     import urllib.request
-    url = os.environ.get("WORK_COMPASS_LINEAR_URL", "https://api.linear.app/graphql")
     req = urllib.request.Request(
-        url, data=json.dumps({"query": query}).encode(),
+        _LINEAR_URL, data=json.dumps({"query": query}).encode(),
         headers={"Content-Type": "application/json", "Authorization": key})
-    with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 — fixed https endpoint
+    # noqa: S310 — the URL is the module constant above (https, not configurable), so the key
+    # can never be sent to another endpoint; tests inject `fetch` instead of overriding it.
+    with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
         return json.loads(resp.read().decode())
 
 

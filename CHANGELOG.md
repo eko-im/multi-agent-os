@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Phase-2 B4 independent-review findings (`bin/work-state`, work-compass)
+
+- `work-state append` now validates the transition under the lock: `claimed` / `dead-lettered`
+  are reserved to `claim`; unknown events are refused; `--status` may only repeat the status the
+  event derives (no fabricated `running`, no reopening a terminal item); while an item is `running`
+  only its owner of record (`--owner` + `--incarnation`) may heartbeat/complete/release it, and a
+  stale or foreign writer is refused (exit 5) — once the lease has EXPIRED anyone may reap it with
+  `released`/`failed`/`enqueued`, but ownership never moves without a `claim`. No claim cycle is
+  imposed: `done` without a prior claim and `failed`/`released`/`heartbeat` on non-terminal items stay valid,
+  and any append event may still create an unknown item directly (no mandatory `enqueued` step).
+- `work-state claim` checks a LIVE lease before the launch budget (a racing claimant gets exit 5 and
+  nothing is written; it no longer dead-letters a leased item). Absurd `--lease-sec` is exit 2, not a traceback.
+- `work-state` reads fail closed on structurally invalid lines (not only unparseable JSON — e.g. a lone
+  `{"seq":1}`) before any append; writes complete short `os.write`s and, on a partial failure, never
+  truncate: the evidence stays, the error says so, and the next command refuses the torn line.
+  A non-empty log that does not end in LF is refused byte-untouched even when its last JSON object is
+  complete (a write that died exactly before the LF would otherwise let the next append glue two objects
+  on one line); lines are split on LF only, so U+2028/U+0085 inside a note cannot lock the log.
+- `work-state` validates the outgoing event against the same schema the reader enforces BEFORE opening
+  the log: `append --item "" --event enqueued` is now exit 2 and writes nothing (it used to record a
+  line the next read would refuse).
+- `work-compass --format=html`: row `id` attributes are opaque ordinals (`i-<n>-<domain>`) — the old
+  normalise-then-sanitize order let `/Users/<name>` survive into attributes.
+- `collect_harnesses` degrades per directory and per entry (denied dir, dangling symlink, entry removed
+  between `scandir` and `stat`) with a diagnostic instead of escaping to the self-heal relay, and the other
+  harnesses are still collected.
+- `work-state` idempotency keys are scoped to the request: replaying a key with the same (item, event,
+  owner, incarnation) stays a reported no-op, but reusing it for a different item/event/owner is a
+  conflict (exit 2) that writes nothing — a key can no longer silently drop another event, and a claim
+  by owner B with A's key never returns 0. A `claim` replay returns 0 only while that same owner and
+  incarnation still hold a live lease; once the lease expired or moved, the replay is exit 5 and writes nothing.
+- `collect_harnesses`: a `WORK_COMPASS_HARNESS_DIRS` entry without `=` or with an empty path is reported
+  as `invalid entry` instead of inventorying the current directory.
+- `collect_linear`: a response whose `nodes` is not a list degrades to a `linear: ...` diagnostic;
+  non-dict nodes are skipped and the well-formed ones are kept. `LINEAR_API_KEY` is only ever sent to the
+  fixed `https://api.linear.app/graphql` endpoint (no URL override).
+- `--pendency-scope`: `ci:*` runs count as `repo`, `harness:*` inventory as `session`; `linear:*` stays
+  external like `jira:*` (only `all`).
+- Tests: `bin/tests/test_work_state.py` 162 checks, `bin/tests/test_work_compass.py` 157 assertions.
+
+### Added — work-compass collectors: `ci`, `linear`, `harnesses`
+
+- `ci` (`gh run list`, latest run per workflow; read-only), `linear` (opt-in: requires the
+  `LINEAR_API_KEY` env var — without it the collector reports `unavailable`; the key is never
+  logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
+  come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
+  secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
+  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (157 total with the fixes above).
+
+### Added — `bin/work-state` (durable work-item state)
+
+- Append-only local JSONL (`$WORK_STATE_DIR`, default `${XDG_STATE_HOME:-~/.local/state}/work-compass`,
+  never in git) with lease, `idempotency_key`, ownership (`owner`/`incarnation`/`last_activity_at`/
+  `children`/`terminal_marker`). `claim` is the only way to start an attempt: `attempts` is derived from
+  events, capped at 2 launches, then dead-letter. Writes are serialized with `flock` (no stale locks).
+  `manifest` prints a sanitized summary safe to commit. No launcher/scheduler/installer here.
+  Tests: `bin/tests/test_work_state.py` (fail-visible under pytest; mutation-checked).
+
+### Added — work-compass `--format=html`
+
+- `bin/work-compass-aggregate.py --format=html`: static, self-contained HTML view of the unified
+  work landscape (stdlib only; no JS, no network, inline CSS; every value HTML-escaped; absolute
+  user paths collapsed and secret-shaped tokens masked before rendering). `--json`, `ascii` and
+  `mermaid` paths unchanged. 18 new assertions in `bin/tests/test_work_compass.py` (121 total).
+
 ### Fixed — `proactive-hour`: exact instance-id string and 3 prompt-template lines
 
 - `skills/proactive-hour/references/pulse-contract.md`: the `{{instance_id}}` input is the exact string `f"{harness}+{host}+{slug}"` (literal `+`, short hostname in lower case), with a worked example, so two implementations give one id for one installation.
@@ -1352,69 +1417,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added — system-health memory_spine lag (EKO-106)
 
 - `system-health-guardian` collector 1.7.0 emits a top-level advisory `memory_spine` object: how long persisted memory under the memory-home `projects/` tree has been un-shipped (oldest unpushed commit vs `@{u}` or oldest dirty path, after a fresh fetch). Fail-closed: an unmeasurable spine reports `unknown`, never lag 0. Not rolled into `.system.status`; the responder seeds residue on warn/crit/unknown.
-
-### Fixed — Phase-2 B4 independent-review findings (`bin/work-state`, work-compass)
-
-- `work-state append` now validates the transition under the lock: `claimed` / `dead-lettered`
-  are reserved to `claim`; unknown events are refused; `--status` may only repeat the status the
-  event derives (no fabricated `running`, no reopening a terminal item); while an item is `running`
-  only its owner of record (`--owner` + `--incarnation`) may heartbeat/complete/release it, and a
-  stale or foreign writer is refused (exit 5) — once the lease has EXPIRED anyone may reap it with
-  `released`/`failed`/`enqueued`, but ownership never moves without a `claim`. No claim cycle is
-  imposed: `done` without a prior claim and `failed`/`released`/`heartbeat` on non-terminal items stay valid,
-  and any append event may still create an unknown item directly (no mandatory `enqueued` step).
-- `work-state claim` checks a LIVE lease before the launch budget (a racing claimant gets exit 5 and
-  nothing is written; it no longer dead-letters a leased item). Absurd `--lease-sec` is exit 2, not a traceback.
-- `work-state` reads fail closed on structurally invalid lines (not only unparseable JSON — e.g. a lone
-  `{"seq":1}`) before any append; writes complete short `os.write`s and, on a partial failure, never
-  truncate: the evidence stays, the error says so, and the next command refuses the torn line.
-  A non-empty log that does not end in LF is refused byte-untouched even when its last JSON object is
-  complete (a write that died exactly before the LF would otherwise let the next append glue two objects
-  on one line); lines are split on LF only, so U+2028/U+0085 inside a note cannot lock the log.
-- `work-state` validates the outgoing event against the same schema the reader enforces BEFORE opening
-  the log: `append --item "" --event enqueued` is now exit 2 and writes nothing (it used to record a
-  line the next read would refuse).
-- `work-compass --format=html`: row `id` attributes are opaque ordinals (`i-<n>-<domain>`) — the old
-  normalise-then-sanitize order let `/Users/<name>` survive into attributes.
-- `collect_harnesses` degrades per directory and per entry (denied dir, dangling symlink, entry removed
-  between `scandir` and `stat`) with a diagnostic instead of escaping to the self-heal relay, and the other
-  harnesses are still collected.
-- `work-state` idempotency keys are scoped to the request: replaying a key with the same (item, event,
-  owner, incarnation) stays a reported no-op, but reusing it for a different item/event/owner is a
-  conflict (exit 2) that writes nothing — a key can no longer silently drop another event, and a claim
-  by owner B with A's key never returns 0.
-- `collect_harnesses`: a `WORK_COMPASS_HARNESS_DIRS` entry without `=` or with an empty path is reported
-  as `invalid entry` instead of inventorying the current directory.
-- `collect_linear`: a response whose `nodes` is not a list degrades to a `linear: ...` diagnostic;
-  non-dict nodes are skipped and the well-formed ones are kept.
-- `--pendency-scope`: `ci:*` runs count as `repo`, `harness:*` inventory as `session`; `linear:*` stays
-  external like `jira:*` (only `all`).
-- Tests: `bin/tests/test_work_state.py` 159 checks, `bin/tests/test_work_compass.py` 157 assertions.
-
-### Added — work-compass collectors: `ci`, `linear`, `harnesses`
-
-- `ci` (`gh run list`, latest run per workflow; read-only), `linear` (opt-in: requires the
-  `LINEAR_API_KEY` env var — without it the collector reports `unavailable`; the key is never
-  logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
-  come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
-  secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
-  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (157 total with the fixes above).
-
-### Added — `bin/work-state` (durable work-item state)
-
-- Append-only local JSONL (`$WORK_STATE_DIR`, default `${XDG_STATE_HOME:-~/.local/state}/work-compass`,
-  never in git) with lease, `idempotency_key`, ownership (`owner`/`incarnation`/`last_activity_at`/
-  `children`/`terminal_marker`). `claim` is the only way to start an attempt: `attempts` is derived from
-  events, capped at 2 launches, then dead-letter. Writes are serialized with `flock` (no stale locks).
-  `manifest` prints a sanitized summary safe to commit. No launcher/scheduler/installer here.
-  Tests: `bin/tests/test_work_state.py` (fail-visible under pytest; mutation-checked).
-
-### Added — work-compass `--format=html`
-
-- `bin/work-compass-aggregate.py --format=html`: static, self-contained HTML view of the unified
-  work landscape (stdlib only; no JS, no network, inline CSS; every value HTML-escaped; absolute
-  user paths collapsed and secret-shaped tokens masked before rendering). `--json`, `ascii` and
-  `mermaid` paths unchanged. 18 new assertions in `bin/tests/test_work_compass.py` (121 total).
 
 ### Changed — ticket-first traceability (#484)
 

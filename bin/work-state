@@ -375,9 +375,16 @@ def cmd_claim(a) -> int:
     with _Locked(_state_dir()) as lk:
         events = lk.read()
         rep = _replay(events, a.idempotency_key, a.item, "claimed", a.owner, a.incarnation)
+        st = fold(events, a.item)
+        if rep and rep[0] == 0 and not (st and _lease_live(st)
+                                        and (st["owner"], st["incarnation"]) == (a.owner, a.incarnation)):
+            # the recorded claim no longer holds (expired, re-claimed, finished): never report success
+            print(f"work-state: rejected: idempotency_key {a.idempotency_key!r} names a claim that no "
+                  f"longer holds the lease (current owner {st and st['owner']!r}, status "
+                  f"{st and st['status']!r})", file=sys.stderr)
+            return 5
         if rep:
             return _report_replay(rep)
-        st = fold(events, a.item)
         if st is None:
             print(f"work-state: unknown item {a.item!r} (append an 'enqueued' event first)", file=sys.stderr)
             return 2

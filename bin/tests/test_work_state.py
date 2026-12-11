@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -552,6 +553,22 @@ def test_idempotency_key_is_scoped_to_the_request():
                "--lease-sec", "600", "--idempotency-key", "ck")
         check("idem: A replaying its own claim key is a no-op (exit 0, no new attempt)",
               r.returncode == 0 and json.loads(ws(d, "state", "--item", "w").stdout)["attempts"] == 1, r.stderr)
+        ws(d, "append", "--item", "x", "--event", "enqueued", "--idempotency-key", "ex")
+        a = ws(d, "claim", "--item", "x", "--owner", "agent-a", "--incarnation", "1",
+               "--lease-sec", "1", "--idempotency-key", "xk")
+        time.sleep(1.2)  # A's lease expires
+        b = ws(d, "claim", "--item", "x", "--owner", "agent-b", "--incarnation", "1",
+               "--lease-sec", "600", "--idempotency-key", "xk-b")
+        check("idem: B claims the item after A's lease expired", a.returncode == 0 and b.returncode == 0,
+              a.stderr + b.stderr)
+        n = len(lines(d))
+        r = ws(d, "claim", "--item", "x", "--owner", "agent-a", "--incarnation", "1",
+               "--lease-sec", "1", "--idempotency-key", "xk")
+        st = json.loads(ws(d, "state", "--item", "x").stdout)
+        check("idem: A replaying a claim key whose lease was lost is exit 5, not a no-op",
+              r.returncode == 5 and "noop" not in r.stdout.lower(), r.stdout + r.stderr)
+        check("idem: ...nothing is written and the owner stays B",
+              len(lines(d)) == n and st["owner"] == "agent-b", repr(st))
 
 
 def test_all():  # pytest-visible: a failing check must fail the run (unlike the legacy runner)
