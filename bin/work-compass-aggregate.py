@@ -177,6 +177,8 @@ OPENCLAW_ROOT = os.path.realpath(str(HOME / "openclaw"))
 PLANS_DIR = HOME / ".claude" / "plans"
 JOBS_DIR = HOME / ".claude" / "jobs"
 CODEX_INDEX = HOME / ".codex" / "session_index.jsonl"
+CODEX_STATE_DB = HOME / ".codex" / "state_5.sqlite"
+CODEX_SESSIONS_DIRS = (HOME / ".codex" / "sessions", HOME / ".codex" / "archived_sessions")
 
 # The 7 CPT domains (cowork-process-topology-protocol §1). One bucket per domain.
 DOMAINS = ["ticket", "worktree", "branch", "session", "thread", "process", "graph-node"]
@@ -542,9 +544,10 @@ def collect_bg_jobs(jobs_dir: str | Path | None = None) -> tuple[list[dict], str
         state_f = d / "state.json"
         if state_f.is_file():
             try:
-                status = str(json.loads(state_f.read_text(encoding="utf-8",
-                                                           errors="replace")).get("status", "unknown"))
-            except (OSError, json.JSONDecodeError):
+                st = json.loads(state_f.read_text(encoding="utf-8", errors="replace"))
+                # newer job runners write the lifecycle under "state", older ones under "status"
+                status = str(st.get("status") or st.get("state") or "unknown")
+            except (OSError, json.JSONDecodeError, AttributeError):
                 pass
         tl = d / "timeline.jsonl"
         last_ts = _mtime_iso(tl if tl.is_file() else d)
@@ -557,10 +560,90 @@ def collect_bg_jobs(jobs_dir: str | Path | None = None) -> tuple[list[dict], str
     return items, None
 
 
-def collect_codex_sessions(index_path: str | Path | None = None) -> tuple[list[dict], str | None]:
+_CODEX_ID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$")
+
+
+def _codex_thread_origins(db_path: Path, sessions_dirs, wanted: set[str]) -> dict[str, tuple]:
+    """(originator, thread_source) per Codex thread id: state DB first, then the rollout's
+    first record (session_meta). Missing/unreadable sources leave the id out (unknown)."""
+    origins: dict[str, tuple] = {}
+    if db_path.is_file() and not _is_openclaw(db_path):
+        try:
+            import sqlite3
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+            try:
+                for tid, orig, src in con.execute("SELECT id, originator, thread_source FROM threads"):
+                    if tid in wanted and (orig or src):
+                        origins[tid] = (orig, src)
+            finally:
+                con.close()
+        except Exception:
+            pass
+    missing = wanted - origins.keys()
+    if not missing:
+        return origins
+    for base in sessions_dirs:
+        base = Path(base)
+        if not base.is_dir() or _is_openclaw(base):
+            continue
+        for root, _dirs, files in os.walk(base):
+            for fn in files:
+                m = _CODEX_ID_RE.search(fn)
+                if not m or m.group(1) not in missing:
+                    continue
+                meta = _rollout_session_meta(Path(root) / fn)
+                if meta is not None:
+                    origins[m.group(1)] = (meta.get("originator"), meta.get("thread_source"))
+    return origins
+
+
+def _rollout_session_meta(path: Path) -> dict | None:
+    """First JSONL record of a rollout (plain or .zst). None when it cannot be read."""
+    try:
+        if path.suffix == ".zst":
+            try:
+                from compression import zstd  # Python >= 3.14
+                with zstd.open(path, "rb") as f:
+                    first = f.readline()
+            except ImportError:
+                if not have("zstd"):
+                    return None
+                with subprocess.Popen(["zstd", "-dcq", str(path)], stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL) as p:
+                    first = p.stdout.readline()
+                    p.kill()
+        else:
+            with open(path, "rb") as f:
+                first = f.readline()
+        rec = json.loads(first)
+    except (OSError, ValueError):
+        return None
+    payload = rec.get("payload") if isinstance(rec, dict) else None
+    return payload if isinstance(payload, dict) else None
+
+
+def _codex_is_automated(originator, thread_source) -> bool | None:
+    """A thread another agent dispatched (thread_source=subagent, or an originator that is
+    not a Codex client, e.g. a companion/crew runner) is automation, not operator work.
+    None = no metadata (unknown → keep the age heuristic)."""
+    if originator is None and thread_source is None:
+        return None
+    if thread_source == "subagent":
+        return True
+    if thread_source in ("user", "realtime_voice"):
+        return False
+    return not str(originator or "").lower().startswith("codex")
+
+
+def collect_codex_sessions(index_path: str | Path | None = None,
+                           state_db: str | Path | None = None,
+                           sessions_dirs=None) -> tuple[list[dict], str | None]:
     """Cross-vendor: read Codex's structured ~/.codex/session_index.jsonl.
 
     Domain session. Codex sessions are invisible to the Claude-only session producer.
+    The index repeats an id on rename/update: the newest `updated_at` row wins. Each thread
+    is tagged with its originator/thread_source (state DB, else rollout session_meta) so
+    the detector can tell dispatched automation from operator threads.
     Cursor/Copilot/Gemini/Aider adapters are documented stubs (YAGNI) — not built.
     """
     idx = Path(index_path) if index_path else CODEX_INDEX
@@ -572,7 +655,7 @@ def collect_codex_sessions(index_path: str | Path | None = None) -> tuple[list[d
         text = idx.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
         return [], f"codex: {type(e).__name__}"
-    items: list[dict] = []
+    latest: dict[str, dict] = {}
     for ln in text.splitlines():
         ln = ln.strip()
         if not ln:
@@ -581,15 +664,36 @@ def collect_codex_sessions(index_path: str | Path | None = None) -> tuple[list[d
             row = json.loads(ln)
         except json.JSONDecodeError:
             continue
+        if not isinstance(row, dict):
+            continue
         sid = str(row.get("id") or row.get("session_id") or "")
         if not sid:
             continue
+        ts = str(row.get("updated_at") or row.get("updatedAt") or "")
+        if sid not in latest or ts >= latest[sid]["_ts"]:
+            latest[sid] = {"_ts": ts, "row": row}
+    if index_path and state_db is None and sessions_dirs is None:
+        db, dirs = idx.parent / "state_5.sqlite", (idx.parent / "sessions", idx.parent / "archived_sessions")
+    else:
+        db = Path(state_db) if state_db else CODEX_STATE_DB
+        dirs = sessions_dirs if sessions_dirs is not None else CODEX_SESSIONS_DIRS
+    origins = _codex_thread_origins(db, dirs, set(latest))
+    items: list[dict] = []
+    for sid, ent in latest.items():
+        row = ent["row"]
         title = row.get("thread_name") or row.get("name") or "(codex session)"
+        refs: dict = {"vendor": "codex"}
+        if sid in origins:
+            orig, src = origins[sid]
+            refs.update(originator=orig or "", thread_source=src or "")
+            auto = _codex_is_automated(orig, src)
+            if auto is not None:
+                refs["automated"] = auto
         items.append(item(
             f"codex-session:{sid}", "session", str(title)[:60],
-            last_ts=row.get("updated_at") or row.get("updatedAt") or "",
+            last_ts=ent["_ts"],
             source="~/.codex/session_index.jsonl",
-            refs={"vendor": "codex"},
+            refs=refs,
         ))
     return items, None
 
@@ -797,11 +901,12 @@ def detect(items: list[dict], stale_days: int, session_inventory: bool = True) -
                 str(x) for x in sess_ticket_refs
             }:
                 it["flags"].append("ticket-no-session")
-        # H4 >Nd-no-update (any domain with a timestamp). A green latest CI run is a resolved
-        # signal: its age is not neglect, so it never turns stale/orphan (and never pending).
+        # H4 >Nd-no-update (any domain with a timestamp). Resolved signals are not neglect,
+        # so their age never turns them stale/orphan (and never pending): a green latest CI
+        # run, a finished-ok background job, and a Codex thread another agent dispatched
+        # (automation transcript, not operator work; still inventoried with refs.automated).
         ds = days_since(it.get("last_ts"))
-        if ds is not None and ds > stale_days and not (it["id"].startswith("ci:")
-                                                       and it["status"] == "ok"):
+        if ds is not None and ds > stale_days and not _is_resolved_signal(it):
             it["flags"].append(f">{stale_days}d-no-update")
             if it["status"] in ("unknown", "ok"):
                 it["status"] = "stale"
@@ -827,8 +932,9 @@ def detect(items: list[dict], stale_days: int, session_inventory: bool = True) -
             if ds is not None and ds > stale_days:
                 it["flags"].append("plan-orphan" if refs.get("open_next_steps", 0) > 0
                                    else "plan-stale")
-        # H10 job-orphan (claims running but untouched >Nd) / job-stale (old idle job)
-        if it["id"].startswith("job:"):
+        # H10 job-orphan (claims running but untouched >Nd) / job-stale (old idle job that
+        # did not finish ok; a finished-ok job is a resolved signal, see _is_resolved_signal)
+        if it["id"].startswith("job:") and not _is_resolved_signal(it):
             ds = days_since(it.get("last_ts"))
             if ds is not None and ds > stale_days:
                 running = refs.get("job_status", "") in ("running", "active", "in_progress")
@@ -843,6 +949,15 @@ _TICKET_RE = re.compile(r"\b[A-Z]{2,}-\d+\b|#\d+")
 
 def _title_has_ticket(title: str) -> bool:
     return bool(_TICKET_RE.search(title or ""))
+
+
+def _is_resolved_signal(it: dict) -> bool:
+    """Items whose age is not neglect: a green latest CI run, a background job that
+    finished ok, and a Codex thread another agent dispatched (refs.automated is True)."""
+    iid, status = it.get("id", ""), str(it.get("status", "")).lower()
+    if iid.startswith(("ci:", "job:")) and status == "ok":
+        return True
+    return iid.startswith("codex-session:") and it.get("refs", {}).get("automated") is True
 
 
 # ── delegation-router (maps node → SUGGESTED existing-tool command; PRINT only) ──────
@@ -1155,8 +1270,8 @@ def classify_eisenhower(it: dict, ref=None) -> dict:
 
 def _is_pending(it: dict) -> bool:
     status = str(it.get("status", "")).lower()
-    if it.get("id", "").startswith("ci:") and status == "ok":
-        return False  # a green latest run is a resolved signal, not delivery work
+    if _is_resolved_signal(it):
+        return False  # resolved signal (green CI, finished job, dispatched thread), not delivery work
     return status not in _DONE_STATUSES
 
 

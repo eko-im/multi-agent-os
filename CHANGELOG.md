@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — work-compass `>Nd-no-update` noise
+
+- Codex threads that another agent dispatched (originator not a Codex client, or
+  `thread_source=subagent`, read from `~/.codex/state_5.sqlite` or the rollout's
+  `session_meta`) are tagged `refs.automated` and no longer flagged `>Nd-no-update` or pending.
+- Duplicated ids in `~/.codex/session_index.jsonl` collapse to the newest `updated_at` row.
+- `collect_bg_jobs` falls back to `state.json.state` when `status` is absent; a job that
+  finished ok is no longer flagged by age (H4/H10).
+- Live data: 910 → 166 `--detect-only` candidates. Operator threads and threads without
+  metadata keep the age heuristic.
+
 ### Fixed — Phase-2 B4 independent-review findings (`bin/work-state`, work-compass)
 
 - `work-state append` now validates the transition under the lock: `claimed` / `dead-lettered`
