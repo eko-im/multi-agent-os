@@ -440,6 +440,63 @@ def test_codex_dedup_and_automation():
               {ids["user_db"], ids["nometa"]} <= stale, repr(stale))
 
 
+def test_codex_collector_hardening():
+    """Rollout subagent marker, read-only WAL store, corrupt .zst, mixed-offset timestamps
+    and a rollout link into the sovereign tree."""
+    import sqlite3
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        sid = {k: f"1000000{n}-0000-0000-0000-00000000000{n}" for n, k in enumerate(
+            ["child", "corrupt", "tz", "linked"], start=1)}
+        idx = root / "session_index.jsonl"
+        idx.write_text("".join('{"id": "%s", "thread_name": "%s", "updated_at": "%s"}\n' % r for r in [
+            (sid["child"], "child", _old(30)),
+            (sid["corrupt"], "corrupt", _old(30)),
+            (sid["tz"], "later instant", "2026-10-01T10:00:00-05:00"),  # 15:00Z
+            (sid["tz"], "earlier instant", "2026-10-01T12:00:00Z"),     # sorts higher as text
+            (sid["linked"], "linked", _old(30)),
+        ]), encoding="utf-8")
+        db = root / "state_5.sqlite"
+        con = sqlite3.connect(db)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, originator TEXT, thread_source TEXT)")
+        con.commit()
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        con.close()
+        for side in ("-wal", "-shm"):  # some builds persist sidecars on close: start without them
+            p = Path(f"{db}{side}")
+            if p.exists():
+                p.unlink()
+        day = root / "sessions" / "2026" / "01" / "01"; day.mkdir(parents=True)
+        (day / f"rollout-x-{sid['child']}.jsonl").write_text(
+            '{"type": "session_meta", "payload": {"originator": "codex-tui", '
+            '"source": {"subagent": {"parent_thread_id": "p"}}}}\n', encoding="utf-8")
+        (day / f"rollout-x-{sid['corrupt']}.jsonl.zst").write_bytes(b"\x28\xb5\x2f\xfdnot-a-frame")
+        sovereign = root / "sovereign"; sovereign.mkdir()
+        target = sovereign / "rollout.jsonl"
+        target.write_text('{"payload": {"originator": "kirocrew"}}\n', encoding="utf-8")
+        os.symlink(target, day / f"rollout-x-{sid['linked']}.jsonl")
+        saved = wc.OPENCLAW_ROOT
+        wc.OPENCLAW_ROOT = os.path.realpath(str(sovereign))
+        try:
+            items, diag = wc.collect_codex_sessions(index_path=str(idx))
+        finally:
+            wc.OPENCLAW_ROOT = saved
+        by = {i["id"].split(":", 1)[1]: i for i in items}
+        check("codex: rollout payload.source.subagent marks a child thread automated",
+              by[sid["child"]]["refs"].get("automated") is True
+              and by[sid["child"]]["refs"].get("thread_source") == "subagent",
+              repr(by[sid["child"]]["refs"]))
+        check("codex: WAL state DB read leaves no -wal/-shm sidecars",
+              not (root / "state_5.sqlite-wal").exists() and not (root / "state_5.sqlite-shm").exists())
+        check("codex: corrupt .zst rollout degrades to unknown, collector still returns",
+              diag is None and "automated" not in by[sid["corrupt"]]["refs"])
+        check("codex: dedup compares instants, not timestamp text",
+              by[sid["tz"]]["title"] == "later instant", by[sid["tz"]]["title"])
+        check("codex: rollout link into the sovereign tree is not read",
+              "automated" not in by[sid["linked"]]["refs"], repr(by[sid["linked"]]["refs"]))
+
+
 # ── 7. guardrails: openclaw exclusion + registry + new-domain determinism ──────
 def test_openclaw_exclusion():
     inside = str(wc.HOME / "openclaw" / "agents" / "main" / "SOUL.md")
@@ -1004,6 +1061,7 @@ def main() -> int:
         test_scope_validation,
         test_collect_plans, test_collect_bg_jobs, test_collect_stashes,
         test_tree_state_and_wip, test_collect_codex, test_codex_dedup_and_automation,
+        test_codex_collector_hardening,
         test_openclaw_exclusion, test_registry_flags, test_new_domains_populated,
         test_eisenhower_classifier,
         test_session_orphan_automated_queue_job_not_important,

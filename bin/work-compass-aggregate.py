@@ -542,7 +542,7 @@ def collect_bg_jobs(jobs_dir: str | Path | None = None) -> tuple[list[dict], str
             continue
         status = "unknown"
         state_f = d / "state.json"
-        if state_f.is_file():
+        if state_f.is_file() and not _is_openclaw(state_f):
             try:
                 st = json.loads(state_f.read_text(encoding="utf-8", errors="replace"))
                 # newer job runners write the lifecycle under "state", older ones under "status"
@@ -561,62 +561,129 @@ def collect_bg_jobs(jobs_dir: str | Path | None = None) -> tuple[list[dict], str
 
 
 _CODEX_ID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$")
+_ROLLOUT_META_MAX = 8 << 20   # cap on the first rollout record (session_meta carries the instructions)
+_ROLLOUT_META_TIMEOUT_S = 5.0  # zstd CLI fallback: never wait longer than this per file
+_SQLITE_IN_CHUNK = 500        # ids per `IN (...)` query (well under SQLite's variable limit)
+
+
+def _sqlite_open_ro(path: Path):
+    """Read-only connection that never creates files next to the store: a WAL database whose
+    -wal/-shm sidecars are absent is opened immutable (mode=ro would recreate them). None when
+    the path is not a regular file or cannot be opened."""
+    import sqlite3
+    import stat
+    import urllib.parse
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
+        with open(path, "rb") as f:
+            head = f.read(20)
+    except OSError:
+        return None
+    uri = "file:" + urllib.parse.quote(os.path.abspath(path)) + "?mode=ro"
+    wal = len(head) == 20 and head[:16] == b"SQLite format 3\x00" and head[18] == 2
+    if wal and not (os.path.exists(f"{path}-wal") and os.path.exists(f"{path}-shm")):
+        uri += "&immutable=1"
+    try:
+        return sqlite3.connect(uri, uri=True, timeout=2)
+    except sqlite3.Error:
+        return None
 
 
 def _codex_thread_origins(db_path: Path, sessions_dirs, wanted: set[str]) -> dict[str, tuple]:
     """(originator, thread_source) per Codex thread id: state DB first, then the rollout's
     first record (session_meta). Missing/unreadable sources leave the id out (unknown)."""
     origins: dict[str, tuple] = {}
-    if db_path.is_file() and not _is_openclaw(db_path):
-        try:
-            import sqlite3
-            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+    if wanted and not _is_openclaw(db_path):
+        con = _sqlite_open_ro(db_path)
+        if con is not None:
             try:
-                for tid, orig, src in con.execute("SELECT id, originator, thread_source FROM threads"):
-                    if tid in wanted and (orig or src):
-                        origins[tid] = (orig, src)
+                ids = sorted(wanted)
+                for i in range(0, len(ids), _SQLITE_IN_CHUNK):
+                    chunk = ids[i:i + _SQLITE_IN_CHUNK]
+                    q = ("SELECT id, originator, thread_source FROM threads WHERE id IN (%s)"
+                         % ",".join("?" * len(chunk)))
+                    for tid, orig, src in con.execute(q, chunk):
+                        if orig or src:
+                            origins[tid] = (orig, src)
+            except Exception:
+                pass  # unknown schema / locked store: fall back to the rollouts
             finally:
                 con.close()
-        except Exception:
-            pass
     missing = wanted - origins.keys()
-    if not missing:
-        return origins
     for base in sessions_dirs:
+        if not missing:
+            break
         base = Path(base)
         if not base.is_dir() or _is_openclaw(base):
             continue
-        for root, _dirs, files in os.walk(base):
+        for root, _dirs, files in os.walk(base):  # followlinks=False: linked dirs are not entered
             for fn in files:
                 m = _CODEX_ID_RE.search(fn)
                 if not m or m.group(1) not in missing:
                     continue
-                meta = _rollout_session_meta(Path(root) / fn)
-                if meta is not None:
-                    origins[m.group(1)] = (meta.get("originator"), meta.get("thread_source"))
+                path = Path(root) / fn
+                if _is_openclaw(path):  # a rollout link into the sovereign tree is never read
+                    continue
+                meta = _rollout_session_meta(path)
+                if meta is None:
+                    continue
+                src = meta.get("source")
+                # child threads carry their marker as payload.source = {"subagent": {...}}
+                thread_source = ("subagent" if isinstance(src, dict) and "subagent" in src
+                                 else meta.get("thread_source"))
+                origins[m.group(1)] = (meta.get("originator"), thread_source)
+                missing.discard(m.group(1))
+            if not missing:
+                break
     return origins
 
 
+def _zstd_cli_first_line(path: Path) -> bytes | None:
+    """First line of a .zst file via the zstd CLI, bounded in time and size."""
+    import select
+    import time
+    if not have("zstd"):
+        return None
+    buf = b""
+    with subprocess.Popen(["zstd", "-dcq", "--", str(path)], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as p:
+        try:
+            fd = p.stdout.fileno()
+            end = time.monotonic() + _ROLLOUT_META_TIMEOUT_S
+            while b"\n" not in buf and len(buf) < _ROLLOUT_META_MAX:
+                left = end - time.monotonic()
+                if left <= 0 or not select.select([fd], [], [], left)[0]:
+                    return None
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                buf += chunk
+        finally:
+            p.kill()
+    return buf.split(b"\n", 1)[0]
+
+
 def _rollout_session_meta(path: Path) -> dict | None:
-    """First JSONL record of a rollout (plain or .zst). None when it cannot be read."""
+    """Payload of a rollout's first record (plain or .zst). None when it cannot be read:
+    not a regular file, corrupt/truncated compression, oversized, or not JSON."""
+    import stat
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
         if path.suffix == ".zst":
             try:
                 from compression import zstd  # Python >= 3.14
-                with zstd.open(path, "rb") as f:
-                    first = f.readline()
             except ImportError:
-                if not have("zstd"):
-                    return None
-                with subprocess.Popen(["zstd", "-dcq", str(path)], stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL) as p:
-                    first = p.stdout.readline()
-                    p.kill()
+                first = _zstd_cli_first_line(path)
+            else:
+                with zstd.open(path, "rb") as f:
+                    first = f.readline(_ROLLOUT_META_MAX)
         else:
             with open(path, "rb") as f:
-                first = f.readline()
-        rec = json.loads(first)
-    except (OSError, ValueError):
+                first = f.readline(_ROLLOUT_META_MAX)
+        rec = json.loads(first) if first else None
+    except Exception:  # one unreadable rollout degrades the codex surface, never the run
         return None
     payload = rec.get("payload") if isinstance(rec, dict) else None
     return payload if isinstance(payload, dict) else None
@@ -633,6 +700,17 @@ def _codex_is_automated(originator, thread_source) -> bool | None:
     if thread_source in ("user", "realtime_voice"):
         return False
     return not str(originator or "").lower().startswith("codex")
+
+
+def _ts_rank(ts: str) -> tuple:
+    """Sort key for index timestamps: parsed instants compare by time (any offset); an
+    unparseable value ranks below every parseable one."""
+    dt = parse_ts(ts)
+    if dt is None:
+        return (0, datetime.min.replace(tzinfo=timezone.utc), ts)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (1, dt, ts)
 
 
 def collect_codex_sessions(index_path: str | Path | None = None,
@@ -670,8 +748,9 @@ def collect_codex_sessions(index_path: str | Path | None = None,
         if not sid:
             continue
         ts = str(row.get("updated_at") or row.get("updatedAt") or "")
-        if sid not in latest or ts >= latest[sid]["_ts"]:
-            latest[sid] = {"_ts": ts, "row": row}
+        rank = _ts_rank(ts)
+        if sid not in latest or rank >= latest[sid]["_rank"]:
+            latest[sid] = {"_ts": ts, "_rank": rank, "row": row}
     if index_path and state_db is None and sessions_dirs is None:
         db, dirs = idx.parent / "state_5.sqlite", (idx.parent / "sessions", idx.parent / "archived_sessions")
     else:
