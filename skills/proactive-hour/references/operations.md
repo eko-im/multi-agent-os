@@ -130,6 +130,31 @@ Effective P0 cap: at activation, the operator logs the effective daily P0 cap of
 `--max-p0-per-day` flag, else env `PROACTIVE_HOUR_MAX_P0_PER_DAY`, else the default 1) and checks it
 against the per-pulse value in the private overlay. The env can raise the cap without a flag.
 
+## Pulse activation checklist (v2)
+
+Before a pulse routine is created, every item below is checked and marked with evidence (a sha, a
+path or an output). The checklist points to the rules already in this file (the explicit order of the
+human owner, the cost opinion, the effective P0 cap) and does not repeat them.
+
+1. **Manifest and adapter:** the pulse's own `worlds.json`, `worlds.sha256` and `stage1.sh` exist in
+   the pulse directory, with the sha of each one recorded in its readable state.
+2. **Outside the worlds:** the pulse's own state, ledger and readable state do not appear in any world
+   of the manifest (this avoids self-triggering).
+3. **Pins:** the script sha and the catalog sha pinned in the adapter equal the installed pin.
+4. **Usage bands:** the 60/80/95 bands were checked on the gate, and unknown usage counts as ≥ 95 %.
+5. **Dedup and spacing:** the adapter passes `--event-id` on event triggers, and `--min-act-gap-min` is 60.
+6. **P0 cap:** the effective cap is recorded (flag; else env; else 1) and equals the overlay value. The
+   fleet sum stays ≤ 7, only by contract and overlay.
+7. **Authorization:** there is a cost opinion from the cost reviewer and a notice from the orchestrator
+   that the pulse skill is installed, as this file requires.
+8. **Kill-switch:** the name is the fleet standard (`KILL_SWITCH`), and a test with the file present,
+   including as a broken symlink, gives rc=3 with an output line. The kill-switch also stops the round
+   when it is created in the middle of it.
+9. **Written reversal:** pause the routine and delete only the files the activation created, with the
+   list of those files.
+10. **Contract:** anything that changes the contract goes through the auditor's review before it
+    applies; see [`contract-review-checklist.md`](contract-review-checklist.md) (E2, E2b).
+
 ## Routing a hashed handle
 
 Ids that are long, sentence-like, or have a letter run longer than 20 characters (a branch named by a stranger) reach the agent as
