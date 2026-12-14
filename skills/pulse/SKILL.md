@@ -1,11 +1,14 @@
 ---
 name: pulse
-version: "0.1.1"
+version: "0.2.0"
 description: |
   Session reorientation and prioritization when the work context is understood.
   Snapshots status, builds dependencies, classifies pending items via Eisenhower
-  2x2, and proposes routes: now, delegate, defer-trigger, backlog, drop. Preview
-  by default; persistence is opt-in. Not for reconstructing the exact active
+  2x2, and proposes routes: now, delegate, defer-trigger, backlog, drop. For a
+  recursive course check ("are we going in circles?", "revisão de rumo da raiz
+  às folhas"), trace a known anchor to its roots and review every authorized
+  branch before deciding to continue, adjust or stop. Preview by default;
+  persistence is opt-in outside course checks. Not for reconstructing the exact active
   conversation or re-onboarding a dormant/foreign thread. Triggers: "prioritize
   these items", "session pulse", "drift check", "status + plan", "weekly review".
 allowed-tools: Read, Write, Edit, Glob, Grep
@@ -26,6 +29,12 @@ Vendor-neutral session reorientation and prioritization. With the work context u
 NOT for: actively executing one focused task; convergence between competing AI proposals (use `/converge`).
 
 For active-conversation reconstruction or dormant/foreign re-onboarding, choose the matching contract through the [session orientation selector](../maos-concierge/SKILL.md#session-orientation-selector), rather than running this prioritization protocol as recovery.
+
+## Before continuing: recursive course check
+
+For `pulse --course-check <anchor> [--tree PATH]`, `/course-check`, or an explicit request to review direction **from a known item up to the root and down to all leaves**, follow [the course-check profile](references/course-check.md). The anchor is an item ID, not a search across workspaces. Without a file, use the authorized hierarchy in context.
+
+This profile specializes the five phases below. Its coverage and decision rules take precedence over summary caps, empty-state shortcuts and cycle-break proposals. Always preview, even with `--persist`: it recommends a course, never resumes tasks or edits the source. A normal `pulse` or a general status request does not expand scope.
 
 ## Instructions — the 5-phase protocol
 
@@ -155,6 +164,7 @@ pulse --persist-path ./reports/pulse-q2.md
 
 ## Versioning
 
+- v0.2.0 — add a preview-only course check for an explicit hierarchy, without changing ordinary Pulse routing.
 - v0.1.1 (2026-10-24) — distinguish prioritization from session reconstruction; routes and cycle breaks are proposals, with current persistence opt-in and existing dry-run precedence.
 
 - v0.1.0 (2026-05-01) — initial release; 5-phase protocol; design converged via meta-PDCA loop using `/converge`
