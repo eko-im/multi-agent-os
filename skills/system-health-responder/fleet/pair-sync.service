@@ -12,6 +12,12 @@ Environment=PATH=/home/ec2-user/.local/bin:/usr/local/bin:/usr/bin:/bin
 # instance role only: ignore ~/.aws (it holds admin SSO profiles)
 Environment=AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
 ExecStart=/usr/local/lib/pair-sync/pair-sync.sh
+# Run as unconfined_service_t, like res-guard. With the default context the script (lib_t) runs as
+# initrc_t and rsync transitions to rsync_t, which policy does not allow on home or tmp dirs: on a
+# permissive host every run sent ~111k AVC "denied" lines/hour to the journal, and res-guard's
+# 300M vacuum then cut the journal to ~8.5 h. Measured on emilson-01, 2026-12-14. systemd skips
+# this line where SELinux is not in use.
+SELinuxContext=system_u:system_r:unconfined_service_t:s0
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=1200

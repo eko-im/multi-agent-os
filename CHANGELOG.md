@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — fleet `pair-sync`: AVC flood shrank the journal to ~8.5 h
+
+- `pair-sync.service` now sets `SELinuxContext=system_u:system_r:unconfined_service_t:s0`, the same domain `res-guard` already runs in. With the default context the script (`lib_t`) ran as `initrc_t` and rsync moved into `rsync_t`, which policy does not allow on home or `/tmp` dirs. On emilson-01 (permissive) that produced about 111k AVC "denied" lines per hour. They filled the journal, and `res-guard`'s `--vacuum-size=300M` (journal > 500 MB) then kept only ~8.5 h, enough for a guardian alert to rotate out before the off-host relay read it overnight. Measured on 2026-12-14: same transient unit, same rsync, default context → 18,346 `rsync_t` AVCs and 9,579 listed entries; with this context → 0 AVCs and the same 9,579 entries. Nothing was enforced before (permissive), so copy behaviour does not change.
+
 ### Added — `proactive-hour`: pulse activation checklist (v2)
 
 - `references/operations.md`, new section "Pulse activation checklist (v2)": ten items checked with evidence before a pulse routine is created (manifest and adapter with recorded shas, the pulse's own state outside the worlds, pins equal to the installed pin, usage bands, dedup and spacing, effective P0 cap, authorization, fleet-standard kill-switch that also stops a round when created mid-run, written reversal, contract changes reviewed by the auditor). It points to the rules already in the file and links the contract review checklist. Docs only.
