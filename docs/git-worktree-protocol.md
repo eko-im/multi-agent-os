@@ -170,6 +170,10 @@ Git worktrees permitem checkout de múltiplas branches simultaneamente em diret�
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
+### Opt-out por repositório do RF03 (`maos.allowDirectMain`)
+
+O gate `plugin-scripts/governance/worktree-gate.sh` bloqueia commits em branch protegida (RF03). Um repositório cujos mantenedores fazem commit direto na branch protegida pode desligar **só o RF03** na config git **local** daquele repositório: `git config --local maos.allowDirectMain true`. Config global ou de sistema é ignorada; valor ausente, `false`, não-booleano ou erro de leitura mantêm o bloqueio (fail-closed); a liberação vale só para um `git commit` simples no repositório atual (comando com `;`, `&`, `|`, crase, `$(`, `<(`, `>(` ou quebra de linha continua bloqueado); cada commit liberado fica no audit log como `direct_main_allowed`. O RF01 (criar branch no repo principal) e o RF02 (checkout no repo principal) continuam bloqueados: a REGRA 7 acima não muda.
+
 ---
 
 ## Comandos Essenciais

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `worktree-gate` per-repository RF03 opt-out (`maos.allowDirectMain`)
+
+- `plugin-scripts/governance/worktree-gate.sh` (`1.1.0` → `1.2.0`): a repository can allow
+  direct commits on its protected branch by setting `maos.allowDirectMain=true` in its
+  **local** git config. Read with `git config --local --bool --get` from the command's
+  repository top-level; global/system config is ignored; absent, `false`, non-boolean or
+  any read error fails closed (RF03 blocks as before). The exception covers only a single
+  plain `git commit` in the current repository (no `;`, `&`, `|`, backticks, `$(`, `<(`,
+  `>(` or newlines). Allowed commits are audited as `direct_main_allowed`. RF01 (branch creation)
+  and RF02 (checkout) in the main repo are unchanged.
+
+### Fixed — governance audit log wrote invalid JSON
+
+- `plugin-scripts/governance/lib/common.sh` `log_audit`: the default `"${2:-{}}"` parsed as
+  `${2:-{}` plus a literal `}`, so every record with a payload ended in a stray `}`.
+- `tests/governance/test-worktree-gate.sh`: 14 new cases (absent / false / non-boolean /
+  global-only → blocked; local true → allowed, audit record parsed with `jq`; local true
+  still blocks six compound commands, RF01 and RF02).
+- `docs/git-worktree-protocol.md`: one paragraph documenting the opt-out.
+
 ### Fixed — fleet `pair-sync`: AVC flood shrank the journal to ~8.5 h
 
 - `pair-sync.service` now sets `SELinuxContext=system_u:system_r:unconfined_service_t:s0`, the same domain `res-guard` already runs in. With the default context the script (`lib_t`) ran as `initrc_t` and rsync moved into `rsync_t`, which policy does not allow on home or `/tmp` dirs. On emilson-01 (permissive) that produced about 111k AVC "denied" lines per hour. They filled the journal, and `res-guard`'s `--vacuum-size=300M` (journal > 500 MB) then kept only ~8.5 h, enough for a guardian alert to rotate out before the off-host relay read it overnight. Measured on 2026-12-14: same transient unit, same rsync, default context → 18,346 `rsync_t` AVCs and 9,579 listed entries; with this context → 0 AVCs and the same 9,579 entries. Nothing was enforced before (permissive), so copy behaviour does not change.

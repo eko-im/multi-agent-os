@@ -2,13 +2,25 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # MAOS Governance: worktree-gate.sh
 # Purpose: Unified gatekeeper for git worktree protocol enforcement
-# Version: 1.1.0
+# Version: 1.2.0
 # Protocol: C04 (Git Worktree Protocol v2.0), C06 (AI-Native Environment)
 #
 # Enforces:
 #   RF01: Block branch creation outside worktree
 #   RF02: Block checkout in main repo
 #   RF03: Block commits to main/master branches
+#
+# Per-repository opt-out (RF03 only):
+#   A repository whose maintainers commit directly on its protected branch can
+#   set, in that repository's LOCAL git config:
+#       git config --local maos.allowDirectMain true
+#   Only when that value reads back as boolean true does RF03 allow the commit;
+#   the audit log then records `direct_main_allowed` (best-effort, like every
+#   gate event). Global and system config are ignored. It covers only a single
+#   plain `git commit` in the current repository: commands with `;`, `&`, `|`,
+#   backticks, `$(`, `<(`, `>(` or newlines stay blocked. RF01 (branch creation) and RF02
+#   (checkout) in the main repo are never relaxed. Any error reading the value
+#   fails closed (RF03 blocks).
 #
 # Exit Codes:
 #   0 = Allow (command proceeds)
@@ -238,6 +250,40 @@ source "${LIB_DIR}/worktree-utils.sh"
 command -v jq >/dev/null 2>&1 || _MAOS_DEGRADED=1
 require_jq
 
+# /**
+#  * RF03 per-repository opt-out: repo-local `maos.allowDirectMain=true`.
+#  * Fail-closed: no repo, unreadable/absent/non-boolean value → return 1.
+#  * @return 0 only when the repo-local value is boolean true
+#  */
+direct_main_allowed() {
+    local top value
+    if ! top=$(git rev-parse --show-toplevel 2>/dev/null) || [[ -z "$top" ]]; then
+        return 1
+    fi
+    if ! value=$(git -C "$top" config --local --bool --get maos.allowDirectMain 2>/dev/null); then
+        return 1
+    fi
+    [[ "$value" == "true" ]]
+}
+
+# /**
+#  * The opt-out covers ONE plain `git commit` in the checked (cwd) repository.
+#  * Fail-closed: any shell chaining, pipe, command or process substitution or
+#  * newline could change repository or config before a commit runs, so such a
+#  * command is not eligible and RF03 blocks it as before. Global options
+#  * (`git -C`, `git -c`, `--git-dir`) also fall outside `^git commit`.
+#  * @param $1 command string
+#  * @return 0 when the command is a single plain `git commit` invocation
+#  */
+is_single_plain_commit() {
+    local cmd="$1"
+    [[ "$cmd" =~ ^git[[:space:]]+commit([[:space:]]|$) ]] || return 1
+    case "$cmd" in
+        *';'*|*'&'*|*'|'*|*'`'*|*'$('*|*'<('*|*'>('*|*$'\n'*|*$'\r'*) return 1 ;;
+    esac
+    return 0
+}
+
 # =============================================================================
 # MAIN GATE LOGIC
 # =============================================================================
@@ -320,6 +366,12 @@ fi
 
 if is_commit_command "$COMMAND"; then
     CURRENT_BRANCH=$(get_current_branch)
+
+    if [[ "$CURRENT_BRANCH" =~ $PROTECTED_BRANCHES ]] \
+        && is_single_plain_commit "$COMMAND" && direct_main_allowed; then
+        log_audit "direct_main_allowed" "{\"branch\":\"$(json_escape "$CURRENT_BRANCH")\",\"command\":\"$(json_escape "$COMMAND")\"}"
+        _MAOS_VERDICT=1; exit "$EXIT_SUCCESS"
+    fi
 
     if [[ "$CURRENT_BRANCH" =~ $PROTECTED_BRANCHES ]]; then
         # Log blocked action (escape all user-controlled values)
