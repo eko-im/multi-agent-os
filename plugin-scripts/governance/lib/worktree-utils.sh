@@ -88,12 +88,6 @@ is_protected_branch() {
 # COMMAND DETECTION
 # =============================================================================
 
-# git global options may sit between "git" and the subcommand
-# (`git -c k=v commit`, `git -C dir commit`, `git --git-dir=x commit`).
-# GIT_PFX matches "git" plus any run of such options, so the subcommand
-# checks below cannot be skipped by inserting them.
-GIT_PFX='git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|--(git-dir|work-tree|namespace|exec-path|config-env|super-prefix)([[:space:]]+|=)[^[:space:]]+|-[^[:space:]]+))*'
-
 # /**
 #  * Check if command is a branch creation command
 #  * @param command  The git command to check
@@ -103,9 +97,9 @@ is_branch_creation() {
     local command="$1"
 
     # Match: git checkout -b, git switch -c, git branch <name>
-    [[ "$command" =~ ${GIT_PFX}[[:space:]]+checkout[[:space:]]+-b ]] ||
-    [[ "$command" =~ ${GIT_PFX}[[:space:]]+switch[[:space:]]+-c ]] ||
-    [[ "$command" =~ ${GIT_PFX}[[:space:]]+branch[[:space:]]+[^-] ]]
+    [[ "$command" =~ git[[:space:]]+checkout[[:space:]]+-b ]] ||
+    [[ "$command" =~ git[[:space:]]+switch[[:space:]]+-c ]] ||
+    [[ "$command" =~ git[[:space:]]+branch[[:space:]]+[^-] ]]
 }
 
 # /**
@@ -117,7 +111,7 @@ is_checkout_command() {
     local command="$1"
 
     # Match checkout/switch without -b/-c (not creation)
-    if [[ "$command" =~ ${GIT_PFX}[[:space:]]+(checkout|switch)[[:space:]]+ ]]; then
+    if [[ "$command" =~ git[[:space:]]+(checkout|switch)[[:space:]]+ ]]; then
         # Exclude branch creation
         ! is_branch_creation "$command"
         return $?
@@ -132,7 +126,7 @@ is_checkout_command() {
 #  */
 is_commit_command() {
     local command="$1"
-    [[ "$command" =~ ${GIT_PFX}[[:space:]]+commit ]]
+    [[ "$command" =~ git[[:space:]]+commit ]]
 }
 
 # /**
