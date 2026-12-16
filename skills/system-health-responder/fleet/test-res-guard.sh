@@ -35,6 +35,11 @@ grep -q '"key":"swap"' "$S/alerts.jsonl" || fail "swap not alerted after streak"
 # --alerts-since: future cursor prints nothing, epoch cursor prints all
 [ -z "$(./res-guard --alerts-since 2999-01-01T00:00:00Z)" ] || fail "alerts-since future not empty"
 [ "$(./res-guard --alerts-since 1970-01-01T00:00:00Z | wc -l | tr -d ' ')" = "$(wc -l < "$S/alerts.jsonl" | tr -d ' ')" ] || fail "alerts-since epoch incomplete"
+# --alerts-since accepts only the ISO-8601 UTC cursor shape (the value crosses hosts)
+./res-guard --alerts-since "2026-01-01T00:00:00Z;id" >/dev/null 2>&1 && fail "alerts-since: malformed cursor accepted"
+./res-guard --alerts-since '$(id)' >/dev/null 2>&1 && fail "alerts-since: shell text accepted"
+# env: only known threshold names are loaded (IFS=1 must not change word splitting)
+printf 'IFS=1\n' > "$S/env"; ./res-guard --dry-run >/dev/null || fail "env: unknown name IFS broke the run"; : > "$S/env"
 # agentic bus: a fake `bus` on PATH; --raise posts once (blocked), dry-run never posts, BUS_OFF=1 silences it
 mkdir -p "$S/bin"; printf '#!/bin/sh\necho "$BUS_AGENT $*" >> "%s/bus.calls"\n' "$S" > "$S/bin/bus"; chmod 755 "$S/bin/bus"
 rm -f "$S/alerts.jsonl"; : > "$S/env"

@@ -19,6 +19,7 @@ on macOS). On Linux there was nothing before this.
 | `res-guard-relay` + `com.eko.res-guard-relay.plist` | hub only | every 30 min: collect alerts (local, ssh, SSM) and e-mail a digest |
 | `deploy-ssm.sh` | operator machine | install / upgrade / uninstall on EC2 through SSM |
 | `test-res-guard.sh` | anywhere | dry-run smoke, alert path, debounce, `--alerts-since` |
+| `test-res-guard-relay.sh` | anywhere | offline relay tests: no injection, no path escape, no cursor takeover (fakes aws/ssh/gam) |
 | `pair-sync.sh` + `.service` + `.timer` + `pair-sync-alert.service` | emilson-01 `/usr/local/lib/pair-sync/`, `/etc/systemd/system/` | every 30 min: two-way, newest-wins, backed-up sync of the emilson pair; failure -> `res-guard --raise`. The unit pins `SELinuxContext=unconfined_service_t`: without it rsync runs as `rsync_t` and floods the journal with AVC denials |
 | `PAIR-RUNBOOK.md` | read it | work on -02 when -01 is down, and back; shared kiro-cli login recovery |
 
@@ -67,6 +68,22 @@ The relay e-mails the operator with `gam sendemail` from the hub. Guardians
 hold no credential at all; the recipient is read at run time from the hub's
 local, unversioned identities file. `--dry-run` prints the digest and does not
 advance cursors; synthetic `test` alerts are never e-mailed.
+
+### Trust model of the relay
+
+Everything a fleet host prints is untrusted: its alert lines and its own host
+name. The relay parses alert lines as JSON, accepts only `YYYY-MM-DDTHH:MM:SSZ`
+timestamps and host names matching `^[a-z0-9][a-z0-9._-]{0,62}$` (lower-cased,
+no `..`), and never splices either into a shell command or a path: the cursor
+table goes to the fleet base64-encoded and each host re-checks the cursor shape.
+An EC2 host may only report under its `Name` tag (set by AWS admins, not by the
+instance); an untagged instance is bound to its first name in `owners`
+(trust on first use) and may not take a name that is tagged, reserved (the hub,
+`SSH_HOSTS`), owned by another instance, or that already has an owner-less
+cursor. A rejected line appears once in the digest (`[relay] rejeitado: ...`,
+deduplicated over the last 500) and its cursor does not move. After replacing an
+untagged instance that keeps its old name, remove its line from `owners`.
+Each ssh call is bounded to 60 s.
 
 ## Agentic bus events (optional)
 
