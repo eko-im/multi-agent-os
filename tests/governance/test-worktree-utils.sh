@@ -167,6 +167,21 @@ is_protected_branch && R=0 || R=$?
 assert_false "$R" "is_protected_branch: feature branch not protected"
 
 echo ""
+echo "git global options before the subcommand (bypass regression):"
+for cmd in "git -c user.name=a commit -m x" "git -C /tmp/r commit -m x" "git --git-dir=/x/.git commit" "git --git-dir /x/.git commit" "git --no-pager commit"; do
+    is_commit_command "$cmd" && R=0 || R=$?
+    assert_true "$R" "is_commit_command: $cmd"
+done
+is_commit_command "git -C d log" && R=0 || R=$?
+assert_false "$R" "is_commit_command: git -C d log is not a commit"
+for cmd in "git -C r switch dev" "git -c x=y checkout main"; do
+    is_checkout_command "$cmd" && R=0 || R=$?
+    assert_true "$R" "is_checkout_command: $cmd"
+done
+is_branch_creation "git -C r checkout -b feat" && R=0 || R=$?
+assert_true "$R" "is_branch_creation: git -C r checkout -b feat"
+
+echo ""
 echo "═══════════════════════════════════════════════════════════════════"
 echo "Results: ${TESTS_PASSED}/${TESTS_RUN} passed, ${TESTS_FAILED} failed"
 echo "═══════════════════════════════════════════════════════════════════"
