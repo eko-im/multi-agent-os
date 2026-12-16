@@ -97,6 +97,17 @@ jobs:
           fi
           pip-audit --strict --requirement "$REQ_FILE"
 
+      - name: Audit primary-source-trace requirements
+        env:
+          REQ_FILE: skills/primary-source-trace/bin/requirements.txt
+        run: |
+          set -euo pipefail
+          if [ ! -s "$REQ_FILE" ]; then
+            echo "::error::Lockfile $REQ_FILE missing or empty"
+            exit 1
+          fi
+          pip-audit --strict --requirement "$REQ_FILE"
+
   gitleaks:
     name: gitleaks (secret scan)
     runs-on: ubuntu-latest

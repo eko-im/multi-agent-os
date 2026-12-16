@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `primary-source-trace` 0.1.0: secondary source → primary source → practices → decision
+
+- New skill `skills/primary-source-trace/`: seven steps from a video or post that retells a method to the original, its practices with citations, the divergences, a comparison with existing equivalents, prioritization, red-team and an adopt / adapt / discard decision. Analysis, red-team, council and persistence call existing skills (`transmute`, `red-team`, `council-gate`, `decision-engine`, `ref-claim-verify`, `research-dossier`, `atomize-and-route`, `agentic-tool-forge`).
+- `bin/primary_source_trace.py` `fetch <url> --out DIR [--follow N]`: title, channel, date, description and chapters (yt-dlp, oEmbed fallback), every description link with its context, ranked primary-source candidates (promo, social and self-links excluded), and the transcript (youtube-transcript-api, manual captions first). When YouTube blocks the transcript it uses an official transcript page linked in the description, read from its `text/markdown` alternate when one exists. Exit 3 when YouTube blocks or fails the request (retry) and no page could be fetched, 4 when no transcript exists, 2 for usage, a missing dependency, a failed `setup` or an unfetchable top-level URL (JSON on stderr with the fix). `setup <venv>` installs the hash-pinned `bin/requirements.txt`.
+- Network guard on every fetch: http/https only, no proxy, at most 5 redirects (each re-checked), and only globally routable addresses (checked on the connected address), so `file://`, private-network and cloud-metadata links from untrusted pages are refused and recorded. Untrusted URLs on stderr have control characters stripped; pages cut at the 5 MiB cap are flagged `truncated`.
+- 28 stdlib unittest scenarios (no network; the opener and the resolver are stubbed), the `primary-source-trace-tests` workflow, and a pip-audit step for `bin/requirements.txt` (Python 3.12 lock, 3.11+ supported) in `supply-chain-sentinel.yml`. Forged for eko-im/eko-backlog#395.
+
 ### Added — `worktree-gate` per-repository RF03 opt-out (`maos.allowDirectMain`)
 
 - `plugin-scripts/governance/worktree-gate.sh` (`1.1.0` → `1.2.0`): a repository can allow
