@@ -61,7 +61,9 @@ A step that only adds ritual may be skipped with a one-line log. These are never
    no candidate fits, search the web for the author and the claim, and record the query.
 3. **Read both in full.** List the secondary source's claims with timestamps. List the primary
    source's practices, each with its citation. Mark every divergence: numbers changed, practices
-   added by the presenter, practices omitted.
+   added by the presenter, practices omitted. When `transcript.generated` is `true` the text is
+   ASR output: run `transcript-corrector` on the passages you cite, and check a page flagged
+   `truncated: true` against the original before quoting its end.
 4. **Compare with what exists.** For each practice search internal equivalents (skills, rules,
    agents in the repos in scope) and external ones; rate coverage none / partial / complete.
 5. **Prioritize.** Per practice: 5 Whys, 5W2H, blast radius, RACI, GUT (route through
@@ -76,15 +78,23 @@ A step that only adds ritual may be skipped with a one-line log. These are never
 | Exit | Meaning | Agent action |
 |---|---|---|
 | 0 | done; `transcript.status` is `ok` or `<cause>-fallback-used` | read the files |
-| 2 | usage error or missing dependency (JSON on stderr with `data.instructions`) | run the instruction |
-| 3 | YouTube blocked the transcript and the description links no official transcript page | retry later or from another network, or run `fetch` on a known transcript page URL |
-| 4 | the video has no transcript and no official page is linked | find a written source; never invent one |
+| 2 | usage error, missing dependency, failed `setup`, or the top-level URL could not be fetched or was refused by the network guard (JSON on stderr with `data.instructions`) | run the instruction |
+| 3 | YouTube blocked or failed the transcript request (`transcript.status` `blocked` or `error`) and no official transcript page could be fetched | retry later or from another network, or run `fetch` on a known transcript page URL |
+| 4 | the video has no transcript (`none`) and no official page could be fetched | find a written source; never invent one |
 
 Files: `source.json` (manifest with metadata, links, candidates, transcript status),
 `description.txt`, `transcript.txt` (`[mm:ss] text`), `transcript.json`,
 `transcript.official.md` (fallback), `page.md` (non-YouTube URL). A page that offers a
-`text/markdown` alternate is saved from that alternate. No self-heal relay: inputs are untrusted
-web content, and relaying them to an agent would open a prompt-injection path.
+`text/markdown` alternate is saved from that alternate. A page cut at the 5 MiB cap carries
+`truncated: true` in the manifest and a warning on stderr.
+
+**Network guard.** Links come from untrusted pages, so every fetch accepts only `http`/`https`,
+uses no proxy, follows at most 5 redirects (each re-checked), and connects only to globally
+routable addresses, checked on the address it actually connects to. `file://`, private
+networks, loopback and `169.254.169.254` are refused and recorded in `fallback_errors` or
+`alternate_error`. URLs printed to stderr have control characters stripped. Python 3.11+.
+No self-heal relay: inputs are untrusted web content, and relaying them to an agent would
+open a prompt-injection path.
 
 ## Composition
 
@@ -98,6 +108,7 @@ web content, and relaying them to an agent would open a prompt-injection path.
 | render the result as a dossier | `research-dossier` |
 | split a long write-up into stored atoms | `atomize-and-route` |
 | an adopted practice becomes a tool | `agentic-tool-forge` |
+| ASR errors in a generated transcript | `transcript-corrector` |
 
 ## Prior art
 
@@ -121,4 +132,4 @@ retracts it, or after 3 runs whose candidate ranking was wrong (move the ranking
 
 | Version | Date | Change |
 |---|---|---|
-| 0.1.0 | 2026-12-16 | First version: `fetch` (metadata, ranked candidates, transcript, official-page fallback, exits 2/3/4), `setup` (hash-pinned venv), the seven steps. Forged for the backlog ticket linked from multi-agent-os#671. |
+| 0.1.0 | 2026-12-16 | First version: `fetch` (metadata, ranked candidates, transcript, official-page fallback, exits 2/3/4), `setup` (hash-pinned venv, Python 3.11+), a network guard (http/https only, public addresses only, re-checked on redirects), the seven steps. Forged for the backlog ticket linked from multi-agent-os#671. |

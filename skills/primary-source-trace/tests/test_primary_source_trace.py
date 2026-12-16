@@ -1,9 +1,14 @@
-"""primary-source-trace scenarios (stdlib unittest; no network: YouTube and HTTP are stubbed).
+"""primary-source-trace scenarios (stdlib unittest; no network).
 
+The opener (`_OPEN`) and the resolver (`_resolve`) are stubbed, so `http_get`, `check_url`,
+`_Page`, `fetch_page` and `fetch` run their real code against canned responses.
 Run: python3 -I -m unittest discover -s skills/primary-source-trace/tests -v
 """
+import email.message
 import io
 import json
+import socket
+import subprocess
 import sys
 import tempfile
 import types
@@ -23,25 +28,98 @@ DESC = """Neste vídeo eu provo 4 regras.
 A palestra da engenheira: https://www.youtube.com/watch?v=O_zcc6Xl12g
 Read the full transcript and browse the chapters → https://talks.example.org/t/O_zcc6Xl12g
 """
+PUBLIC_IP = "93.184.215.14"
+METADATA_IP = "169.254.169.254"
+
+
+class Resp:
+    def __init__(self, body: bytes, ctype: str):
+        self.body = body
+        self.headers = email.message.Message()
+        self.headers["Content-Type"] = ctype
+
+    def read(self, n=-1):
+        return self.body if n < 0 else self.body[:n]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
 
 def fake_yta(result):
     """A stand-in youtube_transcript_api module whose list() returns or raises `result`."""
     mod = types.ModuleType("youtube_transcript_api")
-    for name in ("CouldNotRetrieveTranscript",):
-        setattr(mod, name, type(name, (Exception,), {}))
-    base = mod.CouldNotRetrieveTranscript
-    for name in ("RequestBlocked", "IpBlocked", "PoTokenRequired", "TranscriptsDisabled", "NoTranscriptFound"):
-        setattr(mod, name, type(name, (base,), {}))
+    mod.CouldNotRetrieveTranscript = type("CouldNotRetrieveTranscript", (Exception,), {})
+    for name in ("RequestBlocked", "IpBlocked", "PoTokenRequired", "TranscriptsDisabled",
+                 "NoTranscriptFound", "YouTubeRequestFailed"):
+        setattr(mod, name, type(name, (mod.CouldNotRetrieveTranscript,), {}))
 
     class Api:
         def list(self, vid):
+            if isinstance(result, BaseException):
+                raise result
             if isinstance(result, str):
                 raise getattr(mod, result)(vid)
             return result
 
     mod.YouTubeTranscriptApi = Api
     return mod
+
+
+class Net(unittest.TestCase):
+    """Stubbed network: `self.pages` maps URL -> (body, content-type); `self.ips` maps host -> IP."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = Path(self.tmp.name) / "out"
+        self.pages: dict = {}
+        self.ips: dict = {}
+        self.opened: list = []
+        self._saved = (pst._OPEN, pst._resolve, pst.youtube_metadata,
+                       sys.modules.get("youtube_transcript_api"), sys.modules.get("yt_dlp"))
+
+        def resolve(host, port, type=None):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (self.ips.get(host, PUBLIC_IP), port))]
+
+        def opener(req, timeout=None):
+            url = req.full_url
+            self.opened.append(url)
+            if url not in self.pages:
+                raise OSError(f"404 {url}")
+            body, ctype = self.pages[url]
+            return Resp(body.encode() if isinstance(body, str) else body, ctype)
+
+        pst._resolve, pst._OPEN = resolve, opener
+        pst.youtube_metadata = lambda url: {"title": "T", "channel": "C", "description": DESC,
+                                            "metadata_method": "stub"}
+        sys.modules["yt_dlp"] = types.ModuleType("yt_dlp")
+
+    def tearDown(self):
+        pst._OPEN, pst._resolve, pst.youtube_metadata, yta, ytdlp = self._saved
+        for name, mod in (("youtube_transcript_api", yta), ("yt_dlp", ytdlp)):
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+        self.tmp.cleanup()
+
+    def video(self, yta_result, follow=0):
+        sys.modules["youtube_transcript_api"] = fake_yta(yta_result)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            manifest, rc = pst.fetch("https://youtu.be/w8o44Oz8CwQ", self.out, ["pt", "en"], follow)
+        return manifest, rc, err.getvalue()
+
+    def run_main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                rc = pst.main(argv)
+            except SystemExit as exc:
+                rc = exc.code
+        return rc, out.getvalue(), err.getvalue()
 
 
 class Units(unittest.TestCase):
@@ -52,6 +130,7 @@ class Units(unittest.TestCase):
             self.assertEqual(pst.video_id(url), "w8o44Oz8CwQ", url)
         self.assertIsNone(pst.video_id("https://example.com/watch?v=w8o44Oz8CwQ"))
         self.assertIsNone(pst.video_id("https://youtube.com/watch?v=short"))
+        self.assertIsNone(pst.video_id("http://[bad"))
 
     def test_links_classified_and_promo_excluded(self):
         links = pst.extract_links(DESC, "w8o44Oz8CwQ")
@@ -65,65 +144,147 @@ class Units(unittest.TestCase):
         self.assertEqual(ranked[0], "https://www.youtube.com/watch?v=O_zcc6Xl12g")
         self.assertNotIn("https://example.com/lp/nexus", ranked)
 
-    def test_self_link_is_not_a_candidate(self):
-        links = pst.extract_links("talk: https://youtu.be/w8o44Oz8CwQ", "w8o44Oz8CwQ")
-        self.assertEqual(links[0]["kind"], "self")
+    def test_whole_words_only(self):
+        links = pst.extract_links("O discurso original: https://example.org/speech\n"
+                                  "Livro citado: https://example.org/book\n"
+                                  "Postado pelo reporter: https://example.org/news", None)
+        kinds = {link["url"]: link["kind"] for link in links}
+        self.assertEqual(kinds["https://example.org/speech"], "link")  # 'curso' is not in 'discurso'
+        self.assertEqual(kinds["https://example.org/book"], "link")    # a cited book is not promo
+        scores = {c["url"]: c["score"] for c in pst.rank_candidates(links)}
+        self.assertEqual(scores["https://example.org/speech"], 3)     # 'original' counts
+        self.assertEqual(scores["https://example.org/news"], 0)       # 'post'/'repo' not in 'postado'/'reporter'
+
+    def test_self_and_invalid_links_are_not_candidates(self):
+        links = pst.extract_links("talk: https://youtu.be/w8o44Oz8CwQ\nsource: http://[bad", "w8o44Oz8CwQ")
+        self.assertEqual([link["kind"] for link in links], ["self", "invalid"])
         self.assertEqual(pst.rank_candidates(links), [])
 
     def test_timestamps(self):
         self.assertEqual(pst.ts(65.9), "01:05")
         self.assertEqual(pst.ts(3725), "1:02:05")
 
+    def test_safe_strips_terminal_escapes(self):
+        self.assertEqual(pst.safe("a\x1b]0;x\x07b\nc"), "a?]0;x?b?c")
 
-class Fetch(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.out = Path(self.tmp.name) / "out"
-        self._saved = (pst.youtube_metadata, pst.fetch_page, sys.modules.get("youtube_transcript_api"))
-        pst.youtube_metadata = lambda url: {"title": "T", "channel": "C", "description": DESC,
-                                            "metadata_method": "stub"}
 
-    def tearDown(self):
-        pst.youtube_metadata, pst.fetch_page, mod = self._saved
-        if mod is None:
-            sys.modules.pop("youtube_transcript_api", None)
-        else:
-            sys.modules["youtube_transcript_api"] = mod
-        self.tmp.cleanup()
+class Guard(Net):
+    def test_file_scheme_refused_before_open(self):
+        with self.assertRaises(pst.UnsafeURL):
+            pst.http_get("file:///etc/passwd")
+        self.assertEqual(self.opened, [])
 
-    def run_fetch(self, yta_result, page=None):
-        sys.modules["youtube_transcript_api"] = fake_yta(yta_result)
-        if page is None:
-            def no_page(url):
-                raise OSError("unreachable")
-            pst.fetch_page = no_page
-        else:
-            pst.fetch_page = lambda url: page
-        err = io.StringIO()
-        with redirect_stderr(err):
-            manifest, rc = pst.fetch("https://youtu.be/w8o44Oz8CwQ", self.out, ["pt", "en"], 0)
-        return manifest, rc, err.getvalue()
+    def test_private_and_metadata_hosts_refused(self):
+        for host, ip in (("meta.example", METADATA_IP), ("lan.example", "10.0.0.5"),
+                         ("loop.example", "127.0.0.1"), ("v6.example", "::1")):
+            self.ips[host] = ip
+            with self.assertRaises(pst.UnsafeURL, msg=host):
+                pst.check_url(f"http://{host}/x")
+        with self.assertRaises(pst.UnsafeURL):
+            pst.check_url(f"http://{METADATA_IP}/latest/meta-data/")
+        self.assertEqual(self.opened, [])
 
+    def test_redirect_to_private_address_refused(self):
+        handler = pst.SafeRedirect()
+        req = pst.urllib.request.Request("https://public.example/a")
+        with self.assertRaises(pst.UnsafeURL):
+            handler.redirect_request(req, None, 302, "Found", {}, f"http://{METADATA_IP}/")
+        with self.assertRaises(pst.UnsafeURL):
+            handler.redirect_request(req, None, 302, "Found", {}, "ftp://public.example/x")
+
+    def test_opener_has_no_file_or_ftp_handler(self):
+        schemes = {name.split("_")[0] for h in pst._build_opener().handlers for name in dir(h)
+                   if name.endswith("_open") and not name.startswith("_")}
+        self.assertNotIn("file", schemes)
+        self.assertNotIn("ftp", schemes)
+        self.assertNotIn("data", schemes)
+
+    def test_connect_refuses_private_resolution(self):
+        self.ips["rebind.example"] = "192.168.1.1"
+        with self.assertRaises(pst.UnsafeURL):
+            pst._connect_global("rebind.example", 80, 5)
+
+
+class Pages(Net):
+    def test_html_page_with_markdown_alternate(self):
+        self.pages["https://talks.example.org/t/1"] = (
+            '<html><head><link rel="alternate" type="text/markdown" href="/t/1.md"></head>'
+            "<body><p>html text</p></body></html>", "text/html; charset=utf-8")
+        self.pages["https://talks.example.org/t/1.md"] = ("# Talk\n\nfull transcript", "text/markdown")
+        got = pst.fetch_page("https://talks.example.org/t/1")
+        self.assertEqual(got["method"], "markdown-alternate")
+        self.assertEqual(got["url"], "https://talks.example.org/t/1.md")
+        self.assertEqual(got["text"], "# Talk\n\nfull transcript")
+        self.assertEqual(self.opened, ["https://talks.example.org/t/1", "https://talks.example.org/t/1.md"])
+
+    def test_file_alternate_rejected_and_page_text_kept(self):
+        self.pages["https://evil.example/t"] = (
+            '<link rel="alternate" type="text/markdown" href="file:///etc/passwd">'
+            "<p>visible</p>", "text/html")
+        got = pst.fetch_page("https://evil.example/t")
+        self.assertEqual(got["method"], "html-text")
+        self.assertEqual(got["text"], "visible")
+        self.assertIn("UnsafeURL", got["alternate_error"])
+        self.assertEqual(self.opened, ["https://evil.example/t"])
+
+    def test_bogus_charset_falls_back_to_utf8(self):
+        self.pages["https://x.example/p"] = ("ação".encode(), "text/markdown; charset=x-foo")
+        self.assertEqual(pst.http_get("https://x.example/p")[0], "ação")
+
+    def test_truncated_flag(self):
+        self.pages["https://x.example/big.md"] = ("a" * (pst.MAX_BYTES + 10), "text/markdown")
+        got = pst.fetch_page("https://x.example/big.md")
+        self.assertTrue(got["truncated"])
+        self.assertEqual(len(got["text"]), pst.MAX_BYTES)
+
+
+class Videos(Net):
     def test_blocked_without_official_page_exits_3(self):
-        manifest, rc, err = self.run_fetch("RequestBlocked")
+        manifest, rc, err = self.video("RequestBlocked")
         self.assertEqual(rc, pst.EXIT_BLOCKED)
         self.assertEqual(manifest["transcript"]["status"], "blocked")
         self.assertIn("blocking this IP", err)
+        self.assertEqual(self.opened, ["https://talks.example.org/t/O_zcc6Xl12g"])  # 404 in the stub
         self.assertFalse((self.out / "transcript.txt").exists())
         self.assertTrue((self.out / "source.json").exists())
 
-    def test_blocked_uses_official_transcript_page(self):
-        page = {"url": "https://talks.example.org/t/O_zcc6Xl12g.md", "method": "markdown-alternate",
-                "text": "# Talk\n\nfull transcript", "links": []}
-        manifest, rc, err = self.run_fetch("IpBlocked", page)
+    def test_blocked_uses_the_official_transcript_page(self):
+        self.pages["https://talks.example.org/t/O_zcc6Xl12g"] = ("# Talk\n\nfull transcript", "text/markdown")
+        manifest, rc, err = self.video("IpBlocked")
         self.assertEqual(rc, 0)
+        self.assertEqual(self.opened, ["https://talks.example.org/t/O_zcc6Xl12g"])  # not the video link
         self.assertEqual(manifest["transcript"]["status"], "blocked-fallback-used")
-        self.assertEqual((self.out / "transcript.official.md").read_text(), page["text"])
+        self.assertEqual(manifest["transcript"]["fallback"]["truncated"], False)
+        self.assertEqual((self.out / "transcript.official.md").read_text(), "# Talk\n\nfull transcript")
         self.assertIn("official transcript page", err)
 
+    def test_metadata_ip_transcript_link_is_refused(self):
+        desc = f"transcript: http://{METADATA_IP}/latest/meta-data/iam/x\n"
+        pst.youtube_metadata = lambda url: {"description": desc}
+        manifest, rc, _ = self.video("RequestBlocked")
+        self.assertEqual(rc, pst.EXIT_BLOCKED)
+        self.assertEqual(self.opened, [])
+        self.assertIn("UnsafeURL", manifest["transcript"]["fallback_errors"][0])
+        self.assertNotIn("transcript.official.md", manifest["files"])
+
+    def test_control_chars_in_urls_are_stripped_on_stderr(self):
+        url = "https://talks.example.org/t/\x1b[2Jx"
+        pst.youtube_metadata = lambda u: {"description": f"transcript: {url}\n"}
+        self.pages[url] = ("t", "text/markdown")
+        _, rc, err = self.video("RequestBlocked")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("\x1b", err)
+
     def test_disabled_without_page_exits_4(self):
-        _, rc, _ = self.run_fetch("TranscriptsDisabled")
+        _, rc, _ = self.video("TranscriptsDisabled")
         self.assertEqual(rc, pst.EXIT_NO_TRANSCRIPT)
+
+    def test_transient_failures_exit_3_not_4(self):
+        for result in ("YouTubeRequestFailed", ConnectionError("reset")):
+            manifest, rc, err = self.video(result)
+            self.assertEqual(manifest["transcript"]["status"], "error")
+            self.assertEqual(rc, pst.EXIT_BLOCKED)
+            self.assertIn("retry", err)
 
     def test_transcript_written_with_timestamps(self):
         snip = types.SimpleNamespace
@@ -137,21 +298,66 @@ class Fetch(unittest.TestCase):
             def find_generated_transcript(self, langs):
                 raise AssertionError("manual captions must win")
 
-        manifest, rc, _ = self.run_fetch(TList([tr]))
+        manifest, rc, _ = self.video(TList([tr]))
         self.assertEqual(rc, 0)
         self.assertEqual((self.out / "transcript.txt").read_text(), "[00:00] olá\n[01:02] fim\n")
         self.assertEqual(manifest["transcript"]["segments"], 2)
+        self.assertFalse(manifest["transcript"]["generated"])
         saved = json.loads((self.out / "source.json").read_text())
         self.assertEqual(saved["candidates"][0]["url"], "https://www.youtube.com/watch?v=O_zcc6Xl12g")
 
 
-class Cli(unittest.TestCase):
+class Cli(Net):
     def test_bad_url_is_usage_error(self):
-        err = io.StringIO()
-        with redirect_stderr(err), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm:
-            pst.main(["fetch", "not a url", "--out", tempfile.gettempdir()])
-        self.assertEqual(cm.exception.code, pst.EXIT_USAGE)
-        self.assertEqual(json.loads(err.getvalue().splitlines()[0])["error"]["code"], pst.EXIT_USAGE)
+        rc, _, err = self.run_main(["fetch", "not a url", "--out", str(self.out)])
+        self.assertEqual(rc, pst.EXIT_USAGE)
+        self.assertEqual(json.loads(err.splitlines()[0])["error"]["code"], pst.EXIT_USAGE)
+
+    def test_main_blocked_video_returns_3(self):
+        sys.modules["youtube_transcript_api"] = fake_yta("RequestBlocked")
+        rc, out, _ = self.run_main(["fetch", "https://youtu.be/w8o44Oz8CwQ", "--out", str(self.out)])
+        self.assertEqual(rc, pst.EXIT_BLOCKED)
+        self.assertEqual(json.loads(out)["transcript"], "blocked")
+
+    def test_missing_dependency_exits_2_also_for_follow(self):
+        sys.modules["youtube_transcript_api"] = None  # import raises ImportError
+        for argv in (["fetch", "https://youtu.be/w8o44Oz8CwQ", "--out", str(self.out)],
+                     ["fetch", "https://blog.example/post", "--out", str(self.out), "--follow", "1"]):
+            rc, _, err = self.run_main(argv)
+            self.assertEqual(rc, pst.EXIT_USAGE, argv)
+            self.assertIn("setup", json.loads(err.splitlines()[0])["error"]["data"]["instructions"])
+        self.assertEqual(self.opened, [])
+
+    def test_follow_from_a_page_into_a_video(self):
+        sys.modules["youtube_transcript_api"] = fake_yta("TranscriptsDisabled")
+        self.pages["https://blog.example/post"] = (
+            "# Post\n\nA palestra original: https://www.youtube.com/watch?v=O_zcc6Xl12g\n", "text/markdown")
+        rc, out, _ = self.run_main(["fetch", "https://blog.example/post", "--out", str(self.out), "--follow", "1"])
+        self.assertEqual(rc, 0)
+        followed = json.loads(out)["followed"]
+        self.assertEqual(followed[0]["url"], "https://www.youtube.com/watch?v=O_zcc6Xl12g")
+        self.assertEqual(followed[0]["exit"], pst.EXIT_NO_TRANSCRIPT)
+        self.assertTrue((self.out / "primary-1" / "source.json").exists())
+        self.assertEqual((self.out / "page.md").read_text().splitlines()[0], "# Post")
+
+    def test_top_level_unsafe_url_exits_2(self):
+        self.ips["lan.example"] = "10.1.2.3"
+        rc, _, err = self.run_main(["fetch", "http://lan.example/x", "--out", str(self.out)])
+        self.assertEqual(rc, pst.EXIT_USAGE)
+        self.assertIn("non-public", err)
+
+    def test_setup_failure_exits_2(self):
+        saved = pst.subprocess.run
+
+        def fail(*a, **k):
+            raise subprocess.CalledProcessError(1, a[0])
+        pst.subprocess.run = fail
+        try:
+            rc, _, err = self.run_main(["setup", str(self.out / "venv")])
+        finally:
+            pst.subprocess.run = saved
+        self.assertEqual(rc, pst.EXIT_USAGE)
+        self.assertIn("setup failed", err)
 
 
 if __name__ == "__main__":

@@ -17,20 +17,32 @@ transcript.json (segments) or transcript.official.md, page.md for a non-YouTube 
 stdout: one JSON summary. Nothing here decides what is primary: candidates are ranked by
 fixed rules for the agent to confirm by reading them.
 
+Network guard: every page fetch is http/https only, with no proxy, and connects only to
+addresses that are globally routable (checked on the resolved address at connect time, so
+redirects and DNS answers are covered too). A link to file://, a private network or a
+cloud metadata address is refused and recorded, never fetched.
+
 Exit codes ([C06]): 0 ok (a fallback was used: stderr says so, manifest transcript.status says
-"blocked-fallback-used") · 2 usage or missing dependency (JSON error on stderr, with the fix)
-· 3 YouTube blocked the transcript and no official transcript page was found
-· 4 no transcript exists (disabled / none in any language) and no official page was found.
+"<cause>-fallback-used") · 2 usage error, missing dependency, failed setup, or the top-level
+URL could not be fetched (JSON error on stderr, with the fix) · 3 YouTube blocked or failed the
+transcript request (retry) and no official transcript page was fetched · 4 the video has no
+transcript (disabled / none in any language) and no official page was fetched.
 Self-heal: never dispatches a self-heal agent (deviation from docs/self-heal-relay.md): every
 input is untrusted web content, and relaying it to an agent is a prompt-injection path.
+Python >= 3.11 (yt-dlp's floor).
 """
 from __future__ import annotations
 
 import argparse
+import codecs
 import html
+import http.client
+import ipaddress
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import urllib.parse
@@ -42,36 +54,170 @@ VERSION = "0.1.0"
 UA = f"primary-source-trace/{VERSION} (MAOS skill)"
 MAX_BYTES = 5 * 1024 * 1024
 TIMEOUT = 20
+MIN_PYTHON = (3, 11)
 EXIT_USAGE, EXIT_BLOCKED, EXIT_NO_TRANSCRIPT = 2, 3, 4
 REQUIREMENTS = Path(__file__).resolve().parent / "requirements.txt"
 
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-PRIMARY_WORDS = ("palestra", "original", "talk", "fonte", "source", "paper", "artigo", "estudo",
-                 "study", "post", "referência", "referencia", "reference", "speaker", "transcript",
-                 "transcrição", "transcricao", "keynote", "slides", "docs", "repo")
-PROMO_WORDS = ("cupom", "coupon", "desconto", "discount", "formação", "curso", "course", "ebook",
-               "livro", "hospedagem", "hosting", "pagamento", "payment", "siga", "follow me",
-               "instagram", "tiktok", "patreon", "membro", "sponsor", "patrocin", "tickets", "afiliad")
+CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _words(*words: str) -> re.Pattern:
+    """Whole-word, case-insensitive match of any of `words` (so 'curso' never matches 'discurso')."""
+    return re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, words)) + r")(?!\w)", re.I)
+
+
+PRIMARY_WORDS = _words("palestra", "original", "talk", "fonte", "source", "paper", "artigo", "estudo",
+                       "study", "post", "referência", "referencia", "reference", "speaker", "transcript",
+                       "transcrição", "transcricao", "keynote", "slides", "docs", "repo")
+PROMO_WORDS = _words("cupom", "cupons", "coupon", "desconto", "discount", "formação", "curso", "cursos",
+                     "course", "ebook", "hospedagem", "hosting", "pagamento", "pagamentos", "payment",
+                     "payments", "siga", "follow me", "instagram", "tiktok", "patreon", "membro", "membros",
+                     "sponsor", "patrocinador", "patrocínio", "patrocinado", "tickets", "afiliado",
+                     "afiliados", "indico", "indicamos")
+TRANSCRIPT_WORDS = _words("transcript", "transcripts", "transcrição", "transcrições", "transcricao")
 PROMO_HOSTS = ("instagram.com", "tiktok.com", "facebook.com", "hostinger.com", "patreon.com",
                "linktr.ee", "discord.gg", "wa.me", "t.me")
-TRANSCRIPT_WORDS = ("transcript", "transcrição", "transcricao")
+
+
+class UnsafeURL(ValueError):
+    """A URL outside http/https or pointing at a non-public address."""
+
+
+# Everything a fetch of untrusted content may raise; each is recorded, none crashes the run.
+FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException, LookupError)
+
+
+def safe(text: object) -> str:
+    """Strip control characters (terminal escapes) from untrusted text bound for stderr."""
+    return CONTROL_RE.sub("?", str(text))
 
 
 def die(code: int, message: str, instructions: str = "") -> None:
     err = {"error": {"code": code, "message": message, "data": {"instructions": instructions}}}
     print(json.dumps(err, ensure_ascii=False), file=sys.stderr)
-    print(f"primary-source-trace: {message}" + (f"\n  fix: {instructions}" if instructions else ""),
+    print(f"primary-source-trace: {safe(message)}" + (f"\n  fix: {safe(instructions)}" if instructions else ""),
           file=sys.stderr)
     sys.exit(code)
 
+
+# ---- network guard -------------------------------------------------------------------------
+
+_resolve = socket.getaddrinfo  # tests replace this; production resolves through the OS
+
+
+def global_addrs(host: str, port: int) -> list[tuple]:
+    """Resolved addresses of host, all of them globally routable, else UnsafeURL."""
+    try:
+        literal = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        literal = None
+    if literal is not None and not literal.is_global:
+        raise UnsafeURL(f"{host} is a non-public address")
+    infos = _resolve(host, port, type=socket.SOCK_STREAM)
+    if not infos:
+        raise UnsafeURL(f"{host} does not resolve")
+    for info in infos:
+        addr = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not addr.is_global:
+            raise UnsafeURL(f"{host} resolves to a non-public address ({addr})")
+    return infos
+
+
+def check_url(url: str) -> None:
+    p = urllib.parse.urlsplit(url)
+    if p.scheme not in ("http", "https"):
+        raise UnsafeURL(f"scheme {p.scheme or '(none)'!r} refused: only http and https are fetched")
+    if not p.hostname:
+        raise UnsafeURL("URL has no host")
+    global_addrs(p.hostname, p.port or (443 if p.scheme == "https" else 80))
+
+
+def _connect_global(host: str, port: int, timeout) -> socket.socket:
+    """Connect to the first reachable address of host, refusing non-public ones (no DNS race)."""
+    last: OSError | None = None
+    for family, kind, proto, _, sockaddr in global_addrs(host, port):
+        sock = socket.socket(family, kind, proto)
+        try:
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)
+            sock.connect(sockaddr)
+            return sock
+        except OSError as exc:
+            sock.close()
+            last = exc
+    raise last or OSError(f"cannot connect to {host}")
+
+
+class _GuardedHTTPConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = _connect_global(self.host, self.port, self.timeout)
+
+
+class _GuardedHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        sock = _connect_global(self.host, self.port, self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _GuardedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_GuardedHTTPConnection, req)
+
+
+class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_GuardedHTTPSConnection, req, context=self._context)
+
+
+class SafeRedirect(urllib.request.HTTPRedirectHandler):
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _build_opener() -> urllib.request.OpenerDirector:
+    """Only guarded http/https: no file:, ftp:, data: handlers and no proxy."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (urllib.request.UnknownHandler(), urllib.request.HTTPDefaultErrorHandler(),
+                    SafeRedirect(), urllib.request.HTTPErrorProcessor(), _GuardedHTTPHandler(),
+                    _GuardedHTTPSHandler(context=ssl.create_default_context())):
+        opener.add_handler(handler)
+    return opener
+
+
+_OPEN = _build_opener().open  # tests replace this
+
+
+def http_get(url: str, accept: str = "*/*") -> tuple[str, str, bool]:
+    """(text, content-type, truncated). Raises one of FETCH_ERRORS."""
+    check_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
+    with _OPEN(req, timeout=TIMEOUT) as r:
+        raw = r.read(MAX_BYTES + 1)
+        ctype = r.headers.get("Content-Type", "")
+        charset = r.headers.get_content_charset() or "utf-8"
+    try:
+        codecs.lookup(charset)
+    except LookupError:
+        charset = "utf-8"
+    return raw[:MAX_BYTES].decode(charset, errors="replace"), ctype, len(raw) > MAX_BYTES
+
+
+# ---- parsing -------------------------------------------------------------------------------
 
 def video_id(url: str) -> str | None:
     """11-char YouTube id from watch, youtu.be, shorts, embed, live URLs or a bare id."""
     if YT_ID_RE.match(url):
         return url
-    p = urllib.parse.urlparse(url)
-    host = (p.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    try:
+        p = urllib.parse.urlparse(url)
+        host = (p.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    except ValueError:
+        return None
     if host == "youtu.be":
         cand = p.path.strip("/").split("/")[0]
     elif host in ("youtube.com", "music.youtube.com", "youtube-nocookie.com"):
@@ -81,15 +227,6 @@ def video_id(url: str) -> str | None:
     else:
         return None
     return cand if YT_ID_RE.match(cand) else None
-
-
-def http_get(url: str, accept: str = "*/*") -> tuple[str, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        body = r.read(MAX_BYTES + 1)[:MAX_BYTES]
-        ctype = r.headers.get("Content-Type", "")
-        charset = r.headers.get_content_charset() or "utf-8"
-    return body.decode(charset, errors="replace"), ctype
 
 
 class _Page(HTMLParser):
@@ -104,9 +241,9 @@ class _Page(HTMLParser):
         self._skip = 0
 
     def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == "link" and (a.get("rel") or "").lower() == "alternate" \
-                and (a.get("type") or "").lower() == "text/markdown" and a.get("href"):
+        a = {k: v or "" for k, v in attrs}
+        if tag == "link" and a.get("rel", "").lower() == "alternate" \
+                and a.get("type", "").lower() == "text/markdown" and a.get("href"):
             self.markdown_alt = a["href"]
         if tag == "a" and a.get("href", "").startswith("http"):
             self.links.append(a["href"])
@@ -125,32 +262,41 @@ class _Page(HTMLParser):
 
 
 def fetch_page(url: str) -> dict:
-    """Page text, preferring its text/markdown alternate. Raises on network errors."""
-    body, ctype = http_get(url, "text/markdown, text/html;q=0.9, */*;q=0.5")
+    """Page text, preferring its text/markdown alternate. Raises one of FETCH_ERRORS."""
+    body, ctype, truncated = http_get(url, "text/markdown, text/html;q=0.9, */*;q=0.5")
     if "markdown" in ctype or url.endswith(".md"):
-        return {"url": url, "method": "markdown", "text": body, "links": URL_RE.findall(body)}
+        return {"url": url, "method": "markdown", "text": body, "links": URL_RE.findall(body),
+                "truncated": truncated}
     page = _Page()
     page.feed(body)
+    alt_error = None
     if page.markdown_alt:
         alt = urllib.parse.urljoin(url, page.markdown_alt)
         try:
-            md, _ = http_get(alt, "text/markdown")
-            return {"url": alt, "method": "markdown-alternate", "text": md, "links": URL_RE.findall(md)}
-        except OSError:
-            pass
+            md, _, md_truncated = http_get(alt, "text/markdown")
+            return {"url": alt, "method": "markdown-alternate", "text": md, "links": URL_RE.findall(md),
+                    "truncated": md_truncated}
+        except FETCH_ERRORS as exc:
+            alt_error = f"{alt}: {type(exc).__name__}: {exc}"
     text = re.sub(r"\n\s*\n+", "\n\n", "".join(page.text)).strip()
-    return {"url": url, "method": "html-text", "text": html.unescape(text), "links": page.links}
+    got = {"url": url, "method": "html-text", "text": html.unescape(text), "links": page.links,
+           "truncated": truncated}
+    if alt_error:
+        got["alternate_error"] = alt_error
+    return got
 
 
 def classify(url: str, context: str, self_id: str | None) -> str:
-    host = (urllib.parse.urlparse(url).hostname or "").lower().removeprefix("www.")
-    ctx = context.lower()
-    if any(host == h or host.endswith("." + h) for h in PROMO_HOSTS) or any(w in ctx for w in PROMO_WORDS):
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").lower().removeprefix("www.")
+    except ValueError:
+        return "invalid"
+    if any(host == h or host.endswith("." + h) for h in PROMO_HOSTS) or PROMO_WORDS.search(context):
         return "promo"
     vid = video_id(url)
     if vid:
         return "self" if vid == self_id else "video"
-    if any(w in ctx for w in TRANSCRIPT_WORDS) or "transcript" in url.lower():
+    if TRANSCRIPT_WORDS.search(context) or "transcript" in url.lower():
         return "transcript-page"
     if host == "github.com":
         return "repo"
@@ -177,20 +323,18 @@ def extract_links(text: str, self_id: str | None = None) -> list[dict]:
             while not ctx and j >= 0:
                 ctx = lines[j].strip()
                 j -= 1
-            kind = classify(url, ctx, self_id)
-            out.append({"url": url, "context": ctx[:200], "kind": kind, "line": i + 1})
+            out.append({"url": url, "context": ctx[:200], "kind": classify(url, ctx, self_id), "line": i + 1})
     return out
 
 
 def rank_candidates(links: list[dict]) -> list[dict]:
-    """Fixed-rule ranking of primary-source candidates; promo and self links are excluded."""
+    """Fixed-rule ranking of primary-source candidates; promo, self and invalid links are excluded."""
     weight = {"video": 2, "transcript-page": 2, "paper": 2, "repo": 1, "post": 1, "link": 0}
     ranked = []
     for link in links:
         if link["kind"] not in weight:
             continue
-        ctx = link["context"].lower()
-        score = weight[link["kind"]] + 3 * any(w in ctx for w in PRIMARY_WORDS)
+        score = weight[link["kind"]] + 3 * bool(PRIMARY_WORDS.search(link["context"]))
         ranked.append({**link, "score": score})
     ranked.sort(key=lambda c: (-c["score"], c["line"]))
     return ranked
@@ -200,6 +344,8 @@ def ts(seconds: float) -> str:
     s = int(seconds)
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
 
+
+# ---- YouTube -------------------------------------------------------------------------------
 
 def youtube_metadata(url: str) -> dict:
     """yt-dlp metadata; oEmbed for title/channel when yt-dlp fails."""
@@ -218,18 +364,18 @@ def youtube_metadata(url: str) -> dict:
     except Exception as exc:  # yt-dlp raises its own DownloadError family
         meta["metadata_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
     try:
-        body, _ = http_get("https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(url, safe=""))
+        body, _, _ = http_get("https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(url, safe=""))
         o = json.loads(body)
         meta.update(title=o.get("title"), channel=o.get("author_name"), channel_url=o.get("author_url"),
                     description=None, chapters=[], metadata_method="oembed")
-    except (OSError, ValueError) as exc:
+    except FETCH_ERRORS as exc:
         meta["oembed_error"] = f"{type(exc).__name__}: {exc}"
     return meta
 
 
 def youtube_transcript(vid: str, langs: list[str]) -> dict:
     """Manual captions in `langs` first, then generated, then any language."""
-    import youtube_transcript_api as yta  # noqa: PLC0415
+    import youtube_transcript_api as yta  # noqa: PLC0415  (require_deps ran first)
     try:
         tlist = yta.YouTubeTranscriptApi().list(vid)
         tr = None
@@ -251,8 +397,9 @@ def youtube_transcript(vid: str, langs: list[str]) -> dict:
         return {"status": "blocked", "error": type(exc).__name__}
     except (yta.TranscriptsDisabled, yta.NoTranscriptFound) as exc:
         return {"status": "none", "error": type(exc).__name__}
-    except yta.CouldNotRetrieveTranscript as exc:
-        return {"status": "error", "error": f"{type(exc).__name__}: {str(exc).splitlines()[0][:200]}"}
+    except (yta.CouldNotRetrieveTranscript, OSError, ValueError) as exc:  # requests errors are OSError
+        first = (str(exc).splitlines() or [""])[0][:200]
+        return {"status": "error", "error": f"{type(exc).__name__}: {first}"}
 
 
 def require_deps() -> None:
@@ -268,9 +415,29 @@ def require_deps() -> None:
             "<venv-dir>/bin/python")
 
 
+# ---- fetch ---------------------------------------------------------------------------------
+
 def write(path: Path, text: str) -> str:
     path.write_text(text, encoding="utf-8")
     return path.name
+
+
+def transcript_from_pages(links: list[dict], tr: dict, out: Path, vid: str, files: list[str]) -> None:
+    """Blocked/failed transcript: use the first official transcript page that can be fetched safely."""
+    for page in (c for c in links if c["kind"] == "transcript-page"):
+        try:
+            got = fetch_page(page["url"])
+        except FETCH_ERRORS as exc:
+            tr.setdefault("fallback_errors", []).append(f"{page['url']}: {type(exc).__name__}: {exc}")
+            continue
+        files.append(write(out / "transcript.official.md", got["text"]))
+        tr["fallback"] = {k: got[k] for k in ("url", "method", "truncated")} | {"chars": len(got["text"])}
+        tr["status"] = f"{tr['status']}-fallback-used"
+        print(f"primary-source-trace: YouTube transcript {safe(tr.get('error'))} for {vid}; "
+              f"used the official transcript page {safe(got['url'])}"
+              + (" (TRUNCATED at the size cap: the saved text is incomplete)" if got["truncated"] else ""),
+              file=sys.stderr)
+        return
 
 
 def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
@@ -294,35 +461,31 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
             files.append(write(out / "transcript.json", json.dumps(segs, ensure_ascii=False, indent=1)))
             tr["segments"] = len(segs)
         else:
-            pages = [c for c in links if c["kind"] == "transcript-page"]
-            for page in pages:
-                try:
-                    got = fetch_page(page["url"])
-                except OSError as exc:
-                    tr.setdefault("fallback_errors", []).append(f"{page['url']}: {exc}")
-                    continue
-                files.append(write(out / "transcript.official.md", got["text"]))
-                tr.update(fallback={"url": got["url"], "method": got["method"], "chars": len(got["text"])},
-                          status=f"{tr['status']}-fallback-used")
-                print(f"primary-source-trace: YouTube transcript {tr.get('error')} for {vid}; "
-                      f"used the official transcript page {got['url']}", file=sys.stderr)
-                break
+            transcript_from_pages(links, tr, out, vid, files)
             if not tr["status"].endswith("fallback-used"):
-                rc = EXIT_BLOCKED if tr["status"] == "blocked" else EXIT_NO_TRANSCRIPT
-                print(f"primary-source-trace: no transcript for {vid}: YouTube returned {tr.get('error')}"
-                      + (" (YouTube is blocking this IP; retry later or from another network, or pass an "
-                         "official transcript page URL to fetch)" if rc == EXIT_BLOCKED else "")
-                      + "; no official transcript page is linked in the description", file=sys.stderr)
+                rc = EXIT_NO_TRANSCRIPT if tr["status"] == "none" else EXIT_BLOCKED
+                hint = {"blocked": " (YouTube is blocking this IP; retry later or from another network, "
+                                   "or run fetch on an official transcript page URL)",
+                        "error": " (transient failure; retry)"}.get(tr["status"], "")
+                print(f"primary-source-trace: no transcript for {vid}: YouTube returned "
+                      f"{safe(tr.get('error'))}{hint}; no official transcript page could be fetched",
+                      file=sys.stderr)
         manifest["transcript"] = tr
     else:
         try:
             got = fetch_page(url)
-        except OSError as exc:
+        except FETCH_ERRORS as exc:
             if depth:
                 return {"url": url, "error": f"{type(exc).__name__}: {exc}"}, EXIT_USAGE
-            die(EXIT_USAGE, f"cannot fetch {url}: {exc}", "check the URL and the network")
+            die(EXIT_USAGE, f"cannot fetch {url}: {type(exc).__name__}: {exc}",
+                "check the URL and the network; only public http(s) addresses are fetched")
         files.append(write(out / "page.md", got["text"]))
-        manifest["page"] = {"url": got["url"], "method": got["method"], "chars": len(got["text"])}
+        manifest["page"] = {k: got[k] for k in ("url", "method", "truncated")} | {"chars": len(got["text"])}
+        if got.get("alternate_error"):
+            manifest["page"]["alternate_error"] = got["alternate_error"]
+        if got["truncated"]:
+            print(f"primary-source-trace: {safe(got['url'])} TRUNCATED at the size cap: page.md is incomplete",
+                  file=sys.stderr)
         links = extract_links(got["text"] + "\n" + "\n".join(got["links"]))
     manifest["links"] = links
     manifest["candidates"] = rank_candidates(links)
@@ -331,7 +494,7 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
         for k, cand in enumerate(manifest["candidates"][:follow], 1):
             sub, sub_rc = fetch(cand["url"], out / f"primary-{k}", primary_langs or langs, 0, depth + 1)
             manifest["followed"].append({"dir": f"primary-{k}", "url": cand["url"], "exit": sub_rc,
-                                         "title": sub.get("title"),
+                                         "title": sub.get("title"), "error": sub.get("error"),
                                          "transcript": (sub.get("transcript") or {}).get("status")})
     manifest["files"] = files
     (out / "source.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -339,10 +502,14 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
 
 
 def setup(venv: Path) -> int:
-    subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
     py = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    subprocess.run([str(py), "-m", "pip", "install", "-q", "--require-hashes", "-r", str(REQUIREMENTS)],
-                   check=True)
+    try:
+        subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+        subprocess.run([str(py), "-m", "pip", "install", "-q", "--require-hashes", "-r", str(REQUIREMENTS)],
+                       check=True)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        die(EXIT_USAGE, f"setup failed: {exc}",
+            f"check that {sys.executable} has the venv module and that PyPI is reachable, then rerun setup")
     print(json.dumps({"python": str(py)}))
     return 0
 
@@ -362,14 +529,17 @@ def main(argv: list[str] | None = None) -> int:
                    help="transcript languages for followed candidates (the original's language: "
                         "YouTube offers machine-translated tracks, which are not the author's words)")
     a = ap.parse_args(argv)
+    if sys.version_info < MIN_PYTHON:
+        die(EXIT_USAGE, f"Python {'.'.join(map(str, MIN_PYTHON))}+ required, this is {sys.version.split()[0]}",
+            "run with a newer python3")
     if a.cmd == "setup":
         return setup(a.venv)
     if not URL_RE.match(a.url) and not YT_ID_RE.match(a.url):
         die(EXIT_USAGE, f"not a URL or YouTube id: {a.url!r}", "pass an http(s) URL")
-    if video_id(a.url):
-        require_deps()
     if a.follow < 0:
         die(EXIT_USAGE, "--follow must be >= 0")
+    if video_id(a.url) or a.follow:
+        require_deps()  # a followed candidate may be a video even when the top-level URL is a page
     manifest, rc = fetch(a.url, a.out, [x for x in a.lang.split(",") if x], a.follow,
                          primary_langs=[x for x in a.primary_lang.split(",") if x])
     summary = {k: manifest.get(k) for k in ("url", "video_id", "title", "channel", "upload_date")}
