@@ -204,6 +204,23 @@ class Guard(Net):
         with self.assertRaises(pst.UnsafeURL):
             pst._connect_global("rebind.example", 80, 5)
 
+    def test_real_opener_refuses_loopback_before_any_socket(self):
+        """End to end through the real opener (not the _OPEN stub): the guard fires at connect."""
+        self.ips["x.example"] = "127.0.0.1"
+        made = []
+        real_socket = pst.socket.socket
+
+        def no_socket(*a, **k):
+            made.append(a)
+            raise AssertionError("a socket was opened")
+        pst.socket.socket = no_socket
+        try:
+            with self.assertRaises(pst.UnsafeURL):
+                pst._build_opener().open("http://x.example/", timeout=5)
+        finally:
+            pst.socket.socket = real_socket
+        self.assertEqual(made, [])
+
 
 class Pages(Net):
     def test_html_page_with_markdown_alternate(self):

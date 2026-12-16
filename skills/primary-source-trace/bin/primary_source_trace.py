@@ -546,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     summary.update(transcript=(manifest.get("transcript") or {}).get("status"), out=str(a.out),
                    files=manifest["files"], candidates=[c["url"] for c in manifest["candidates"][:5]],
                    followed=manifest.get("followed"), exit=rc)
-    print(json.dumps(summary, ensure_ascii=False, indent=1))
+    print(json.dumps(summary, ensure_ascii=True, indent=1))  # \u-escapes: no C1 control reaches the terminal
     return rc
 
 
