@@ -12,7 +12,7 @@ export T HOME="$T/home"
 unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 S="$HOME/.local/state/res-guard-relay"; mkdir -p "$HOME/.local/bin" "$HOME/.config/res-guard-relay" "$S"
 printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/res-guard"; chmod +x "$HOME/.local/bin/res-guard"
-printf 'RELAY_TO=test@example.invalid\nSSH_HOSTS=ssh-host\n' > "$HOME/.config/res-guard-relay/env"
+printf 'RELAY_TO=relay-test@users.noreply.github.com\nSSH_HOSTS=ssh-host\n' > "$HOME/.config/res-guard-relay/env"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/ssh.log"\n[ -e "%s/ssh-hang" ] && exec sleep 30\nexit 0\n' "$T" "$T" > "$T/fake-ssh"
 chmod +x "$T/fake-ssh"; export RES_GUARD_RELAY_SSH="$T/fake-ssh"
 fail() { echo "FAIL: $*"; [ -f "$T/out" ] && sed 's/^/  out: /' "$T/out"; exit 1; }
