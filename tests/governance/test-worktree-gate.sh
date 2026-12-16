@@ -128,6 +128,54 @@ assert_exit "2" "$EXIT_CODE" "git commit blocked on main branch"
 assert_contains "$OUTPUT" "-32000" "error code -32000 emitted"
 
 echo ""
+echo "RF03 opt-out: repo-local maos.allowDirectMain:"
+
+# absent: blocked (baseline above covers it; asserted explicitly here)
+OUTPUT=$(run_gate "git commit -m 'test'" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+assert_exit "2" "$EXIT_CODE" "config absent: commit on main blocked"
+
+git config --local maos.allowDirectMain false
+OUTPUT=$(run_gate "git commit -m 'test'" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+assert_exit "2" "$EXIT_CODE" "config false: commit on main blocked"
+
+git config --local maos.allowDirectMain maybe
+OUTPUT=$(run_gate "git commit -m 'test'" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+assert_exit "2" "$EXIT_CODE" "config non-boolean: fails closed (blocked)"
+git config --local --unset maos.allowDirectMain
+
+# global config must NOT opt a repo out
+FX_GLOBAL_DIR="$(fx_mktemp_dir)" || exit 1
+printf '[maos]\n\tallowDirectMain = true\n' > "$FX_GLOBAL_DIR/gitconfig"
+OUTPUT=$(GIT_CONFIG_GLOBAL="$FX_GLOBAL_DIR/gitconfig" run_gate "git commit -m 'test'" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+assert_exit "2" "$EXIT_CODE" "global config true is ignored: commit on main blocked"
+rm -rf "$FX_GLOBAL_DIR"
+
+git config --local maos.allowDirectMain true
+FX_AUDIT_DIR="$(fx_mktemp_dir)" || exit 1
+OUTPUT=$(CLAUDE_AUDIT_DIR="$FX_AUDIT_DIR" run_gate "git commit -m 'test'" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+assert_exit "0" "$EXIT_CODE" "config true: commit on main allowed"
+AUDIT_LOG="$(cat "$FX_AUDIT_DIR"/governance_*.jsonl 2>/dev/null || true)"
+assert_contains "$AUDIT_LOG" "direct_main_allowed" "config true: audit records direct_main_allowed"
+AUDIT_EVENT="$(jq -r 'select(.event=="direct_main_allowed") | .data.branch' "$FX_AUDIT_DIR"/governance_*.jsonl 2>/dev/null || echo PARSE_FAIL)"
+assert_exit "main" "$AUDIT_EVENT" "config true: audit record is valid JSON with data.branch"
+rm -rf "$FX_AUDIT_DIR"
+
+for FX_CMD in "git commit -m a && git commit -m b" "git commit -m a; git commit -m b" \
+              "git commit -m a | cat" "git commit -m \$(echo x)" "git commit -m a & git commit -m b" "git commit -F <(echo x)"; do
+    OUTPUT=$(run_gate "$FX_CMD" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+    assert_exit "2" "$EXIT_CODE" "config true: compound command still blocked: $FX_CMD"
+done
+
+OUTPUT=$(run_gate "git checkout -b feature/test" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+assert_exit "2" "$EXIT_CODE" "config true: branch creation in main repo still blocked (RF01)"
+
+git branch develop >/dev/null 2>&1
+OUTPUT=$(run_gate "git checkout develop" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?
+assert_exit "2" "$EXIT_CODE" "config true: checkout in main repo still blocked (RF02)"
+git branch -D develop >/dev/null 2>&1
+git config --local --unset maos.allowDirectMain
+
+echo ""
 echo "RF06: Bypass flag:"
 
 OUTPUT=$(run_gate "git checkout -b feature/test --force-no-worktree" 2>&1) && EXIT_CODE=$? || EXIT_CODE=$?

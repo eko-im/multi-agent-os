@@ -65,7 +65,10 @@ get_timestamp() {
 # Log to audit file (if configured)
 log_audit() {
     local event="$1"
-    local data="${2:-{}}"
+    # Default via a variable: "${2:-{}}" parses as "${2:-{}" + a literal "}",
+    # which appended a stray "}" to every supplied payload (invalid JSONL).
+    local _empty_obj='{}'
+    local data="${2:-$_empty_obj}"
     local audit_dir="${CLAUDE_AUDIT_DIR:-}"
     local session_id="${CLAUDE_SESSION_ID:-unknown}"
 
