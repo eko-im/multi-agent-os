@@ -48,8 +48,8 @@ production deploy · rollback. Prices, discounts and refunds change only through
 
 ## G3 — Raise the cap or scale (only when needed)
 
-A higher monthly cap, paid acquisition, a new paid tool, a contractor, a new legal obligation. Same
-pack shape, with the payback math.
+A higher monthly cap, a new paid tool, a contractor, a new legal obligation. Same pack shape, with
+the payback math. No gate, G3 included, unlocks an X act: bought traffic and paid ads stay never.
 
 ## Silence and stop rules
 
