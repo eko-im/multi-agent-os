@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-17
+
 ### Added — `worktree-gate` per-repository RF03 opt-out (`maos.allowDirectMain`)
 
 - `plugin-scripts/governance/worktree-gate.sh` (`1.1.0` → `1.2.0`): a repository can allow
