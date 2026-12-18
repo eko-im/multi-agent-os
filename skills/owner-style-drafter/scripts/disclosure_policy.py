@@ -507,6 +507,8 @@ def optout_trigger_in(text: str, triggers: list[str],
     text may be someone else's."""
     new, hist = split_inbound(text)
     new_folded = [_fold(ln) for ln in new]
+    # Plain-text clients wrap lines, so "Please STOP\nAI" must still be seen by the loose scan.
+    new_joined = _squash(" ".join(new_folded))
     hist_folded = _without_own_text(_fold(hist), own or []) if hist else ""
     possible = None
     for trig in triggers:
@@ -520,7 +522,7 @@ def optout_trigger_in(text: str, triggers: list[str],
             return trig, None
         if possible is None:
             loose = re.compile(rf"(?<!\w){_phrase(words)}(?!\w)")
-            if any(loose.search(ln) for ln in new_folded) or loose.search(hist_folded):
+            if loose.search(new_joined) or loose.search(hist_folded):
                 possible = trig
     return None, possible
 

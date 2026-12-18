@@ -31,8 +31,10 @@ opaque id from `contacts.yaml` (for example `c-0007`), never a phone number, e-m
 5. **Not me**: words, phrases and habits the owner rejected (from rejected drafts and edits).
 6. **Provenance**: one row per source channel with `learned_at` (ISO date of the `learn` run),
    message count, word count, date range, held-out thread count and the `redact.py` version
-   used. Each exemplar and measured field records the source it came from. No message ids
-   that reveal a person.
+   used. Each exemplar and measured field records the source it came from. In category and
+   global profiles each exemplar also records the HMAC of the contact it came from, and each
+   pooled field lists the contact HMACs it counted, so `kill --erase` can remove a contact's
+   contribution at every level. No message ids that reveal a person.
 
 ## Gmail retention
 

@@ -210,7 +210,10 @@ one profile.
 
 Set `defaults.kill_switch: true` in `$CFG/config.yaml`. `kill --erase <contact-id|all>` deletes
 that contact's profile, outbox entries and ledger lines (by HMAC), keeping opt-out records
-(they must outlive retention). Confirm with the owner before erasing.
+(they must outlive retention). It also removes, from the category and global profiles, every
+exemplar whose provenance names that contact (HMAC) and marks every pooled field that counted
+the contact's messages `stale: relearn`; drafts never use a stale field. Confirm with the owner
+before erasing.
 
 ## Channels and transport
 

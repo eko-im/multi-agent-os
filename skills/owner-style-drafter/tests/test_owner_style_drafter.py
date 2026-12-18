@@ -556,6 +556,22 @@ class PolicyTests(unittest.TestCase):
                                     "--inbound-file", self.inbound(text), config=cfg)
                 self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), out)
 
+    def test_multiword_trigger_wrapped_across_lines_is_possible(self):
+        # Bot 4982299374: plain-text clients wrap "Please STOP AI" / "sem robô".
+        for text in ("Please STOP\nAI\n", "pode ser sem\nrobô a partir de agora\n"):
+            with self.subTest(text=text):
+                rc, out, _ = self.run_auto(text)
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertIn("optout_possible", out["blocks"])
+
+    def test_compact_numeric_date_header_history_is_possible_only(self):
+        # Bot 4982164421: "From: Ana / Date: 2026-12-20 09:00:00 +0000" is a reply header.
+        text = "Ok.\n\nFrom: Ana\nDate: 2026-12-20 09:00:00 +0000\n\nHUMANO\n"
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
+        self.assertFalse(out["record_optout"])
+
     def test_forwarder_own_trigger_above_forward_still_records(self):
         text = ("HUMANO\n\n---------- Forwarded message ---------\nFrom: Other\n\n> x\n")
         rc, out, _ = self.run_auto(text)
@@ -966,6 +982,14 @@ class RedactTests(unittest.TestCase):
     def test_compact_header_with_timestamp_date_is_cut(self):
         for header in ("From: Jane Doe\nDate: Tue, 15 Dec 2026 09:00:00 +0000\n",
                        "De: Fulano\nData: terça-feira, 15 de dezembro de 2026 09:00\n"):
+            with self.subTest(header=header):
+                out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
+                self.assertEqual(out.strip(), "Fechado.")
+
+    def test_compact_numeric_timestamp_header_is_cut(self):
+        for header in ("From: Ana\nDate: 2026-12-20 09:00:00 +0000\n",
+                       "De: Ana\nData: 20/12/2026 09:00 -0300\n",
+                       "From: Ana\nDate: 2026-12-20T09:00:00Z\n"):
             with self.subTest(header=header):
                 out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
                 self.assertEqual(out.strip(), "Fechado.")

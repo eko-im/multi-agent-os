@@ -51,9 +51,19 @@ _MONTH_OR_DAY = (
     r"sat(?:urday)?|sun(?:day)?|seg(?:unda)?|ter(?:ça|ca)?|qua(?:rta)?|qui(?:nta)?|"
     r"sex(?:ta)?|s[aá]b(?:ado)?|dom(?:ingo)?"
 )
+# A structured numeric timestamp also counts: ISO/RFC-style date + hh:mm:ss, or date + hh:mm
+# + UTC offset/zone ("2026-12-20 09:00:00 +0000", "20/12/2026 09:00 -0300"). Scheduling prose
+# ("Date: 2026-12-20 at 09:00") has neither seconds nor a zone, so it stays weak.
+_NUMERIC_TS = (
+    r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
+    r"[T\s,]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?"
+    r"|\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))(?![\w:])"
+)
 DATE_TIMESTAMP_FIELD = re.compile(
-    r"^\s*\*?(?:data|date)\s*:\*?\s*(?=.*\b(?:19|20)\d{2}\b)(?=.*\b\d{1,2}:\d{2}\b)"
-    rf"(?=.*(?<![\wç])(?:{_MONTH_OR_DAY})(?:-feira)?\.?(?![\wç]))",
+    r"^\s*\*?(?:data|date)\s*:\*?\s*(?:"
+    r"(?=.*\b(?:19|20)\d{2}\b)(?=.*\b\d{1,2}:\d{2}\b)"
+    rf"(?=.*(?<![\wç])(?:{_MONTH_OR_DAY})(?:-feira)?\.?(?![\wç]))"
+    rf"|{_NUMERIC_TS})",
     re.IGNORECASE,
 )
 
