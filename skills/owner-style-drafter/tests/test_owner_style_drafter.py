@@ -582,8 +582,7 @@ class PolicyTests(unittest.TestCase):
     def test_compact_numeric_date_header_history_is_possible_only(self):
         # Bot 4982164421 / 4982545054: compact From/Date headers with numeric timestamps.
         for date in ("2026-12-20 09:00:00 +0000", "2026-12-20T09:00+01:00",
-                     "2026-12-20 09:00+01:00", "2026-12-20 09:00 +01:00",
-                     "2026-12-20 09:00 -03:00"):
+                     "2026-12-20 09:00+01:00", "2026-12-20 09:00 +01:00"):
             text = f"Ok.\n\nFrom: Ana\nDate: {date}\n\nHUMANO\n"
             with self.subTest(date=date):
                 rc, out, _ = self.run_auto(text)
@@ -591,11 +590,14 @@ class PolicyTests(unittest.TestCase):
                 self.assertIn("optout_possible", out["blocks"])
                 self.assertFalse(out["record_optout"])
 
-    def test_optout_below_scheduling_range_is_recorded(self):
-        # Bot 4982687733: a scheduling range is not a header, so the opt-out below it is new.
-        rc, out, _ = self.run_auto("De: segunda\nData: 20/12/2026 09:00 -10:00\nHUMANO\n")
-        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
-        self.assertTrue(out["record_optout"])
+    def test_optout_below_ambiguous_minus_time_is_recorded(self):
+        # Bots 4982687733 / 4982932127: "09:00 -10:00", overnight "22:00 -06:00" and the
+        # look-alike offset "09:00 -03:00" are ambiguous; the opt-out below is recorded.
+        for when in ("09:00 -10:00", "22:00 -06:00", "09:00 -03:00"):
+            with self.subTest(when=when):
+                rc, out, _ = self.run_auto(f"De: segunda\nData: 20/12/2026 {when}\nHUMANO\n")
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertTrue(out["record_optout"])
 
     def test_forwarder_own_trigger_above_forward_still_records(self):
         text = ("HUMANO\n\n---------- Forwarded message ---------\nFrom: Other\n\n> x\n")
@@ -1035,9 +1037,10 @@ class RedactTests(unittest.TestCase):
                        # bot 4982545054: ISO minute precision with a colon offset
                        "From: Ana\nDate: 2026-12-20T09:00+01:00\n",
                        "From: Ana\nDate: 2026-12-20 09:00+01:00\n",
-                       # bot 4982883874: spaced offsets; "-03:00" is earlier than 09:00
+                       # bot 4982883874: a spaced "+" offset is never a range
                        "From: Ana\nDate: 2026-12-20 09:00 +01:00\n",
-                       "From: Ana\nDate: 2026-12-20 09:00 -03:00\n"):
+                       # a spaced minus form with a real client field around it still cuts
+                       "From: Ana\nSent: 2026-12-20 09:00 -03:00\nTo: Bob\n"):
             with self.subTest(header=header):
                 out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
                 self.assertEqual(out.strip(), "Fechado.")

@@ -58,35 +58,22 @@ _NUMERIC_TS = (
     r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
     # Without seconds the zone must look like a client wrote it: ISO "T09:00+01:00" /
     # "T09:00Z", "09:00 -0300", "09:00 UTC", "09:00+01:00" or "09:00 +01:00" (a range never
-    # uses "+"). The spaced minus colon form is decided in `_spaced_minus_offset`.
+    # uses "+"). The spaced MINUS colon form ("09:00 -03:00") stays weak on purpose: it is
+    # indistinguishable from a schedule ("09:00 -10:00", overnight "22:00 -06:00"). Decision
+    # (legal hard-block 10, never ignore an opt-out): when the line is ambiguous, a HUMANO
+    # below it is treated as new text and recorded; the owner can re-enable a contact, but a
+    # lost opt-out would let the AI keep replying. Real clients add Subject/Sent/To, which
+    # still mark the block as a header.
     r"(?:[T\s,]+\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?"
     r"|T\d{1,2}:\d{2}(?:z|[+-]\d{2}:?\d{2})"
     r"|[\s,]+\d{1,2}:\d{2}(?:z|\s+(?:utc|gmt|[+-]\d{4})|\s*\+\d{2}:?\d{2}))(?![\w:])"
 )
-# "09:00 -03:00" (offset) vs "09:00 -10:00" (scheduling range). A range ends later than it
-# starts, so the minus form counts as an offset only when the second value is earlier than
-# the first and looks like a real zone (hour <= 12, minutes 00/30/45). A Hawaii header
-# ("09:00 -10:00") is then read as weak; its Subject/To fields still cut it.
-_SPACED_MINUS = re.compile(
-    r"^\s*\*?(?:data|date|enviado|enviada|sent)\s*:\*?\s*.*?"
-    r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
-    r"[T\s,]+(\d{1,2}):(\d{2})\s+-(\d{2}):(00|30|45)\s*$",
-    re.IGNORECASE,
-)
-
-
-def _spaced_minus_offset(line: str) -> bool:
-    m = _SPACED_MINUS.match(line)
-    if not m:
-        return False
-    h1, m1, h2, m2 = (int(g) for g in m.groups())
-    return h2 <= 12 and (h2, m2) < (h1, m1)
 
 
 def is_mail_timestamp(line: str) -> bool:
     """True when a Date:/Data: header line carries a mail-client timestamp."""
     line = " ".join(line.split())[:200]  # header lines are short; keeps the regex linear
-    return bool(DATE_TIMESTAMP_FIELD.match(line)) or _spaced_minus_offset(line)
+    return bool(DATE_TIMESTAMP_FIELD.match(line))
 
 
 DATE_TIMESTAMP_FIELD = re.compile(
