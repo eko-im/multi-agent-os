@@ -525,6 +525,23 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("optout_possible", out["blocks"])
         self.assertFalse(out["record_optout"])
 
+    # ---- bot 4981680509: a forwarded `>` thread is not the forwarder's own text ------------
+    def test_forwarded_quoted_thread_humano_is_possible_only(self):
+        text = ("Segue para contexto.\n\n---------- Forwarded message ---------\n"
+                "De: Ana <ana@example.com>\nDate: Tue, 15 Dec 2026 09:00\nSubject: x\n\n"
+                "On Mon, Dec 14, 2026 at 8:00 AM B <b@example.com> wrote:\n> pergunta\n"
+                "HUMANO\n")
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
+        self.assertFalse(out["record_optout"])
+
+    def test_forwarder_own_trigger_above_forward_still_records(self):
+        text = ("HUMANO\n\n---------- Forwarded message ---------\nFrom: Other\n\n> x\n")
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertTrue(out["record_optout"])
+
     def test_unprefixed_original_message_then_humano_is_possible_only(self):
         text = ("Ok.\n\n-----Original Message-----\nFrom: Someone\nSent: Tue\n\n"
                 "previous text\n\nHUMANO\n")
@@ -935,7 +952,10 @@ class RedactTests(unittest.TestCase):
 
     def test_date_without_timestamp_stays_weak(self):
         for text in ("From: my side, fine.\nDate: TBD 2026\nsee you",
-                     "De: 9h às 18h\nData: 20/12 às 10:00\nqualquer coisa me chama"):
+                     "De: 9h às 18h\nData: 20/12 às 10:00\nqualquer coisa me chama",
+                     # bot 4981574271: owner scheduling prose with an ISO date and a time
+                     "Te pego amanhã.\nFrom: Central Station\nDate: 2026-12-20 at 09:00\n"
+                     "Levo o café."):
             with self.subTest(text=text):
                 self.assertEqual(redact(text).strip(), text)
 

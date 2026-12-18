@@ -22,6 +22,14 @@ import unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact import OUTLOOK_FROM, _is_cut as is_reply_header, header_span  # noqa: E402
 
+# Forward markers only. "-----Original Message-----" / "Mensagem original" open a REPLY
+# (the contact may bottom-post below it), so they are not in this set.
+FORWARD_ONLY = re.compile(
+    r"^\s*(?:-{2,}\s*(?:forwarded message|mensagem encaminhada)\s*-{0,}|"
+    r"begin forwarded message:|mensagem encaminhada:?|\[?encaminhada\]?|forwarded)\s*$",
+    re.IGNORECASE,
+)
+
 POLICY_VERSION = "1"
 
 MODES = ["blocked", "draft", "assisted_send", "autonomous"]  # ordered, low to high
@@ -449,6 +457,9 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
        unprefixed text (an unrecognized nested attribution may sit between it and the
        quotes), so it stays ambiguous; only lines from the first `>` onward can be new.
     4. A segment WITHOUT `>` lines (unprefixed forward or Outlook block) is ambiguous.
+    5. Everything after a forward marker ("---------- Forwarded message", "Mensagem
+       encaminhada") is someone else's conversation, `>` lines or not, so it all stays
+       ambiguous: a forwarded "HUMANO" never records an opt-out for the forwarder.
     The ambiguous text is returned as one whitespace-collapsed string for a loose-only scan."""
     lines = text.splitlines()
     n = len(lines)
@@ -457,6 +468,9 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
     ambiguous: list[str] = []
     i = cut
     while i < n:
+        if FORWARD_ONLY.match(lines[i]):
+            ambiguous += lines[i:]
+            break
         span = header_span(lines, i)
         ambiguous += lines[i:i + span]
         j = i + span
