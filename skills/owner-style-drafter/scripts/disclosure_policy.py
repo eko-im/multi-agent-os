@@ -314,7 +314,36 @@ def _phrase(words: list[str]) -> str:
 _COURTESY_RE = "(?:" + "|".join(_phrase(_fold(c).split()) for c in _COURTESY) + ")"
 
 
-def optout_trigger_in(text: str, triggers: list[str]) -> tuple[str | None, str | None]:
+OWN_TEXT_KEYS = ("first_message", "footer", "when_asked")
+
+
+def own_disclosure_fragments(cfg) -> list[list[str]]:
+    """Folded pieces of our own disclosure texts, split at `{owner_name}`.
+
+    An Outlook top-posted reply or an HTML-to-text transport quotes our earlier message
+    without a `>` prefix, so its "... responda HUMANO." line would look like a prose mention.
+    A line that contains every piece of one of these texts is ours, not the contact's."""
+    texts = _get(cfg, "disclosure_text", default=None)
+    if not isinstance(texts, dict):
+        return []
+    out = []
+    for key in OWN_TEXT_KEYS:
+        per_lang = texts.get(key)
+        for t in (per_lang.values() if isinstance(per_lang, dict) else [per_lang]):
+            if isinstance(t, str):
+                pieces = [p.strip() for p in _fold(t).split("{owner_name}")]
+                pieces = [p for p in pieces if len(p) >= 8]
+                if pieces:
+                    out.append(pieces)
+    return out
+
+
+def _is_own_line(line: str, own: list[list[str]]) -> bool:
+    return any(all(p in line for p in pieces) for pieces in own)
+
+
+def optout_trigger_in(text: str, triggers: list[str],
+                      own: list[list[str]] | None = None) -> tuple[str | None, str | None]:
     """Return (standalone, possible) opt-out triggers found in the inbound text.
 
     Only `>`-prefixed lines are skipped. The text is NOT cut at reply headers, so a
@@ -324,8 +353,10 @@ def optout_trigger_in(text: str, triggers: list[str]) -> tuple[str | None, str |
       opt-out. Our own disclosure line ("... responda HUMANO.") is prose, never standalone.
     - possible: the trigger appears as a whole word inside prose ("quero falar com um humano",
       also "Human Resources"). This only caps the reply at draft (fail-safe); the owner
-      decides, and no opt-out is recorded."""
+      decides, and no opt-out is recorded. Lines holding our own disclosure text (`own`)
+      are ignored for this loose match only."""
     lines = [_fold(line) for line in text.splitlines() if not line.lstrip().startswith(">")]
+    prose = [line for line in lines if not _is_own_line(line, own or [])]
     possible = None
     for trig in triggers:
         words = _fold(trig).split()
@@ -338,7 +369,7 @@ def optout_trigger_in(text: str, triggers: list[str]) -> tuple[str | None, str |
             return trig, None
         if possible is None:
             loose = re.compile(rf"(?<!\w){_phrase(words)}(?!\w)")
-            if any(loose.search(line) for line in lines):
+            if any(loose.search(line) for line in prose):
                 possible = trig
     return None, possible
 
@@ -468,7 +499,8 @@ def decide(args) -> dict:
     if inbound is None and args.mode != "draft":
         cap("draft", "inbound_unverifiable", "inbound opt-out not checkable: pass "
             "--inbound-file with the new message text (an empty file means no trigger)")
-    hit, maybe = optout_trigger_in(inbound, triggers) if inbound else (None, None)
+    hit, maybe = (optout_trigger_in(inbound, triggers, own_disclosure_fragments(cfg))
+                  if inbound else (None, None))
     if hit:
         cap("draft", "optout_trigger_in_thread", f"latest inbound message contains opt-out "
             f"trigger {hit!r}: record the opt-out and reply with the acknowledgment as a draft")

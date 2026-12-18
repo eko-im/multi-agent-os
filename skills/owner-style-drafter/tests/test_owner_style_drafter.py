@@ -450,6 +450,28 @@ class PolicyTests(unittest.TestCase):
                 self.assertFalse(out["record_optout"])
                 self.assertNotIn("optout_ack", out["text_keys"])
 
+    # ---- delta 86bcd438 P3: our own unquoted disclosure is not a prose mention -------------
+    def test_outlook_top_posted_own_disclosure_stays_autonomous(self):
+        cfg = self.write("own.yaml", PERMISSIVE.format(disclosure="true") + (
+            "disclosure_text:\n  first_message:\n"
+            "    pt-BR: \"🤖 Resposta enviada pelo assistente de IA de {owner_name}, em nome "
+            "dele(a). Ele(a) revisa depois. Para falar direto, responda HUMANO.\"\n"
+            "  footer:\n    pt-BR: \"— via assistente IA de {owner_name}\"\n"))
+        text = ("Fechado!\n\n-----Original Message-----\nFrom: Bot\n\n"
+                "🤖 Resposta enviada pelo assistente de IA de Fulano, em nome dele(a). "
+                "Ele(a) revisa depois. Para falar direto, responda HUMANO.\n")
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", "--inbound-file", self.inbound(text),
+                            config=cfg)
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+        self.assertNotIn("optout_possible", out["blocks"])
+        # A real opt-out below our quoted text still wins.
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous",
+                            "--inbound-file", self.inbound(text + "\nHUMANO\n"), config=cfg)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertTrue(out["record_optout"])
+
     def test_word_containing_trigger_is_not_a_match(self):
         rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
                             "BR", "--mode", "autonomous",
