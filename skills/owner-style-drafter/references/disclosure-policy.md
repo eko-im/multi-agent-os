@@ -109,16 +109,20 @@ Matching rule (`disclosure_policy.py --inbound-file`):
    "Em ... escreveu:" including 2-3 line wraps, forward markers, "-----Original Message-----",
    Outlook From/Sent blocks). **New text** = the lines above it, minus `>` lines.
    **History** = the header and everything after it.
-2. History **with** `>` lines: **every** non-`>` line that is not a header line is the
-   contact's new text (bottom-posted or interleaved between quotes) and is added to the new
-   text. Only the `>` lines and the header lines (attribution, forward marker, Outlook
-   From/Sent/To/Cc/Date/Subject block) are excluded. Reading only the tail after the last
-   `>` line would miss an interleaved "HUMANO" (fail-open).
-3. History **without** `>` lines (an unprefixed forward or Outlook block) is **ambiguous**:
-   it may be our own earlier message or someone else's text. It is joined with whitespace
-   collapsed, our own disclosure fragments are blanked (also whitespace-collapsed, so a copy
-   wrapped at 72 characters matches), and only a loose search runs. A hit gives `possible`,
-   never a recorded opt-out.
+2. The history is cut into **segments**, one per header (`redact.header_span`): each header
+   starts a segment that runs until the next header.
+   - **Header lines** (attribution, forward marker, Outlook From/Sent/To/Cc/Date/Subject
+     block) always go to the ambiguous text. They are never dropped and never recorded, so
+     "To: HUMANO" or a trigger swallowed by a wrapped attribution still gives `possible`.
+   - A segment **with** `>` lines: its non-`>` lines are the contact's new text
+     (bottom-posted or interleaved between quotes). Reading only the tail after the last
+     `>` line would miss an interleaved "HUMANO" (fail-open).
+   - A segment **without** `>` lines (an unprefixed forward or Outlook block, even when
+     Gmail `>` history follows further down) is **ambiguous**: it may be our own earlier
+     message or someone else's text.
+3. The ambiguous text is joined with whitespace collapsed, our own disclosure fragments are
+   blanked (also whitespace-collapsed, so a copy wrapped at any width matches), and only a
+   loose search runs. A hit gives `possible`, never a recorded opt-out.
 4. On the new text (case and accents ignored, any spacing between words):
    - **Standalone** (records the opt-out, block `optout_trigger_in_thread`,
      `record_optout: true`): the trigger stands alone on a line, optionally wrapped in

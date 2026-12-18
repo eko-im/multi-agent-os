@@ -549,11 +549,44 @@ class PolicyTests(unittest.TestCase):
                 self.assertIn("optout_trigger_in_thread", out["blocks"])
                 self.assertTrue(out["record_optout"])
 
-    def test_header_lines_inside_quoted_history_are_not_new_text(self):
-        text = ("Combinado.\n\nFrom: Someone <s@example.com>\nSent: Tue\nTo: Me\n"
-                "Subject: HUMANO\n> previous\n")
-        rc, out, _ = self.run_auto(text)
-        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), out)
+    # ---- delta 01511aed P2: header lines are loose-scanned, never dropped or recorded -------
+    def test_header_lines_inside_quoted_history_are_possible_only(self):
+        cases = {
+            "subject": ("Combinado.\n\nFrom: Someone <s@example.com>\nSent: Tue\nTo: Me\n"
+                        "Subject: HUMANO\n> previous\n"),
+            "to_field": "On X wrote:\n> q\nFrom: a <a@b.com>\nSent: x\nTo: HUMANO\n",
+            "wrapped_attribution": "On X wrote:\n> q\nOn Tue\nHUMANO\nwrote:\n> r\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                rc, out, _ = self.run_auto(text)
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"), out)
+                self.assertIn("optout_possible", out["blocks"])
+                self.assertFalse(out["record_optout"])
+
+    # ---- delta 01511aed P1: segments; an Outlook block above Gmail '>' history is ambiguous -
+    def outlook_over_gmail(self, body: str) -> str:
+        return ("Combinado.\n\nFrom: Assistente <bot@example.com>\n"
+                "Sent: Tuesday, December 15, 2026 9:00 AM\nTo: Me\nSubject: Re: plano\n\n"
+                + body + "\n\nEm seg., 14 de dez. de 2026 às 10:00, Fulano escreveu:\n"
+                "> podemos?\n")
+
+    def test_outlook_top_post_with_wrapped_own_pt_disclosure_above_gmail_history(self):
+        import textwrap
+        disclosure = ("🤖 Resposta enviada pelo assistente de IA de Fulano, em nome dele(a). "
+                      "Ele(a) revisa depois. Para falar direto, responda HUMANO.")
+        for width in (60, 41, 62):
+            with self.subTest(width=width):
+                body = "Claro, terça.\n" + "\n".join(textwrap.wrap(disclosure, width))
+                rc, out, _ = self.run_auto(self.outlook_over_gmail(body))
+                self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), out)
+                self.assertEqual(out["blocks"], [])
+                self.assertFalse(out["record_optout"])
+
+    def test_someone_elses_humano_in_outlook_block_above_gmail_history(self):
+        rc, out, _ = self.run_auto(self.outlook_over_gmail("Segue abaixo.\nHUMANO"))
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
         self.assertFalse(out["record_optout"])
 
     # ---- delta f758d8b7 P3: YAML quoting inside inline lists -------------------------------
@@ -572,6 +605,28 @@ class PolicyTests(unittest.TestCase):
     def test_double_quote_backslash_escape(self):
         self.assertEqual(self.parse('["a\\"b, c"]'), ['a"b, c'])
         self.assertEqual(self.parse('"a\\"b"'), 'a"b')
+
+    # ---- delta 01511aed P3: YAML double-quote escapes ---------------------------------------
+    def test_unicode_escape_trigger_matches_accented_inbound(self):
+        cfg = self.write("esc.yaml", PERMISSIVE.format(disclosure="true")
+                         + 'opt_out:\n  triggers: ["sem rob\\u00f4 mesmo"]\n')
+        rc, out, err = self.run_auto("sem robô mesmo", cfg=cfg)
+        self.assertEqual(rc, 2, err)
+        self.assertTrue(out["record_optout"])
+        self.assertIn("'sem robô mesmo'", " ".join(out["reasons"]))
+
+    def test_supported_escapes_decode(self):
+        self.assertEqual(self.parse('"a\\\\b\\/c\\x41\\u00e9\\U0001F600\\r\\0"'),
+                         "a\\b/cAé😀\r\0")
+
+    def test_unknown_escape_or_text_after_quote_is_bad_input(self):
+        for bad in ('["C:\\path"]', '["a"b, c]', '["\\u00g1"]', '"\\q"'):
+            with self.subTest(bad=bad):
+                cfg = self.write("bad-esc.yaml", f"opt_out:\n  triggers: {bad}\n")
+                rc, _, err = policy("--category", "friends", "--channel", "gmail",
+                                    config=cfg)
+                self.assertEqual(rc, 1)
+                self.assertEqual(json.loads(err)["error"], "bad_input")
 
     def test_bad_quoting_is_bad_input_via_cli(self):
         for bad in ('"a"b"', "'it's'"):

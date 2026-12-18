@@ -160,6 +160,11 @@ def _scalar(raw: str):
     return s
 
 
+# YAML double-quote escapes we accept; anything else is a bad_input error, never dropped.
+_SIMPLE_ESCAPES = {"\\": "\\", '"': '"', "/": "/", "n": "\n", "t": "\t", "r": "\r", "0": "\0"}
+_HEX_ESCAPES = {"x": 2, "u": 4, "U": 8}
+
+
 def _unquote(s: str) -> str:
     """YAML quoting rules: in '...', '' is a literal quote; in "...", backslash escapes."""
     body = s[1:-1]
@@ -174,8 +179,19 @@ def _unquote(s: str) -> str:
             if i + 1 >= len(body):
                 raise InputError(f"dangling backslash in {s[:40]!r}")
             nxt = body[i + 1]
-            out.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
-            i += 2
+            if nxt in _SIMPLE_ESCAPES:
+                out.append(_SIMPLE_ESCAPES[nxt])
+                i += 2
+                continue
+            width = _HEX_ESCAPES.get(nxt)
+            digits = body[i + 2:i + 2 + width] if width else ""
+            if not width or len(digits) != width or not re.fullmatch(r"[0-9A-Fa-f]+", digits):
+                raise InputError(f"unsupported escape \\{nxt} in {s[:40]!r}")
+            try:
+                out.append(chr(int(digits, 16)))
+            except ValueError as exc:
+                raise InputError(f"invalid code point \\{nxt}{digits} in {s[:40]!r}") from exc
+            i += 2 + width
             continue
         if ch == '"':
             raise InputError(f"unescaped quote in {s[:40]!r}")
@@ -189,7 +205,7 @@ def _split_inline(inner: str, whole: str) -> list[str]:
 
     A quote opens only at the start of an item (`[HUMANO, don't reply]` is 2 plain items).
     Inside '...', '' is an escaped quote; inside "...", backslash escapes the next char."""
-    parts, buf, quote, i = [], [], None, 0
+    parts, buf, quote, closed, i = [], [], None, False, 0
     while i < len(inner):
         ch = inner[i]
         if quote == "'":
@@ -199,20 +215,22 @@ def _split_inline(inner: str, whole: str) -> list[str]:
                     buf.append("'")
                     i += 1
                 else:
-                    quote = None
+                    quote, closed = None, True
         elif quote == '"':
             buf.append(ch)
             if ch == "\\" and i + 1 < len(inner):
                 buf.append(inner[i + 1])
                 i += 1
             elif ch == '"':
-                quote = None
+                quote, closed = None, True
+        elif ch == ",":
+            parts.append("".join(buf))
+            buf, closed = [], False
+        elif closed and not ch.isspace():
+            raise InputError(f"text after a closing quote in inline list {whole[:40]!r}")
         elif ch in "\"'" and not "".join(buf).strip():
             quote = ch
             buf.append(ch)
-        elif ch == ",":
-            parts.append("".join(buf))
-            buf = []
         else:
             buf.append(ch)
         i += 1
@@ -422,26 +440,32 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
     1. Cut at the first reply/forward header (`redact._is_cut`: "On ... wrote:",
        "Em ... escreveu:" incl. 2-3 line wraps, forward markers, "-----Original Message-----",
        Outlook From/Sent blocks). `new` = lines above it, minus `>` lines.
-    2. History with `>` lines: EVERY non-`>` line that is not a header line is the contact's
-       new text (bottom-posted or interleaved between quotes) and joins `new`. Only the `>`
-       lines and the header lines are excluded. Failing open here would miss an opt-out.
-    3. History without `>` lines (unprefixed forward or Outlook block) is ambiguous: it is
-       returned as one whitespace-collapsed string for a loose-only scan."""
+    2. The history is cut into SEGMENTS, one per header (each header starts a segment and
+       runs until the next header). Header lines always go to the ambiguous string, never
+       dropped and never recorded.
+    3. A segment WITH `>` lines: its non-`>`, non-header lines are the contact's new text
+       (bottom-posted or interleaved between quotes) and join `new`.
+    4. A segment WITHOUT `>` lines (unprefixed forward or Outlook block) is ambiguous.
+    The ambiguous text is returned as one whitespace-collapsed string for a loose-only scan."""
     lines = text.splitlines()
-    cut = next((i for i in range(len(lines)) if is_reply_header(lines, i)), len(lines))
+    n = len(lines)
+    cut = next((i for i in range(n) if is_reply_header(lines, i)), n)
     new = [ln for ln in lines[:cut] if not ln.lstrip().startswith(">")]
-    if any(lines[i].lstrip().startswith(">") for i in range(cut, len(lines))):
-        i = cut
-        while i < len(lines):
-            span = header_span(lines, i)
-            if span:
-                i += span
-                continue
-            if not lines[i].lstrip().startswith(">"):
-                new.append(lines[i])
-            i += 1
-        return new, None
-    hist = _squash(" ".join(lines[cut:]))
+    ambiguous: list[str] = []
+    i = cut
+    while i < n:
+        span = header_span(lines, i)
+        ambiguous += lines[i:i + span]
+        j = i + span
+        while j < n and not header_span(lines, j):
+            j += 1
+        body = lines[i + span:j]
+        if any(ln.lstrip().startswith(">") for ln in body):
+            new += [ln for ln in body if not ln.lstrip().startswith(">")]
+        else:
+            ambiguous += body
+        i = j
+    hist = _squash(" ".join(ambiguous))
     return new, (hist or None)
 
 
