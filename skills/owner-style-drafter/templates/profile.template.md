@@ -24,13 +24,13 @@ Category and global profiles list the contact HMACs each pooled field counted, s
 | Field | Value | contacts (HMAC, category/global only) |
 |---|---|---|
 | length_words (median / p90) | {n} / {n} | {hmac, ...} |
-| openings (top 3, share) | {"oi" 40%, none 35%, ...} |
-| signoffs (top 3, share) | {"abs" 30%, none 60%, ...} |
-| emoji_rate / position / set | {0.4} / {end} / {😊 🙏} |
-| punctuation | {exclamation 0.2/msg; ellipsis rare; lowercase starts} |
-| language | {pt-BR 90%, en 10%} |
-| formality (1-5) and cue | {2: "você", contractions} |
-| phrases (≤10, redacted) | {"bora", "fechado", ...} |
+| openings (top 3, share) | {"oi" 40%, none 35%, ...} | {hmac, ...} |
+| signoffs (top 3, share) | {"abs" 30%, none 60%, ...} | {hmac, ...} |
+| emoji_rate / position / set | {0.4} / {end} / {😊 🙏} | {hmac, ...} |
+| punctuation | {exclamation 0.2/msg; ellipsis rare; lowercase starts} | {hmac, ...} |
+| language | {pt-BR 90%, en 10%} | {hmac, ...} |
+| formality (1-5) and cue | {2: "você", contractions} | {hmac, ...} |
+| phrases (≤10, redacted) | {"bora", "fechado", ...} | {hmac, ...} |
 
 ## Exemplars (≤5, ≤280 chars each, redacted, owner-approved)
 
