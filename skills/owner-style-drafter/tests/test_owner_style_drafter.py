@@ -435,15 +435,60 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
         self.assertFalse(out["record_optout"])
 
-    def test_trigger_inside_prose_does_not_count(self):
-        for text in ("Please forward to Human Resources", "vou falar com o humano amanhã",
-                     "the human touch matters"):
+    # ---- delta b35a3c98 finding 2: a trigger word inside prose caps at draft ---------------
+    def test_trigger_inside_prose_is_possible_optout(self):
+        # Fail-safe by design: prose mentioning a trigger word (even "Human Resources") is
+        # drafted for the owner, but no opt-out is recorded.
+        for text in ("quero falar com um humano", "Please forward to Human Resources",
+                     "vou falar com o humano amanhã"):
             with self.subTest(text=text):
                 rc, out, _ = policy("--category", "friends", "--channel", "gmail",
                                     "--jurisdiction", "BR", "--mode", "autonomous",
                                     "--inbound-file", self.inbound(text), config=self.cfg())
-                self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertIn("optout_possible", out["blocks"])
                 self.assertFalse(out["record_optout"])
+                self.assertNotIn("optout_ack", out["text_keys"])
+
+    def test_word_containing_trigger_is_not_a_match(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous",
+                            "--inbound-file", self.inbound("humanidade e humanos, bom dia"),
+                            config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+        self.assertNotIn("optout_possible", out["blocks"])
+
+    # ---- delta b35a3c98 finding 1: bottom-posted trigger below a reply header counts -------
+    def test_bottom_posted_trigger_below_reply_header_counts(self):
+        disclosure_en = "> 🤖 This reply was sent by an AI assistant. To reach them, reply HUMAN.\n"
+        disclosure_pt = "> 🤖 Resposta enviada pelo assistente de IA. Para falar direto, responda HUMANO.\n"
+        cases = {
+            "en": ("On Tue, Mar 3, 2026 at 9:00 AM Someone wrote:\n" + disclosure_en
+                   + "\nHUMANO\n"),
+            "pt": ("Em qui., 3 de mar. de 2026 às 10:00, Fulano escreveu:\n" + disclosure_pt
+                   + "\nSTOP IA\n"),
+            "outlook": ("-----Original Message-----\nFrom: Someone\nSent: Tue\n"
+                        + disclosure_en + "\nHUMANO\n"),
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                rc, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                    "--jurisdiction", "BR", "--mode", "autonomous",
+                                    "--inbound-file", self.inbound(text), config=self.cfg())
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertIn("optout_trigger_in_thread", out["blocks"])
+                self.assertTrue(out["record_optout"])
+
+    def test_quoted_only_disclosure_without_new_trigger_is_no_optout(self):
+        text = ("Perfeito, obrigado!\n\nOn Tue, Mar 3, 2026 at 9:00 AM Someone wrote:\n"
+                "> 🤖 This reply was sent by an AI assistant. To reach them, reply HUMAN.\n"
+                "> Resposta enviada pelo assistente de IA. Para falar direto, responda HUMANO.\n")
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", "--inbound-file", self.inbound(text),
+                            config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+        self.assertFalse(out["record_optout"])
+        self.assertNotIn("optout_possible", out["blocks"])
 
     def test_standalone_trigger_with_courtesy_counts(self):
         for text in ("HUMANO, por favor", "stop ia por favor", "Oi\n\nHUMAN please\n"):

@@ -19,9 +19,6 @@ import re
 import sys
 import unicodedata
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from redact import strip_quotes  # noqa: E402  (sibling script, stdlib only)
-
 POLICY_VERSION = "1"
 
 MODES = ["blocked", "draft", "assisted_send", "autonomous"]  # ordered, low to high
@@ -317,28 +314,33 @@ def _phrase(words: list[str]) -> str:
 _COURTESY_RE = "(?:" + "|".join(_phrase(_fold(c).split()) for c in _COURTESY) + ")"
 
 
-def optout_trigger_in(text: str, triggers: list[str]) -> str | None:
-    """Return the trigger the NEW message text uses as an opt-out, else None.
+def optout_trigger_in(text: str, triggers: list[str]) -> tuple[str | None, str | None]:
+    """Return (standalone, possible) opt-out triggers found in the inbound text.
 
-    Quoted history is removed first (`redact.strip_quotes`), because every autonomous message
-    quotes our own disclosure ("responda HUMANO"). A trigger then counts only when it stands
-    alone on a line, optionally wrapped in punctuation and courtesy words: "HUMANO",
-    "HUMANO, por favor", "stop ia por favor", "please, STOP AI". A trigger inside prose
-    ("Human Resources", "falar com humano amanhã") does not count; the agent hands such
-    messages to the owner (SKILL.md draft step 3). This is the stricter of the two candidate
-    rules: a free word-boundary match also fired on ordinary prose."""
-    new_text = strip_quotes(text)
-    lines = [_fold(line) for line in new_text.splitlines()]
+    Only `>`-prefixed lines are skipped. The text is NOT cut at reply headers, so a
+    bottom-posted "HUMANO" below "On ... wrote:" or "-----Original Message-----" still counts.
+    - standalone: the trigger stands alone on a line, optionally wrapped in punctuation and
+      courtesy words ("HUMANO", "HUMANO, por favor", "stop ia por favor"). This records the
+      opt-out. Our own disclosure line ("... responda HUMANO.") is prose, never standalone.
+    - possible: the trigger appears as a whole word inside prose ("quero falar com um humano",
+      also "Human Resources"). This only caps the reply at draft (fail-safe); the owner
+      decides, and no opt-out is recorded."""
+    lines = [_fold(line) for line in text.splitlines() if not line.lstrip().startswith(">")]
+    possible = None
     for trig in triggers:
         words = _fold(trig).split()
         if not words:
             continue
-        pattern = re.compile(
+        standalone = re.compile(
             rf"^\W*(?:{_COURTESY_RE}\W+)*{_phrase(words)}(?:\W+{_COURTESY_RE})*\W*$"
         )
-        if any(pattern.match(line) for line in lines):
-            return trig
-    return None
+        if any(standalone.match(line) for line in lines):
+            return trig, None
+        if possible is None:
+            loose = re.compile(rf"(?<!\w){_phrase(words)}(?!\w)")
+            if any(loose.search(line) for line in lines):
+                possible = trig
+    return None, possible
 
 
 def mode_min(a: str, b: str) -> str:
@@ -466,10 +468,13 @@ def decide(args) -> dict:
     if inbound is None and args.mode != "draft":
         cap("draft", "inbound_unverifiable", "inbound opt-out not checkable: pass "
             "--inbound-file with the new message text (an empty file means no trigger)")
-    hit = optout_trigger_in(inbound, triggers) if inbound else None
+    hit, maybe = optout_trigger_in(inbound, triggers) if inbound else (None, None)
     if hit:
         cap("draft", "optout_trigger_in_thread", f"latest inbound message contains opt-out "
             f"trigger {hit!r}: record the opt-out and reply with the acknowledgment as a draft")
+    elif maybe:
+        cap("draft", "optout_possible", f"inbound prose mentions {maybe!r}: may be a request "
+            "for a person; draft only and let the owner decide (no opt-out recorded)")
 
     # 4. Category hard limits.
     if args.category in DRAFT_ONLY_CATEGORIES:
@@ -539,8 +544,8 @@ def main(argv=None) -> int:
     p.add_argument("--config")
     p.add_argument("--optout")
     p.add_argument("--inbound-file", dest="inbound_file",
-                   help="file holding the new text of the latest inbound message (quoted "
-                        "history is stripped before checking for opt-out triggers)")
+                   help="file holding the latest inbound message ('>'-quoted lines are "
+                        "skipped when checking for opt-out triggers)")
     p.add_argument("--purpose", choices=["reply", "style_source"], default="reply")
     try:
         args = p.parse_args(argv)

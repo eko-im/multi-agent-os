@@ -105,16 +105,19 @@ is allowed), owner notified. Lasts until the owner re-enables it; the record out
 retention.
 
 Matching rule (`disclosure_policy.py --inbound-file`):
-- Only the new message text counts. Quoted history is stripped first with
-  `redact.strip_quotes`, because every autonomous message quotes our own disclosure
-  ("responda HUMANO").
+- `>`-quoted lines are skipped. The text is **not** cut at reply headers ("On ... wrote:",
+  "Em ... escreveu:", "-----Original Message-----"), so a trigger bottom-posted below the
+  quoted history still counts.
 - Case and accents are ignored; any spacing between words is accepted.
-- A trigger counts only when it stands alone on a line, optionally wrapped in punctuation
-  and courtesy words ("HUMANO, por favor", "stop ia por favor", "please, STOP AI"). A trigger
-  inside prose ("Human Resources", "falar com o humano amanhã") does not count. This is the
-  stricter of the two candidate rules: a free word-boundary match also fired on ordinary
-  prose. Prose that reads like a request for a person goes to the owner as a draft (SKILL.md
-  `draft` step 3).
+- **Standalone** (records the opt-out, block `optout_trigger_in_thread`,
+  `record_optout: true`): the trigger stands alone on a line, optionally wrapped in
+  punctuation and courtesy words ("HUMANO", "HUMANO, por favor", "stop ia por favor",
+  "please, STOP AI"). Our own disclosure line ("... responda HUMANO.") is prose, so an
+  unquoted copy of it is never standalone.
+- **Possible** (caps at draft, block `optout_possible`, `record_optout: false`): the trigger
+  appears as a whole word inside prose ("quero falar com um humano"). This is fail-safe and
+  accepted: ordinary prose such as "Human Resources" is also drafted for the owner, who
+  decides. Words that merely contain a trigger ("humanidade", "humanos") do not match.
 - Above `draft`, a missing `--inbound-file` caps the reply at draft (`inbound_unverifiable`).
   An empty file means the new message has no trigger.
 
