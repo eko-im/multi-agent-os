@@ -15,6 +15,7 @@
 |---|---|
 | length_words (median / p90) | {n} / {n} |
 | openings / signoffs / emoji / punctuation / language / formality | {values} |
+| contacts (HMAC, category/global only; erase deletes a block without this row) | {hmac, ...} |
 
 ## Pooled (what the drafter reads; `stale: relearn` when a source block was deleted)
 
@@ -46,6 +47,6 @@ Category and global profiles list the contact HMACs each pooled field counted, s
 
 ## Provenance
 
-| source | learned_at | messages | words | range | held-out threads | redact.py |
-|---|---|---|---|---|---|---|
-| {channel} | {iso_date} | {n} | {n} | {from}..{to} | {n} | {version} |
+| source | learned_at | messages | words | range | held-out threads | redact.py | contacts (HMAC, category/global only) |
+|---|---|---|---|---|---|---|---|
+| {channel} | {iso_date} | {n} | {n} | {from}..{to} | {n} | {version} | {hmac, ...} |

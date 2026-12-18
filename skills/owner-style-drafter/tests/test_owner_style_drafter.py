@@ -1004,6 +1004,16 @@ class RedactTests(unittest.TestCase):
                 out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
                 self.assertEqual(out.strip(), "Fechado.")
 
+    def test_whitespace_padded_date_header_is_still_cut(self):
+        out = redact("Fechado.\n\nFrom: Ana\n*Date:* " + " " * 180
+                     + "Tue, 15 Dec 2026 09:00:00 +0000\n\nsegredo de terceiro\n")
+        self.assertEqual(out.strip(), "Fechado.")
+
+    def test_end_of_line_range_with_offset_hour_is_strong_by_design(self):
+        # Ambiguous with "-10:00" offset: treated as a header, which only drafts (fail-safe).
+        out = redact("Ok.\nFrom: a sala\nData: 20/12/2026 09:00 -10:00\nsegredo\n")
+        self.assertEqual(out.strip(), "Ok.")
+
     def test_padded_date_line_is_fast(self):
         text = "Ok.\nFrom: Ana\nDate: " + " " * 500_000 + "\nx\n"
         start = time.monotonic()

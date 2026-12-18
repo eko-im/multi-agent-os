@@ -58,7 +58,9 @@ _NUMERIC_TS = (
     r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
     # Without seconds the zone must look like a client wrote it: ISO "T09:00+01:00" /
     # "T09:00Z", "09:00 -0300", "09:00 UTC", "09:00+01:00", or a colon offset that ends the
-    # line ("09:00 -03:00"). "09:00-10:00" and "14:00 -15:30 slot" are time ranges in prose.
+    # line ("09:00 -03:00"). "09:00-10:00" and "14:00 -15:30 slot" stay weak. A range that
+    # ends the line with a valid offset hour ("09:00 -10:00") cannot be told apart and is
+    # read as strong on purpose: that only drafts the reply (fail-safe), never leaks text.
     r"(?:[T\s,]+\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?"
     r"|T\d{1,2}:\d{2}(?:z|[+-]\d{2}:?\d{2})"
     r"|[\s,]+\d{1,2}:\d{2}(?:z|\s+(?:utc|gmt|[+-]\d{4})|\+\d{2}:?\d{2}"
@@ -140,7 +142,8 @@ def _is_cut(lines: list[str], i: int) -> bool:
         fields = sum(bool(OUTLOOK_FIELD.match(n)) for n in window)
         # Header field lines are short; cap what the lookahead-heavy timestamp regex sees so a
         # padded line cannot make it quadratic.
-        strong = any(OUTLOOK_STRONG_FIELD.match(n) or DATE_TIMESTAMP_FIELD.match(n[:200])
+        strong = any(OUTLOOK_STRONG_FIELD.match(n)
+                     or DATE_TIMESTAMP_FIELD.match(" ".join(n.split())[:200])
                      for n in window)
         return fields >= 2 or strong or (fields >= 1 and "@" in line)
     return False
