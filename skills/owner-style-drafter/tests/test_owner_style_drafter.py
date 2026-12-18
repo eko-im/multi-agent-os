@@ -398,6 +398,20 @@ class RedactTests(unittest.TestCase):
         text = "From: me, with love\nsee you soon"
         self.assertEqual(redact(text).strip(), text)
 
+    # ---- delta review: three-line attribution, owner prose shaped like headers ------------
+    def test_strips_three_line_gmail_attribution(self):
+        text = ("Combinado, até lá.\n\n"
+                "Em qui., 3 de mar. de 2026\n"
+                "às 10:00, Fulano <\n"
+                "fulano@example.com> escreveu:\n\nsegredo de terceiro\n")
+        out = redact(text)
+        self.assertEqual(out.strip(), "Combinado, até lá.")
+        self.assertNotIn("segredo", out)
+
+    def test_owner_prose_with_from_to_is_kept(self):
+        text = "From: the beginning I said it\nTo: be honest this is mine\nsee you"
+        self.assertEqual(redact(text).strip(), text)
+
     # ---- review finding 7: bounded e-mail regex, spaced CPF, split phone -------------------
     def test_100kb_input_redacts_under_one_second(self):
         blob = ("a" * 100_000) + "\n" + ("x1." * 33_000)

@@ -48,12 +48,15 @@ def _is_cut(lines: list[str], i: int) -> bool:
     line = lines[i]
     if QUOTE_HEADER.match(line) or FORWARD_HEADER.match(line):
         return True
-    nxt = lines[i + 1] if i + 1 < len(lines) else ""
-    # Gmail wraps long attributions: the name and "<" end one line, the address and "> escreveu:" start the next.
-    if nxt and QUOTE_HEADER.match(line.rstrip() + " " + nxt.strip()):
-        return True
+    # Gmail wraps long attributions over two or three lines (date, name + "<", address + "> escreveu:").
+    for k in (2, 3):
+        if i + k <= len(lines) and QUOTE_HEADER.match(" ".join(s.strip() for s in lines[i:i + k])):
+            return True
     if OUTLOOK_FROM.match(line):
-        return any(OUTLOOK_FIELD.match(n) for n in lines[i + 1:i + 4])
+        # A real header carries an address on the From line or at least two more header fields;
+        # owner prose such as "From: the start..." / "To: be honest..." must not cut the sample.
+        fields = sum(bool(OUTLOOK_FIELD.match(n)) for n in lines[i + 1:i + 4])
+        return fields >= 2 or (fields >= 1 and "@" in line)
     return False
 
 
