@@ -39,9 +39,19 @@ opaque id from `contacts.yaml` (for example `c-0007`), never a phone number, e-m
 Gmail-derived data is kept at most `retention.gmail_days` days (default 30, a precaution
 under Google's Limited Use policy). In `draft`, the agent skips every exemplar and measured
 field whose Gmail source row has a `learned_at` older than that, falls back to the next
-profile level, and asks the owner to run `learn --channel gmail` again. `learn` (step 2) and
-`status` delete the expired Gmail rows and rebuild the affected features; that deletion is the
-only write `status` makes.
+profile level, and asks the owner to run `learn --channel gmail` again.
+
+`learn` (step 2) and `status` delete the expired Gmail **per-source feature block** and its
+exemplars, then mark every pooled field that depended on it `stale: relearn`. They never
+recompute pooled medians from stored counts (a median cannot be un-pooled); the next `learn`
+re-measures from data. That deletion and marking is the only write `status` makes.
+
+## Per-source feature blocks
+
+Each profile keeps one **Measured** block per source channel (with `learned_at`), plus a
+**Pooled** block the drafter reads. A pooled field lists the sources it came from; when one
+of them expires it becomes `stale: relearn` and the drafter falls back to the next level
+for that field.
 
 ## Invariants
 

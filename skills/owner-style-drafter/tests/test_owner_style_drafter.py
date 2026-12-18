@@ -472,12 +472,99 @@ class PolicyTests(unittest.TestCase):
                             "--inbound-file", self.inbound(same_line), config=cfg)
         self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
         self.assertIn("optout_possible", out["blocks"])
-        # A real opt-out below our quoted text still wins.
+        # HUMANO after an unprefixed Outlook block is ambiguous history (it may be someone
+        # else's text): draft + optout_possible, never a recorded opt-out.
         rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
                             "BR", "--mode", "autonomous",
                             "--inbound-file", self.inbound(text + "\nHUMANO\n"), config=cfg)
         self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
+        self.assertFalse(out["record_optout"])
+
+    # ---- round 3 A: split at the first reply header; ambiguous history is loose-only -------
+    OWN_CFG = (
+        "disclosure_text:\n  first_message:\n"
+        "    en: \"🤖 This reply was sent by {owner_name}'s AI assistant on their behalf; they "
+        "review it later. To reach them directly, reply HUMAN.\"\n"
+        "    pt-BR: \"🤖 Resposta enviada pelo assistente de IA de {owner_name}, em nome "
+        "dele(a). Ele(a) revisa depois. Para falar direto, responda HUMANO.\"\n")
+
+    def own_cfg(self) -> str:
+        return self.write("own3.yaml", PERMISSIVE.format(disclosure="true") + self.OWN_CFG)
+
+    def run_auto(self, text: str, cfg: str | None = None):
+        return policy("--category", "friends", "--channel", "gmail", "--jurisdiction", "BR",
+                      "--mode", "autonomous", "--inbound-file", self.inbound(text),
+                      config=cfg or self.own_cfg())
+
+    def test_outlook_top_posted_reply_with_wrapped_own_disclosure_stays_autonomous(self):
+        disclosure = ("🤖 This reply was sent by Fulano's AI assistant on their behalf; they "
+                      "review it later. To reach them directly, reply HUMAN.")
+        import textwrap
+        for body in (disclosure, "\n".join(textwrap.wrap(disclosure, 72))):
+            with self.subTest(wrapped="\n" in body):
+                text = ("Sounds good, Tuesday works.\n\nFrom: Assistant <bot@example.com>\n"
+                        "Sent: Tuesday, December 15, 2026 9:00 AM\nTo: Me\n"
+                        "Subject: Re: plan\n\n" + body + "\n")
+                rc, out, _ = self.run_auto(text)
+                self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), out)
+                self.assertFalse(out["record_optout"])
+
+    def test_inline_quoted_disclosure_plus_affirmation_is_draft(self):
+        text = "You wrote: 'To reach them directly, reply HUMAN.' Yes please\n"
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
+        self.assertFalse(out["record_optout"])
+
+    def test_unprefixed_forward_with_someone_elses_standalone_trigger_is_draft(self):
+        text = ("FYI, see below.\n\n---------- Forwarded message ---------\nFrom: Other\n\n"
+                "HUMANO\n")
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
+        self.assertFalse(out["record_optout"])
+
+    def test_unprefixed_original_message_then_humano_is_possible_only(self):
+        text = ("Ok.\n\n-----Original Message-----\nFrom: Someone\nSent: Tue\n\n"
+                "previous text\n\nHUMANO\n")
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
+        self.assertFalse(out["record_optout"])
+
+    # ---- round 3 B: more courtesy words ----------------------------------------------------
+    def test_courtesy_por_gentileza_and_valeu(self):
+        for text in ("HUMANO, por gentileza", "HUMANO valeu", "STOP AI, thank you"):
+            with self.subTest(text=text):
+                rc, out, _ = self.run_auto(text, cfg=self.cfg())
+                self.assertEqual(rc, 2)
+                self.assertTrue(out["record_optout"])
+
+    # ---- round 3 C: inline lists split only on commas outside quotes -----------------------
+    def test_quoted_comma_inside_inline_list_item(self):
+        cfg = self.write("qc3.yaml", PERMISSIVE.format(disclosure="true")
+                         + 'opt_out:\n  triggers: ["STOP, AI", "chega",]\n')
+        rc, out, err = self.run_auto("STOP, AI", cfg=cfg)
+        self.assertEqual(rc, 2, err)
         self.assertTrue(out["record_optout"])
+        self.assertIn("'STOP, AI'", " ".join(out["reasons"]))
+
+    def test_unterminated_quote_in_inline_list_is_bad_input(self):
+        cfg = self.write("uq.yaml", 'opt_out:\n  triggers: ["STOP, AI]\n')
+        rc, _, err = policy("--category", "friends", "--channel", "gmail", config=cfg)
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(err)["error"], "bad_input")
+
+    # ---- round 3 D: when_asked is conditional, never a default text key --------------------
+    def test_when_asked_is_conditional_only(self):
+        for mode, cfg in (("draft", None), ("assisted_send", self.cfg()),
+                          ("autonomous", self.cfg())):
+            with self.subTest(mode=mode):
+                _, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                   "--jurisdiction", "BR", "--mode", mode, config=cfg)
+                self.assertNotIn("when_asked", out["text_keys"])
+                self.assertEqual(out["conditional_text_keys"], ["when_asked"])
 
     def test_word_containing_trigger_is_not_a_match(self):
         rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
@@ -699,6 +786,20 @@ class RedactTests(unittest.TestCase):
     def test_schedule_prose_with_data_date_is_kept(self):
         for text in ("De: 9h às 18h\nData: 20/12\nqualquer coisa me chama",
                      "From: my side, fine.\nDate: TBD\nsee you"):
+            with self.subTest(text=text):
+                self.assertEqual(redact(text).strip(), text)
+
+    # ---- round 3 F: a Date:/Data: with a mail timestamp corroborates alone -----------------
+    def test_compact_header_with_timestamp_date_is_cut(self):
+        for header in ("From: Jane Doe\nDate: Tue, 15 Dec 2026 09:00:00 +0000\n",
+                       "De: Fulano\nData: terça-feira, 15 de dezembro de 2026 09:00\n"):
+            with self.subTest(header=header):
+                out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
+                self.assertEqual(out.strip(), "Fechado.")
+
+    def test_date_without_timestamp_stays_weak(self):
+        for text in ("From: my side, fine.\nDate: TBD 2026\nsee you",
+                     "De: 9h às 18h\nData: 20/12 às 10:00\nqualquer coisa me chama"):
             with self.subTest(text=text):
                 self.assertEqual(redact(text).strip(), text)
 

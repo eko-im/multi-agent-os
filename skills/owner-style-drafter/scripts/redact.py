@@ -36,6 +36,12 @@ OUTLOOK_FIELD = re.compile(
 OUTLOOK_STRONG_FIELD = re.compile(
     r"^\s*\*?(?:enviado|enviada|sent|subject|assunto)\s*:", re.IGNORECASE
 )
+# `Date:`/`Data:` is strong only when its value looks like a mail timestamp: a 4-digit year
+# and an hh:mm time ("Tue, 15 Dec 2026 09:00:00 +0000"). "Data: 20/12" and "Date: TBD" stay weak.
+DATE_TIMESTAMP_FIELD = re.compile(
+    r"^\s*\*?(?:data|date)\s*:\*?\s*(?=.*\b(?:19|20)\d{2}\b)(?=.*\b\d{1,2}:\d{2}\b)",
+    re.IGNORECASE,
+)
 
 # Bounded on both sides: a left lookbehind stops the engine from rescanning a long
 # `@`-less run from every offset (quadratic), and the length caps follow RFC 5321.
@@ -79,7 +85,8 @@ def _is_cut(lines: list[str], i: int) -> bool:
         # owner prose such as "From: the start..." / "To: be honest..." must not cut the sample.
         window = lines[i + 1:i + 4]
         fields = sum(bool(OUTLOOK_FIELD.match(n)) for n in window)
-        strong = any(OUTLOOK_STRONG_FIELD.match(n) for n in window)
+        strong = any(OUTLOOK_STRONG_FIELD.match(n) or DATE_TIMESTAMP_FIELD.match(n)
+                     for n in window)
         return fields >= 2 or strong or (fields >= 1 and "@" in line)
     return False
 

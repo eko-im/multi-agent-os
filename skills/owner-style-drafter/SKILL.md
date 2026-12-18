@@ -82,13 +82,15 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
 1. Explain in plain words: what is read (the owner's own sent messages, per channel), what is
    stored (measured style features and up to 5 redacted exemplars per profile), what is never
    stored (other people's text, raw history), and how to delete it (`kill --erase`).
-2. Get an explicit yes. No yes, no files. Record it as `consent.style_learning: true` (an
-   unquoted boolean) in `$CFG/config.yaml`; without it the policy refuses every style source
+2. Get an explicit yes. No yes, no files.
+3. Create `$CFG` and `$STATE` with `umask 077`. If `$CFG/config.yaml` does **not** exist,
+   copy [templates/config.default.yaml](templates/config.default.yaml) to it; never
+   overwrite an existing one. Do the same for
+   [templates/contacts.example.yaml](templates/contacts.example.yaml) → `$CFG/contacts.yaml`.
+   Then, **inside the copied (or existing) file**, set `consent.style_learning: true` (an
+   unquoted boolean) and `owner.consent_recorded_at`, and fill `{owner_name}` and languages.
+   Leave `modes.max: draft`. Without that consent flag the policy refuses every style source
    (`consent_missing`).
-3. Create `$CFG` and `$STATE` with `umask 077`; copy
-   [templates/config.default.yaml](templates/config.default.yaml) to `$CFG/config.yaml` and
-   [templates/contacts.example.yaml](templates/contacts.example.yaml) to `$CFG/contacts.yaml`.
-   Fill `{owner_name}`, languages and `consent_recorded_at`. Leave `modes.max: draft`.
    Create `$STATE/optout.jsonl` (`600`) **only if it does not exist**; never truncate or
    overwrite an existing one (re-running `setup` must keep every opt-out). Without the file,
    every mode above draft is capped at draft (`optout_unverifiable`).
@@ -103,15 +105,17 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    2 → skip that channel and tell the owner why. Exports (personal WhatsApp, Discord
    data package) and Slack need the channel listed in `style.approved_sources` first, and the
    owner adds it only after supplying the export or the workspace's approval.
-2. **Retention first.** Delete every Gmail source row (and the exemplars and features it fed)
-   whose `learned_at` is older than `retention.gmail_days` (default 30), then rebuild the
-   affected features from the remaining rows.
+2. **Retention first.** For every Gmail source block whose `learned_at` is older than
+   `retention.gmail_days` (default 30): delete that per-source feature block and the
+   exemplars it fed, and mark each pooled field that used it `stale: relearn`. Never
+   recompute pooled medians from counts; the next fetch below re-measures them from data.
 3. Fetch **only sent messages** through the transport skill (see Composition). Never use a
    channel the policy blocked.
 4. Pipe each message through `python3 scripts/redact.py`, then replace other people's names
    with `{contato}`. Drop the message if it touches a sensitive topic.
 5. Measure the features in the schema (length, openings, sign-offs, emoji rate and position,
-   punctuation, language, formality, recurring phrases) per contact, per category and globally.
+   punctuation, language, formality, recurring phrases) **per source** (one block per
+   channel with its `learned_at`), then pool them per contact, per category and globally.
 6. Pick ≤5 exemplars per profile, each ≤280 characters, already redacted. Show them to the
    owner; only approved ones are written.
 7. Hold back 2 threads per category as an evaluation set (not used for features).
@@ -131,14 +135,19 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    transport cannot separate the new text, pass the whole message: the policy skips
    `>`-quoted lines and still finds a trigger bottom-posted below a reply header. Above
    draft, the policy caps at draft when the file is not passed (`inbound_unverifiable`).
-3. **Opt-out first.** If the policy finds a standalone opt-out trigger in that text
-   (built-in triggers plus any in `opt_out.triggers`): append
+3. **Opt-out first.** The policy splits the message at the first reply or forward header:
+   text above it, plus non-`>` lines bottom-posted after the last `>` line, is the contact's
+   new text; `>`-quoted history is ignored; an unprefixed forward or Outlook block is
+   ambiguous history (see `references/disclosure-policy.md`). If the policy finds a
+   standalone opt-out trigger in the new text (built-in triggers plus any in
+   `opt_out.triggers`): append
    `{"contact_id": "<id>", "ai_disabled": true, "ts": "..."}` to `$STATE/optout.jsonl`,
    write the `optout_ack` text as a **draft**, notify the owner, and stop. Never take the
    normal drafting or send path for that message. The policy returns `record_optout: true`
    and block `optout_trigger_in_thread` in this case. If the policy returns block
-   `optout_possible` (a trigger word inside prose, such as "quero falar com um humano"), do
-   not record an opt-out: draft only and ask the owner whether the contact wants a person.
+   `optout_possible` (a trigger word inside prose such as "quero falar com um humano", a
+   contact quoting our disclosure inline, or a trigger inside ambiguous history), do not
+   record an opt-out: draft only and ask the owner whether the contact wants a person.
 4. Classify topics. Any sensitive overlay or commitment → pass it in `--topics`.
 5. Run the policy with the requested mode (default `draft`):
    `python3 scripts/disclosure_policy.py --category <cat> --channel <ch> --jurisdiction <j>
@@ -157,7 +166,9 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
 8. Output: the draft, then a short note block (profile used and why, policy verdict, flagged
    commitments, anything the owner must decide). Add the `text_keys` texts the policy
    returned (for example `commitment_notice` for clients, suppliers, providers and business
-   partners whenever terms, prices or payments come up, in every mode).
+   partners whenever terms, prices or payments come up, in every mode). Use
+   `conditional_text_keys` (`when_asked`) **only** when the contact asks whether they are
+   talking to the owner or an AI; then answer with that text, truthfully, in any mode.
 9. Save to `$STATE/outbox/<ts>-<hmac>.md` with state `draft`. Sending is the owner's act, or
    the transport skill's act in `assisted_send`/`autonomous` after the policy allowed it.
    Append one metadata line to `$STATE/ledger.jsonl` per state change
@@ -187,12 +198,13 @@ category or channel into `autonomous`.
 
 ### `status`
 
-Read-only, with one exception: first delete Gmail source rows older than
-`retention.gmail_days` (default 30) and rebuild the affected features, as in `learn` step 2.
-`status` changes nothing else. Then show: profiles present and their sample counts, contacts
-below the contact threshold, opted-out contacts (by id), outbox items by state, last `learn`
-date, current `modes.max`, opt-in lists, kill-switch state. Never print exemplars of contacts
-unless the owner asks for one profile.
+Read-only, with one exception: first delete Gmail source blocks older than
+`retention.gmail_days` (default 30) and mark the pooled fields that used them
+`stale: relearn`, as in `learn` step 2 (no recomputation). `status` changes nothing else.
+Then show: profiles present and their sample counts, contacts below the contact threshold,
+opted-out contacts (by id), outbox items by state, last `learn` date, current `modes.max`,
+opt-in lists, kill-switch state. Never print exemplars of contacts unless the owner asks for
+one profile.
 
 ### `kill`
 

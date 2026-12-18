@@ -19,6 +19,9 @@ import re
 import sys
 import unicodedata
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from redact import _is_cut as is_reply_header  # noqa: E402  (sibling script, stdlib only)
+
 POLICY_VERSION = "1"
 
 MODES = ["blocked", "draft", "assisted_send", "autonomous"]  # ordered, low to high
@@ -72,9 +75,9 @@ AUTONOMOUS_NOTICE_CATEGORIES = {"clients-pf", "clients-pj"}
 DEFAULT_OPTOUT_TRIGGERS = ["HUMANO", "HUMAN", "PARAR IA", "STOP IA", "STOP AI", "sem robô",
                            "fala você"]
 # Courtesy words that may surround a trigger on its line without making it prose.
-_COURTESY = ["por favor", "porfavor", "pf", "pfv", "pfvr", "please", "pls", "plz", "agora",
-             "ja", "now", "obrigado", "obrigada", "thanks", "thank you", "ok", "oi", "ola",
-             "hi", "hey"]
+_COURTESY = ["por favor", "por gentileza", "porfavor", "pf", "pfv", "pfvr", "please", "pls",
+             "plz", "agora", "ja", "now", "obrigado", "obrigada", "valeu", "thanks",
+             "thank you", "ok", "oi", "ola", "hi", "hey"]
 
 # Per channel: highest send mode the platform terms allow, and whether the owner's
 # messages there may feed style learning.
@@ -133,7 +136,7 @@ def _scalar(raw: str):
         inner = s[1:-1].strip()
         if not inner:
             return []
-        parts = inner.split(",")
+        parts = _split_inline(inner, s)
         if parts[-1].strip() == "":
             parts = parts[:-1]  # one trailing comma is valid YAML: [gmail,]
         items = []
@@ -155,6 +158,28 @@ def _scalar(raw: str):
     if re.fullmatch(r"-?\d+", s):
         return int(s)
     return s
+
+
+def _split_inline(inner: str, whole: str) -> list[str]:
+    """Split an inline list on commas outside quotes: ["STOP, AI", x] -> 2 items."""
+    parts, buf, quote = [], [], None
+    for ch in inner:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+            buf.append(ch)
+        elif ch == ",":
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    if quote:
+        raise InputError(f"unterminated quote in inline list {whole[:40]!r}")
+    parts.append("".join(buf))
+    return parts
 
 
 def _strip_comment(line: str) -> str:
@@ -317,12 +342,16 @@ _COURTESY_RE = "(?:" + "|".join(_phrase(_fold(c).split()) for c in _COURTESY) + 
 OWN_TEXT_KEYS = ("first_message", "footer", "when_asked")
 
 
-def own_disclosure_fragments(cfg) -> list[list[str]]:
-    """Folded pieces of our own disclosure texts, split at `{owner_name}`.
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
 
-    An Outlook top-posted reply or an HTML-to-text transport quotes our earlier message
-    without a `>` prefix, so its "... responda HUMANO." line would look like a prose mention.
-    A line that contains every piece of one of these texts is ours, not the contact's."""
+
+def own_disclosure_fragments(cfg) -> list[list[str]]:
+    """Folded, whitespace-collapsed pieces of our own disclosure texts, split at `{owner_name}`.
+
+    Used only on ambiguous history (an unprefixed forward or Outlook block), where our earlier
+    message appears without a `>` prefix. Collapsing whitespace lets a copy wrapped at 72
+    characters still match."""
     texts = _get(cfg, "disclosure_text", default=None)
     if not isinstance(texts, dict):
         return []
@@ -331,37 +360,61 @@ def own_disclosure_fragments(cfg) -> list[list[str]]:
         per_lang = texts.get(key)
         for t in (per_lang.values() if isinstance(per_lang, dict) else [per_lang]):
             if isinstance(t, str):
-                pieces = [p.strip() for p in _fold(t).split("{owner_name}")]
+                pieces = [_squash(p) for p in _fold(t).split("{owner_name}")]
                 pieces = [p for p in pieces if len(p) >= 8]
                 if pieces:
                     out.append(pieces)
     return out
 
 
-def _without_own_text(line: str, own: list[list[str]]) -> str:
-    """Blank out our own disclosure text, keeping whatever the contact wrote around it."""
+def _without_own_text(text: str, own: list[list[str]]) -> str:
+    """Blank out our own disclosure text, keeping whatever else is around it."""
     for pieces in own:
-        if all(p in line for p in pieces):
+        if all(p in text for p in pieces):
             for p in pieces:
-                line = line.replace(p, " ")
-    return line
+                text = text.replace(p, " ")
+    return text
+
+
+def split_inbound(text: str) -> tuple[list[str], str | None]:
+    """Split an inbound message into (new lines, ambiguous history or None).
+
+    1. Cut at the first reply/forward header (`redact._is_cut`: "On ... wrote:",
+       "Em ... escreveu:" incl. 2-3 line wraps, forward markers, "-----Original Message-----",
+       Outlook From/Sent blocks). `new` = lines above it, minus `>` lines.
+    2. History with `>` lines: the non-`>`, non-header lines after the LAST `>` line are
+       bottom-posted new text and join `new`; the rest is quoted history and is ignored.
+    3. History without `>` lines (unprefixed forward or Outlook block) is ambiguous: it is
+       returned as one whitespace-collapsed string for a loose-only scan."""
+    lines = text.splitlines()
+    cut = next((i for i in range(len(lines)) if is_reply_header(lines, i)), len(lines))
+    new = [ln for ln in lines[:cut] if not ln.lstrip().startswith(">")]
+    hist_idx = range(cut, len(lines))
+    quoted = [i for i in hist_idx if lines[i].lstrip().startswith(">")]
+    if quoted:
+        new += [lines[i] for i in range(quoted[-1] + 1, len(lines))
+                if not lines[i].lstrip().startswith(">") and not is_reply_header(lines, i)]
+        return new, None
+    hist = _squash(" ".join(lines[cut:]))
+    return new, (hist or None)
 
 
 def optout_trigger_in(text: str, triggers: list[str],
                       own: list[list[str]] | None = None) -> tuple[str | None, str | None]:
-    """Return (standalone, possible) opt-out triggers found in the inbound text.
+    """Return (standalone, possible) opt-out triggers in the inbound message.
 
-    Only `>`-prefixed lines are skipped. The text is NOT cut at reply headers, so a
-    bottom-posted "HUMANO" below "On ... wrote:" or "-----Original Message-----" still counts.
+    On the NEW text (see `split_inbound`):
     - standalone: the trigger stands alone on a line, optionally wrapped in punctuation and
-      courtesy words ("HUMANO", "HUMANO, por favor", "stop ia por favor"). This records the
-      opt-out. Our own disclosure line ("... responda HUMANO.") is prose, never standalone.
+      courtesy words ("HUMANO", "HUMANO, por favor", "stop ia por favor"). Records the opt-out.
     - possible: the trigger appears as a whole word inside prose ("quero falar com um humano",
-      also "Human Resources"). This only caps the reply at draft (fail-safe); the owner
-      decides, and no opt-out is recorded. Our own disclosure text (`own`) is blanked out
-      for this loose match only; the contact's words on the same line are still scanned."""
-    lines = [_fold(line) for line in text.splitlines() if not line.lstrip().startswith(">")]
-    prose = [_without_own_text(line, own or []) for line in lines]
+      also "Human Resources", and a contact quoting our disclosure inline). Caps at draft
+      only. Our own disclosure is NOT blanked here: if the contact pasted it, the owner looks.
+    On AMBIGUOUS history (unprefixed forward/Outlook block): our own disclosure fragments are
+    blanked, then a loose match gives `possible` only, never a recorded opt-out, because the
+    text may be someone else's."""
+    new, hist = split_inbound(text)
+    new_folded = [_fold(ln) for ln in new]
+    hist_folded = _without_own_text(_fold(hist), own or []) if hist else ""
     possible = None
     for trig in triggers:
         words = _fold(trig).split()
@@ -370,11 +423,11 @@ def optout_trigger_in(text: str, triggers: list[str],
         standalone = re.compile(
             rf"^\W*(?:{_COURTESY_RE}\W+)*{_phrase(words)}(?:\W+{_COURTESY_RE})*\W*$"
         )
-        if any(standalone.match(line) for line in lines):
+        if any(standalone.match(ln) for ln in new_folded):
             return trig, None
         if possible is None:
             loose = re.compile(rf"(?<!\w){_phrase(words)}(?!\w)")
-            if any(loose.search(line) for line in prose):
+            if any(loose.search(ln) for ln in new_folded) or loose.search(hist_folded):
                 possible = trig
     return None, possible
 
@@ -548,10 +601,8 @@ def decide(args) -> dict:
     else:
         disclosure_level = BLK if (args.mode == "autonomous" and level == BLK) else OPT
     text_keys: list[str] = []
-    if allowed in ("assisted_send", "autonomous"):
-        text_keys.append("when_asked")
     if allowed == "autonomous" and (disclosure_on or level in (RP, RL)):
-        text_keys = ["first_message", "footer", "when_asked"]
+        text_keys = ["first_message", "footer"]
         if args.category in AUTONOMOUS_NOTICE_CATEGORIES:
             text_keys.append("commitment_notice")
     if args.category in COMMITMENT_NOTICE_CATEGORIES and \
@@ -565,6 +616,8 @@ def decide(args) -> dict:
         "policy_version": POLICY_VERSION, "purpose": "reply", "category": args.category,
         "channel": args.channel, "jurisdiction": jurisdiction, "requested_mode": args.mode,
         "allowed_mode": allowed, "disclosure_level": disclosure_level, "text_keys": text_keys,
+        # Use only when the contact asks whether they are talking to the owner or an AI.
+        "conditional_text_keys": ["when_asked"],
         "blocks": blocks, "reasons": reasons, "truthful_when_asked": True,
         "record_optout": bool(hit), "_requested_ok": allowed == args.mode,
     }

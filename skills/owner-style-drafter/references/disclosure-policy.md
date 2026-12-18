@@ -105,19 +105,29 @@ is allowed), owner notified. Lasts until the owner re-enables it; the record out
 retention.
 
 Matching rule (`disclosure_policy.py --inbound-file`):
-- `>`-quoted lines are skipped. The text is **not** cut at reply headers ("On ... wrote:",
-  "Em ... escreveu:", "-----Original Message-----"), so a trigger bottom-posted below the
-  quoted history still counts.
-- Case and accents are ignored; any spacing between words is accepted.
-- **Standalone** (records the opt-out, block `optout_trigger_in_thread`,
-  `record_optout: true`): the trigger stands alone on a line, optionally wrapped in
-  punctuation and courtesy words ("HUMANO", "HUMANO, por favor", "stop ia por favor",
-  "please, STOP AI"). Our own disclosure line ("... responda HUMANO.") is prose, so an
-  unquoted copy of it is never standalone.
-- **Possible** (caps at draft, block `optout_possible`, `record_optout: false`): the trigger
-  appears as a whole word inside prose ("quero falar com um humano"). This is fail-safe and
-  accepted: ordinary prose such as "Human Resources" is also drafted for the owner, who
-  decides. Words that merely contain a trigger ("humanidade", "humanos") do not match.
+1. **Split** at the first reply or forward header (`redact._is_cut`: "On ... wrote:",
+   "Em ... escreveu:" including 2-3 line wraps, forward markers, "-----Original Message-----",
+   Outlook From/Sent blocks). **New text** = the lines above it, minus `>` lines.
+   **History** = the header and everything after it.
+2. History **with** `>` lines: non-`>` lines after the **last** `>` line (minus header
+   lines) are bottom-posted new text and are added to the new text. The rest is quoted
+   history and is ignored.
+3. History **without** `>` lines (an unprefixed forward or Outlook block) is **ambiguous**:
+   it may be our own earlier message or someone else's text. It is joined with whitespace
+   collapsed, our own disclosure fragments are blanked (also whitespace-collapsed, so a copy
+   wrapped at 72 characters matches), and only a loose search runs. A hit gives `possible`,
+   never a recorded opt-out.
+4. On the new text (case and accents ignored, any spacing between words):
+   - **Standalone** (records the opt-out, block `optout_trigger_in_thread`,
+     `record_optout: true`): the trigger stands alone on a line, optionally wrapped in
+     punctuation and courtesy words ("HUMANO", "HUMANO, por gentileza", "stop ia por favor",
+     "STOP AI, thank you").
+   - **Possible** (caps at draft, block `optout_possible`, `record_optout: false`): the
+     trigger appears as a whole word inside prose ("quero falar com um humano"). Our own
+     disclosure is **not** blanked in the new text, so a contact quoting it inline ("You
+     wrote: '... reply HUMAN.' Yes please") is drafted for the owner. "Human Resources" is
+     drafted too: fail-safe and accepted. Words that merely contain a trigger ("humanidade",
+     "humanos") do not match.
 - Above `draft`, a missing `--inbound-file` caps the reply at draft (`inbound_unverifiable`).
   An empty file means the new message has no trigger.
 

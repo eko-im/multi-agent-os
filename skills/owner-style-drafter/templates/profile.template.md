@@ -7,7 +7,16 @@
 - updated: {iso_date}
 - confidence: {low|medium|high}
 
-## Measured
+## Measured per source (one block per channel; delete the block when the source expires)
+
+### source: {channel} · learned_at: {iso_date}
+
+| Field | Value |
+|---|---|
+| length_words (median / p90) | {n} / {n} |
+| openings / signoffs / emoji / punctuation / language / formality | {values} |
+
+## Pooled (what the drafter reads; `stale: relearn` when a source block was deleted)
 
 | Field | Value |
 |---|---|
