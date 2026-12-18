@@ -38,12 +38,14 @@ flags:
 _SHARED = tempfile.mkdtemp(prefix="osd-test-")
 EMPTY_OPTOUT = os.path.join(_SHARED, "optout.jsonl")
 open(EMPTY_OPTOUT, "w", encoding="utf-8").close()  # what `setup` creates
+EMPTY_INBOUND = os.path.join(_SHARED, "inbound-empty.txt")
+open(EMPTY_INBOUND, "w", encoding="utf-8").close()  # an empty new message: no trigger
 
 
 def policy(*args: str, config: str | None = None, optout: str | None = None,
            checked: bool = True):
-    """Run the CLI. `checked` supplies a contact id and setup's empty opt-out file, the
-    normal case; pass checked=False to probe the unverifiable-opt-out path."""
+    """Run the CLI. `checked` supplies a contact id, setup's empty opt-out file and an empty
+    inbound message, the normal case; pass checked=False to probe the unverifiable paths."""
     cmd = [sys.executable, str(POLICY), *args]
     if config:
         cmd += ["--config", config]
@@ -53,6 +55,8 @@ def policy(*args: str, config: str | None = None, optout: str | None = None,
         cmd += ["--optout", EMPTY_OPTOUT]
     if checked and "--contact-id" not in args:
         cmd += ["--contact-id", "c-test"]
+    if checked and "--inbound-file" not in args:
+        cmd += ["--inbound-file", EMPTY_INBOUND]
     env = {k: v for k, v in os.environ.items() if k != "OWNER_STYLE_DRAFTER_KILL"}
     p = subprocess.run(cmd, capture_output=True, text=True, check=False, env=env)
     out = json.loads(p.stdout) if p.stdout.strip() else None
@@ -370,7 +374,7 @@ class PolicyTests(unittest.TestCase):
         return path
 
     def test_inbound_optout_trigger_caps_to_draft_and_asks_to_record(self):
-        for text in ("ok mas quero falar com HUMANO", "please, stop   ai now",
+        for text in ("ok\nHUMANO", "please, stop   ai now",
                      "Sem robo, por favor", "fala você!"):
             with self.subTest(text=text):
                 rc, out, _ = policy("--category", "friends", "--channel", "gmail",
@@ -389,14 +393,81 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual((rc, out["allowed_mode"]), (0, "assisted_send"))
         self.assertFalse(out["record_optout"])
 
-    def test_config_triggers_replace_defaults(self):
+    def test_config_triggers_add_to_defaults(self):
         cfg = self.write("t.yaml", PERMISSIVE.format(disclosure="true")
                          + "opt_out:\n  triggers: [PESSOA REAL]\n")
         rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--mode",
                             "assisted_send", "--inbound-file",
-                            self.inbound("quero uma pessoa real"), config=cfg)
+                            self.inbound("pessoa real, por favor"), config=cfg)
         self.assertEqual(rc, 2)
         self.assertIn("optout_trigger_in_thread", out["blocks"])
+
+    # ---- delta finding 2: config can never remove the built-in triggers --------------------
+    def test_config_triggers_never_replace_defaults(self):
+        cfg = self.write("x.yaml", PERMISSIVE.format(disclosure="true")
+                         + "opt_out:\n  triggers: [XYZZY]\n")
+        for text in ("HUMANO", "STOP IA", "stop ia por favor"):
+            with self.subTest(text=text):
+                rc, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                    "--jurisdiction", "BR", "--mode", "autonomous",
+                                    "--inbound-file", self.inbound(text), config=cfg)
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertTrue(out["record_optout"])
+
+    # ---- delta finding 4: STOP IA is a default trigger -------------------------------------
+    def test_stop_ia_is_default_trigger(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", "--inbound-file",
+                            self.inbound("STOP IA"), config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertTrue(out["record_optout"])
+        self.assertIn('"STOP IA"', DEFAULT_CONFIG.read_text(encoding="utf-8"))
+
+    # ---- delta finding 1: only the new text, and only a standalone trigger -----------------
+    def test_quoted_disclosure_does_not_trigger_optout(self):
+        text = ("Combinado, obrigado.\n\n"
+                "On Tue, Mar 3, 2026 at 9:00 AM Someone wrote:\n"
+                "> 🤖 Resposta enviada pelo assistente de IA. Para falar direto, responda HUMANO.\n"
+                "> 🤖 This reply was sent by an AI assistant. To reach them, reply HUMAN.\n")
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", "--inbound-file", self.inbound(text),
+                            config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+        self.assertFalse(out["record_optout"])
+
+    def test_trigger_inside_prose_does_not_count(self):
+        for text in ("Please forward to Human Resources", "vou falar com o humano amanhã",
+                     "the human touch matters"):
+            with self.subTest(text=text):
+                rc, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                    "--jurisdiction", "BR", "--mode", "autonomous",
+                                    "--inbound-file", self.inbound(text), config=self.cfg())
+                self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+                self.assertFalse(out["record_optout"])
+
+    def test_standalone_trigger_with_courtesy_counts(self):
+        for text in ("HUMANO, por favor", "stop ia por favor", "Oi\n\nHUMAN please\n"):
+            with self.subTest(text=text):
+                rc, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                    "--jurisdiction", "BR", "--mode", "autonomous",
+                                    "--inbound-file", self.inbound(text), config=self.cfg())
+                self.assertEqual(rc, 2)
+                self.assertTrue(out["record_optout"])
+
+    # ---- delta finding 3: missing --inbound-file fails closed above draft ------------------
+    def test_missing_inbound_file_caps_to_draft(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", "--contact-id", "c-1",
+                            config=self.cfg(), optout=EMPTY_OPTOUT, checked=False)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("inbound_unverifiable", out["blocks"])
+
+    def test_empty_inbound_file_means_no_trigger(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", "--inbound-file", self.inbound(""),
+                            config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+        self.assertNotIn("inbound_unverifiable", out["blocks"])
 
     def test_optout_record_without_key_keeps_ai_disabled(self):
         # Fail-closed by design: a record for the contact that omits ai_disabled counts
@@ -550,6 +621,27 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(redact(text).strip(), text)
 
     # ---- bot finding 9: Subject/Assunto corroborate an Outlook header ----------------------
+    # ---- delta finding 6: Data:/Date: stay weak --------------------------------------------
+    def test_schedule_prose_with_data_date_is_kept(self):
+        for text in ("De: 9h às 18h\nData: 20/12\nqualquer coisa me chama",
+                     "From: my side, fine.\nDate: TBD\nsee you"):
+            with self.subTest(text=text):
+                self.assertEqual(redact(text).strip(), text)
+
+    def test_date_plus_second_field_still_cuts(self):
+        out = redact("Ok.\n\nFrom: Someone\nDate: Tue\nTo: Me\n\nsegredo de terceiro\n")
+        self.assertEqual(out.strip(), "Ok.")
+
+    # ---- delta finding 7: owner line starting with "Em"/"On" is kept -----------------------
+    def test_owner_line_before_attribution_is_kept(self):
+        for text, expected in (
+                ("Em breve te mando o link.\nEm qui., 3 de mar. de 2026 às 10:00, Fulano "
+                 "escreveu:\n> segredo\n", "Em breve te mando o link."),
+                ("On it, sending now.\nOn Tue, Mar 3, 2026 at 9:00 AM Someone wrote:\n"
+                 "> secret\n", "On it, sending now.")):
+            with self.subTest(text=text):
+                self.assertEqual(redact(text).strip(), expected)
+
     def test_outlook_header_with_subject_field_is_cut(self):
         for header in ("From: Someone\nSubject: Re: plan\n",
                        "De: Fulano\nAssunto: Re: plano\n",

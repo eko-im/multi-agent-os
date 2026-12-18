@@ -98,16 +98,33 @@ Fail-closed reads:
 
 ## Opt-out
 
-Triggers (case-insensitive, tolerant of small variations): `HUMANO`, `HUMAN`, `PARAR IA`,
-`STOP AI`, `sem robô`, `fala você`. Effect: `ai_disabled=true` for that contact, confirmation
-sent (as a draft unless autonomous is allowed), owner notified. Lasts until the owner
-re-enables it; the record outlives log retention.
+Built-in triggers: `HUMANO`, `HUMAN`, `PARAR IA`, `STOP IA`, `STOP AI`, `sem robô`,
+`fala você`. Config `opt_out.triggers` can only **add** triggers; it never removes these.
+Effect: `ai_disabled=true` for that contact, confirmation sent (as a draft unless autonomous
+is allowed), owner notified. Lasts until the owner re-enables it; the record outlives log
+retention.
+
+Matching rule (`disclosure_policy.py --inbound-file`):
+- Only the new message text counts. Quoted history is stripped first with
+  `redact.strip_quotes`, because every autonomous message quotes our own disclosure
+  ("responda HUMANO").
+- Case and accents are ignored; any spacing between words is accepted.
+- A trigger counts only when it stands alone on a line, optionally wrapped in punctuation
+  and courtesy words ("HUMANO, por favor", "stop ia por favor", "please, STOP AI"). A trigger
+  inside prose ("Human Resources", "falar com o humano amanhã") does not count. This is the
+  stricter of the two candidate rules: a free word-boundary match also fired on ordinary
+  prose. Prose that reads like a request for a person goes to the owner as a draft (SKILL.md
+  `draft` step 3).
+- Above `draft`, a missing `--inbound-file` caps the reply at draft (`inbound_unverifiable`).
+  An empty file means the new message has no trigger.
 
 ## Logging and retention
 
 One line per action: `ts, channel, contact_hmac, category, jurisdiction, mode,
 disclosure_sent, approver, sent_text_hash, rule_id`. No third-party bodies. Sent text 90 days
-by default [INFERENCE, no specific legal term]; Gmail-derived data ≤30 days (precaution).
+by default [INFERENCE, no specific legal term]; Gmail-derived data at most
+`retention.gmail_days` days (default 30, precaution): `learn` and `status` delete expired
+Gmail rows and rebuild the affected features, and `draft` skips them.
 Third-party context is ephemeral. Erase per contact by `contact_hmac` (LGPD art. 18, GDPR
 art. 17).
 

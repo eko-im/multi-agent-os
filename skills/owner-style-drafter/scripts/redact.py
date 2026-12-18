@@ -31,9 +31,10 @@ OUTLOOK_FIELD = re.compile(
     r"^\s*\*?(?:enviado|enviada|sent|data|date|para|to|subject|assunto)\s*:", re.IGNORECASE
 )
 # Fields that almost never open owner prose; one of them corroborates a From/De line alone.
-# `To:`/`Para:` stay weak ("To: be honest...") and need a second field or an address.
+# `To:`/`Para:` and `Data:`/`Date:` stay weak ("To: be honest...", "Data: 20/12") and need a
+# second field or an address.
 OUTLOOK_STRONG_FIELD = re.compile(
-    r"^\s*\*?(?:enviado|enviada|sent|data|date|subject|assunto)\s*:", re.IGNORECASE
+    r"^\s*\*?(?:enviado|enviada|sent|subject|assunto)\s*:", re.IGNORECASE
 )
 
 # Bounded on both sides: a left lookbehind stops the engine from rescanning a long
@@ -55,13 +56,23 @@ PHONE = re.compile(
 )
 
 
+def _header_at(lines: list[str], i: int, k: int) -> bool:
+    """True when lines i..i+k-1, joined, form a reply attribution."""
+    return i + k <= len(lines) and bool(
+        QUOTE_HEADER.match(" ".join(s.strip() for s in lines[i:i + k])))
+
+
 def _is_cut(lines: list[str], i: int) -> bool:
     line = lines[i]
     if QUOTE_HEADER.match(line) or FORWARD_HEADER.match(line):
         return True
-    # Gmail wraps long attributions over two or three lines (date, name + "<", address + "> escreveu:").
+    # Gmail wraps long attributions over two or three lines (date, name + "<", address +
+    # "> escreveu:"). Join only when no shorter attribution starts on a LATER line of the
+    # window: an owner line that merely starts with "Em"/"On" ("Em breve te mando...") must
+    # not be swallowed by the real header right below it; the cut happens at that header.
     for k in (2, 3):
-        if i + k <= len(lines) and QUOTE_HEADER.match(" ".join(s.strip() for s in lines[i:i + k])):
+        if _header_at(lines, i, k) and not any(
+                _header_at(lines, i + j, m) for j in range(1, k) for m in range(1, k - j + 1)):
             return True
     if OUTLOOK_FROM.match(line):
         # A real header carries an address on the From line or at least two more header fields;

@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   e-mail, URL, CPF, CNPJ and phone before style learning.
 - Owner config and state live outside the repo (`$OWNER_STYLE_DRAFTER_HOME` or
   `$XDG_CONFIG_HOME/owner-style-drafter`, `$XDG_STATE_HOME/owner-style-drafter`); the skill ships
-  only templates with placeholders. 58 tests, run in CI by
+  only templates with placeholders. 68 tests, run in CI by
   `.github/workflows/owner-style-drafter-tests.yml`. Not legal advice.
 
 ## [1.24.0] - 2026-12-17

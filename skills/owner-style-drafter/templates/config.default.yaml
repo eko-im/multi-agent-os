@@ -30,7 +30,7 @@ modes:
   autonomous_channels: []         # opt-in list; personal accounts stay draft-only
   partner_spouse_preferred: draft
 opt_out:
-  triggers: [HUMANO, HUMAN, "PARAR IA", "STOP AI", "sem robô", "fala você"]
+  triggers: [HUMANO, HUMAN, "PARAR IA", "STOP IA", "STOP AI", "sem robô", "fala você"]  # can only add to the built-ins
   action: disable_ai_for_contact_and_notify_owner
   reenable: owner_manual_only
 style:

@@ -19,6 +19,9 @@ import re
 import sys
 import unicodedata
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from redact import strip_quotes  # noqa: E402  (sibling script, stdlib only)
+
 POLICY_VERSION = "1"
 
 MODES = ["blocked", "draft", "assisted_send", "autonomous"]  # ordered, low to high
@@ -67,7 +70,14 @@ PROFESSIONAL_CATEGORIES = {
 COMMITMENT_NOTICE_CATEGORIES = {"clients-pf", "clients-pj", "suppliers", "providers",
                                 "business-partners"}
 AUTONOMOUS_NOTICE_CATEGORIES = {"clients-pf", "clients-pj"}
-DEFAULT_OPTOUT_TRIGGERS = ["HUMANO", "HUMAN", "PARAR IA", "STOP AI", "sem robô", "fala você"]
+# Built-in opt-out triggers. Config `opt_out.triggers` can only ADD to these (legal §6 item 10;
+# the disclosure text promises that "HUMANO"/"HUMAN" works).
+DEFAULT_OPTOUT_TRIGGERS = ["HUMANO", "HUMAN", "PARAR IA", "STOP IA", "STOP AI", "sem robô",
+                           "fala você"]
+# Courtesy words that may surround a trigger on its line without making it prose.
+_COURTESY = ["por favor", "porfavor", "pf", "pfv", "pfvr", "please", "pls", "plz", "agora",
+             "ja", "now", "obrigado", "obrigada", "thanks", "thank you", "ok", "oi", "ola",
+             "hi", "hey"]
 
 # Per channel: highest send mode the platform terms allow, and whether the owner's
 # messages there may feed style learning.
@@ -285,13 +295,12 @@ def _get_list(cfg, *keys, allowed) -> list:
     return val
 
 
-def _get_str_list(cfg, *keys, default: list[str]) -> list[str]:
+def _get_str_list(cfg, *keys) -> list[str]:
     val = _get(cfg, *keys, default=None)
     if val is None:
-        return list(default)
-    if not isinstance(val, list) or not val or not all(isinstance(v, str) and v.strip()
-                                                         for v in val):
-        raise InputError(f"config {'.'.join(keys)} must be a non-empty list of strings")
+        return []
+    if not isinstance(val, list) or not all(isinstance(v, str) and v.strip() for v in val):
+        raise InputError(f"config {'.'.join(keys)} must be a list of non-empty strings")
     return val
 
 
@@ -301,15 +310,33 @@ def _fold(text: str) -> str:
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
 
 
-def optout_trigger_in(text: str, triggers: list[str]) -> str | None:
-    """Return the first trigger found as a whole word/phrase (any spacing), else None.
+def _phrase(words: list[str]) -> str:
+    return r"\s+".join(re.escape(w) for w in words)
 
-    Fail-closed by design: a false positive only turns a reply into a draft."""
-    folded = _fold(text)
+
+_COURTESY_RE = "(?:" + "|".join(_phrase(_fold(c).split()) for c in _COURTESY) + ")"
+
+
+def optout_trigger_in(text: str, triggers: list[str]) -> str | None:
+    """Return the trigger the NEW message text uses as an opt-out, else None.
+
+    Quoted history is removed first (`redact.strip_quotes`), because every autonomous message
+    quotes our own disclosure ("responda HUMANO"). A trigger then counts only when it stands
+    alone on a line, optionally wrapped in punctuation and courtesy words: "HUMANO",
+    "HUMANO, por favor", "stop ia por favor", "please, STOP AI". A trigger inside prose
+    ("Human Resources", "falar com humano amanhã") does not count; the agent hands such
+    messages to the owner (SKILL.md draft step 3). This is the stricter of the two candidate
+    rules: a free word-boundary match also fired on ordinary prose."""
+    new_text = strip_quotes(text)
+    lines = [_fold(line) for line in new_text.splitlines()]
     for trig in triggers:
         words = _fold(trig).split()
-        pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words) + r"(?!\w)"
-        if words and re.search(pattern, folded):
+        if not words:
+            continue
+        pattern = re.compile(
+            rf"^\W*(?:{_COURTESY_RE}\W+)*{_phrase(words)}(?:\W+{_COURTESY_RE})*\W*$"
+        )
+        if any(pattern.match(line) for line in lines):
             return trig
     return None
 
@@ -358,7 +385,8 @@ def decide(args) -> dict:
     auto_chans = _get_list(cfg, "modes", "autonomous_channels", allowed=CHANNELS)
     approved_sources = _get_list(cfg, "style", "approved_sources", allowed=CHANNELS)
     consent_style = _get_bool(cfg, "consent", "style_learning")
-    triggers = _get_str_list(cfg, "opt_out", "triggers", default=DEFAULT_OPTOUT_TRIGGERS)
+    extra = _get_str_list(cfg, "opt_out", "triggers")
+    triggers = DEFAULT_OPTOUT_TRIGGERS + [t for t in extra if t not in DEFAULT_OPTOUT_TRIGGERS]
     inbound = _read_text(args.inbound_file, "inbound") if args.inbound_file else None
     blocks, reasons = [], []
     channel = CHANNELS[args.channel]
@@ -435,6 +463,9 @@ def decide(args) -> dict:
             "existing --optout file (setup creates an empty one)")
     if opted_out:
         cap("draft", "opt_out", "contact opted out of AI replies; owner must re-enable")
+    if inbound is None and args.mode != "draft":
+        cap("draft", "inbound_unverifiable", "inbound opt-out not checkable: pass "
+            "--inbound-file with the new message text (an empty file means no trigger)")
     hit = optout_trigger_in(inbound, triggers) if inbound else None
     if hit:
         cap("draft", "optout_trigger_in_thread", f"latest inbound message contains opt-out "
@@ -508,7 +539,8 @@ def main(argv=None) -> int:
     p.add_argument("--config")
     p.add_argument("--optout")
     p.add_argument("--inbound-file", dest="inbound_file",
-                   help="file holding the latest inbound message (checked for opt-out triggers)")
+                   help="file holding the new text of the latest inbound message (quoted "
+                        "history is stripped before checking for opt-out triggers)")
     p.add_argument("--purpose", choices=["reply", "style_source"], default="reply")
     try:
         args = p.parse_args(argv)

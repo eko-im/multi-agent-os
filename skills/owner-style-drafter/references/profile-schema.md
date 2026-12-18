@@ -39,8 +39,9 @@ opaque id from `contacts.yaml` (for example `c-0007`), never a phone number, e-m
 Gmail-derived data is kept at most `retention.gmail_days` days (default 30, a precaution
 under Google's Limited Use policy). In `draft`, the agent skips every exemplar and measured
 field whose Gmail source row has a `learned_at` older than that, falls back to the next
-profile level, and asks the owner to run `learn --channel gmail` again. The next `learn` or
-`status` run deletes the expired Gmail rows.
+profile level, and asks the owner to run `learn --channel gmail` again. `learn` (step 2) and
+`status` delete the expired Gmail rows and rebuild the affected features; that deletion is the
+only write `status` makes.
 
 ## Invariants
 
