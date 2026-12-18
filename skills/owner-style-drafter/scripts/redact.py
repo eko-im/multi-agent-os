@@ -49,7 +49,7 @@ def _is_cut(lines: list[str], i: int) -> bool:
     if QUOTE_HEADER.match(line) or FORWARD_HEADER.match(line):
         return True
     nxt = lines[i + 1] if i + 1 < len(lines) else ""
-    # Gmail wraps long attributions: "Em qui., ..., Fulano <" / "x@y.com> escreveu:".
+    # Gmail wraps long attributions: the name and "<" end one line, the address and "> escreveu:" start the next.
     if nxt and QUOTE_HEADER.match(line.rstrip() + " " + nxt.strip()):
         return True
     if OUTLOOK_FROM.match(line):
