@@ -20,6 +20,10 @@ mirrors `CHANNELS` in `scripts/disclosure_policy.py`; the script is the source o
 - Read the latest thread before drafting, through the same transport that would send it.
 - Fetch only the owner's **sent** messages for learning. Quotes, forwards and other people's
   signatures are stripped by `scripts/redact.py`.
+- `manual export only`, `official data package` and workspace-approval sources stay blocked
+  until the channel is listed in `style.approved_sources`.
+- Autonomous also depends on the category: see the last column of the matrix in
+  `disclosure-policy.md` (for example, partner-spouse only on mail).
 - If the transport skill is not installed, the output is a draft the owner copies by hand.
 - Sending in `assisted_send` or `autonomous` happens only after `disclosure_policy.py` exits 0
   for that mode, and only through the transport skill's own confirmed send path.

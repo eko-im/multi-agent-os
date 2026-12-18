@@ -25,19 +25,43 @@ FORWARD_HEADER = re.compile(
     re.IGNORECASE,
 )
 
-EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+# Outlook-style header block: `De:`/`From:` followed within 3 lines by another header field.
+OUTLOOK_FROM = re.compile(r"^\s*\*?(?:de|from)\s*:\*?\s+\S", re.IGNORECASE)
+OUTLOOK_FIELD = re.compile(r"^\s*\*?(?:enviado|enviada|sent|data|date|para|to)\s*:",
+                           re.IGNORECASE)
+
+# Bounded on both sides: a left lookbehind stops the engine from rescanning a long
+# `@`-less run from every offset (quadratic), and the length caps follow RFC 5321.
+EMAIL = re.compile(
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,24}"
+)
 URL = re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE)
-CNPJ = re.compile(r"(?<!\d)\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d)")
-CPF = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
+CNPJ = re.compile(r"(?<!\d)\d{2}[.\s]?\d{3}[.\s]?\d{3}/?\d{4}[-\s]?\d{2}(?!\d)")
+CPF = re.compile(r"(?<!\d)\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}(?!\d)")
 PHONE = re.compile(
-    r"(?<![\w+])(?:\+\d{1,3}[\s.\-]?)?(?:\(?\d{2,3}\)?[\s.\-]?)?\d{4,5}[\s.\-]?\d{4}(?!\d)"
+    r"(?<![\w+])(?:\+\d{1,3}[\s.\-]?)?(?:\(?\d{2,3}\)?[\s.\-]?)?"
+    r"(?:9[\s.\-]?\d{4}|\d{4,5})[\s.\-]?\d{4}(?!\d)"
 )
 
 
+def _is_cut(lines: list[str], i: int) -> bool:
+    line = lines[i]
+    if QUOTE_HEADER.match(line) or FORWARD_HEADER.match(line):
+        return True
+    nxt = lines[i + 1] if i + 1 < len(lines) else ""
+    # Gmail wraps long attributions: "Em qui., ..., Fulano <" / "x@y.com> escreveu:".
+    if nxt and QUOTE_HEADER.match(line.rstrip() + " " + nxt.strip()):
+        return True
+    if OUTLOOK_FROM.match(line):
+        return any(OUTLOOK_FIELD.match(n) for n in lines[i + 1:i + 4])
+    return False
+
+
 def strip_quotes(text: str) -> str:
+    lines = text.splitlines()
     kept = []
-    for line in text.splitlines():
-        if QUOTE_HEADER.match(line) or FORWARD_HEADER.match(line):
+    for i, line in enumerate(lines):
+        if _is_cut(lines, i):
             break  # everything below a reply/forward header is someone else's text
         if line.lstrip().startswith(">"):
             continue

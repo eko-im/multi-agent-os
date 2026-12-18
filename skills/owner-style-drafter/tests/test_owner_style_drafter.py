@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -34,12 +35,24 @@ flags:
 """
 
 
-def policy(*args: str, config: str | None = None, optout: str | None = None):
+_SHARED = tempfile.mkdtemp(prefix="osd-test-")
+EMPTY_OPTOUT = os.path.join(_SHARED, "optout.jsonl")
+open(EMPTY_OPTOUT, "w", encoding="utf-8").close()  # what `setup` creates
+
+
+def policy(*args: str, config: str | None = None, optout: str | None = None,
+           checked: bool = True):
+    """Run the CLI. `checked` supplies a contact id and setup's empty opt-out file, the
+    normal case; pass checked=False to probe the unverifiable-opt-out path."""
     cmd = [sys.executable, str(POLICY), *args]
     if config:
         cmd += ["--config", config]
     if optout:
         cmd += ["--optout", optout]
+    elif checked:
+        cmd += ["--optout", EMPTY_OPTOUT]
+    if checked and "--contact-id" not in args:
+        cmd += ["--contact-id", "c-test"]
     env = {k: v for k, v in os.environ.items() if k != "OWNER_STYLE_DRAFTER_KILL"}
     p = subprocess.run(cmd, capture_output=True, text=True, check=False, env=env)
     out = json.loads(p.stdout) if p.stdout.strip() else None
@@ -212,6 +225,119 @@ class PolicyTests(unittest.TestCase):
                 self.assertIsNone(out)
                 self.assertIn("error", json.loads(err.strip().splitlines()[-1]))
 
+    # ---- review finding 1: typed booleans and lists ----------------------------------------
+    def write(self, name: str, text: str) -> str:
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def test_quoted_false_disclosure_is_rejected_not_true(self):
+        for quoted in ('"false"', "'no'", '"off"'):
+            with self.subTest(quoted=quoted):
+                cfg = self.write("q.yaml", PERMISSIVE.replace("disclosure: {disclosure}",
+                                                               f"disclosure: {quoted}"))
+                rc, out, err = policy("--category", "partner-spouse", "--channel", "gmail",
+                                      "--jurisdiction", "BR", "--mode", "autonomous",
+                                      config=cfg)
+                self.assertEqual(rc, 1)
+                self.assertIsNone(out)
+                self.assertEqual(json.loads(err)["error"], "bad_input")
+
+    def test_string_opt_in_list_is_rejected(self):
+        cfg = self.write("s.yaml", PERMISSIVE.format(disclosure="true").replace(
+            "autonomous_categories: [family, friends, partner-spouse, groups, clients-pf, "
+            "clients-pj, professional, unknown-first-contact]",
+            'autonomous_categories: "partner-spouse-and-friends"'))
+        rc, _, err = policy("--category", "friends", "--channel", "gmail", "--mode",
+                            "autonomous", config=cfg)
+        self.assertEqual(rc, 1)
+        self.assertIn("list", json.loads(err)["message"])
+
+    def test_quoted_flag_is_rejected(self):
+        cfg = self.write("f.yaml", PERMISSIVE.format(disclosure="true").replace(
+            "br_pl2338_enacted: false", 'br_pl2338_enacted: "yes"'))
+        rc, _, _ = policy("--category", "friends", "--channel", "gmail", config=cfg)
+        self.assertEqual(rc, 1)
+
+    # ---- review finding 2: per-category autonomous channels (legal §7.2) -------------------
+    def test_partner_on_telegram_bot_capped_at_assisted(self):
+        rc, out, _ = policy("--category", "partner-spouse", "--channel", "telegram_bot_api",
+                            "--jurisdiction", "BR", "--mode", "autonomous",
+                            config=self.cfg(disclosure=True))
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["allowed_mode"], "assisted_send")
+        self.assertIn("category_channel:partner-spouse:telegram_bot_api", out["blocks"])
+
+    def test_family_on_whatsapp_business_capped_at_assisted(self):
+        rc, out, _ = policy("--category", "family", "--channel", "whatsapp_business",
+                            "--jurisdiction", "BR", "--mode", "autonomous", config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (2, "assisted_send"))
+
+    def test_client_on_whatsapp_business_may_go_autonomous(self):
+        rc, out, _ = policy("--category", "clients-pj", "--channel", "whatsapp_business",
+                            "--jurisdiction", "BR", "--mode", "autonomous", config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
+
+    # ---- review finding 3: style sources that need approval --------------------------------
+    def test_slack_style_source_needs_recorded_approval(self):
+        rc, out, _ = policy("--category", "professional", "--channel", "slack_user",
+                            "--purpose", "style_source")
+        self.assertEqual(rc, 2)
+        self.assertIn("style_source_needs_approval:slack_user", out["blocks"])
+        cfg = self.write("a.yaml", PERMISSIVE.format(disclosure="false")
+                         + "style:\n  approved_sources: [slack_user]\n")
+        rc2, out2, _ = policy("--category", "professional", "--channel", "slack_user",
+                              "--purpose", "style_source", config=cfg)
+        self.assertEqual((rc2, out2["allowed_mode"]), (0, "learn"))
+
+    def test_manual_export_sources_need_approval(self):
+        for ch in ("whatsapp_personal", "discord_user"):
+            with self.subTest(channel=ch):
+                rc, out, _ = policy("--category", "friends", "--channel", ch,
+                                    "--purpose", "style_source")
+                self.assertEqual(rc, 2)
+                self.assertIn(f"style_source_needs_approval:{ch}", out["blocks"])
+
+    # ---- review finding 4: opt-out fails closed --------------------------------------------
+    def test_optout_without_contact_id_fails_closed(self):
+        optout = self.write("o.jsonl", json.dumps({"contact_id": "c-1",
+                                                   "ai_disabled": True}) + "\n")
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", config=self.cfg(), optout=optout,
+                            checked=False)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_unverifiable", out["blocks"])
+
+    def test_missing_optout_file_fails_closed(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous", "--contact-id", "c-1",
+                            config=self.cfg(),
+                            optout=os.path.join(self.tmp.name, "typo.jsonl"), checked=False)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_unverifiable", out["blocks"])
+
+    def test_draft_needs_no_optout(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--mode", "draft",
+                            checked=False)
+        self.assertEqual((rc, out["allowed_mode"]), (0, "draft"))
+
+    # ---- review finding 5: OS and decoding errors are JSON bad_input -----------------------
+    def test_unreadable_config_or_optout_is_json_error(self):
+        not_utf8 = os.path.join(self.tmp.name, "latin1.yaml")
+        with open(not_utf8, "wb") as fh:
+            fh.write(b"version: 1\nowner:\n  name: \xe9\xff\n")
+        cases = [{"config": self.tmp.name}, {"config": not_utf8},
+                 {"config": self.cfg(), "optout": self.tmp.name}]
+        for kw in cases:
+            with self.subTest(kw=kw):
+                rc, out, err = policy("--category", "friends", "--channel", "gmail",
+                                      "--mode", "assisted_send", **kw)
+                self.assertEqual(rc, 1)
+                self.assertIsNone(out)
+                self.assertEqual(json.loads(err)["error"], "bad_input")
+                self.assertNotIn("Traceback", err)
+
     def test_malformed_config_exit_1(self):
         bad = os.path.join(self.tmp.name, "bad.yaml")
         with open(bad, "w", encoding="utf-8") as fh:
@@ -250,6 +376,43 @@ class RedactTests(unittest.TestCase):
             self.assertIn(token, out)
         for leaked in ("example.com", "abc123", "789-09", "0001-95", "7946"):
             self.assertNotIn(leaked, out)
+
+    # ---- review finding 6: wrapped Gmail and Outlook headers -------------------------------
+    def test_strips_wrapped_gmail_attribution(self):
+        text = ("Combinado, até lá.\n\n"
+                "Em qui., 3 de mar. de 2026 às 10:00, Fulano <\n"
+                "fulano@example.com> escreveu:\n\nsegredo de terceiro\n")
+        out = redact(text)
+        self.assertEqual(out.strip(), "Combinado, até lá.")
+        self.assertNotIn("segredo", out)
+
+    def test_strips_outlook_headers(self):
+        for header in ("De: Fulano\nEnviado: terça-feira, 3 de março de 2026 10:00\n"
+                       "Para: Ciclano\nAssunto: x\n",
+                       "From: Someone\nSent: Tuesday, March 3, 2026 10:00 AM\nTo: Me\n"):
+            with self.subTest(header=header):
+                out = redact(f"Vou ver e te falo.\n\n{header}\nsegredo de terceiro\n")
+                self.assertEqual(out.strip(), "Vou ver e te falo.")
+
+    def test_lone_from_line_is_kept(self):
+        text = "From: me, with love\nsee you soon"
+        self.assertEqual(redact(text).strip(), text)
+
+    # ---- review finding 7: bounded e-mail regex, spaced CPF, split phone -------------------
+    def test_100kb_input_redacts_under_one_second(self):
+        blob = ("a" * 100_000) + "\n" + ("x1." * 33_000)
+        start = time.monotonic()
+        redact(blob)
+        self.assertLess(time.monotonic() - start, 1.0)
+
+    def test_redacts_spaced_cpf(self):
+        out = redact("cpf 123 456 789 09 ok")
+        self.assertEqual(out.strip(), "cpf {cpf} ok")
+
+    def test_redacts_split_mobile_phone(self):
+        for phone in ("(11) 9 1234-5678", "+44 20 9 1234-5678"):
+            with self.subTest(phone=phone):
+                self.assertEqual(redact(f"tel: {phone}").strip(), "tel: {phone}")
 
     def test_plain_text_untouched(self):
         text = "Bom dia! Te ligo às 15h, ok? 😊"

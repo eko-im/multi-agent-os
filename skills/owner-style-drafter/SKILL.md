@@ -85,6 +85,8 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    [templates/config.default.yaml](templates/config.default.yaml) to `$CFG/config.yaml` and
    [templates/contacts.example.yaml](templates/contacts.example.yaml) to `$CFG/contacts.yaml`.
    Fill `{owner_name}`, languages and `consent_recorded_at`. Leave `modes.max: draft`.
+   Create an empty `$STATE/optout.jsonl` (`600`). Without it, every mode above draft is
+   capped at draft (`optout_unverifiable`).
 4. Ask the owner for an HMAC key name in their secret store and export it as
    `OWNER_STYLE_DRAFTER_HMAC_KEY` at run time. Never write the key to a file or log.
 
@@ -92,7 +94,9 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
 
 1. For each source channel, check the policy first:
    `python3 scripts/disclosure_policy.py --purpose style_source --channel <ch> --category <cat>`.
-   Exit 2 → skip that channel and tell the owner why.
+   Exit 2 → skip that channel and tell the owner why. Exports (personal WhatsApp, Discord
+   data package) and Slack need the channel listed in `style.approved_sources` first, and the
+   owner adds it only after supplying the export or the workspace's approval.
 2. Fetch **only sent messages** through the transport skill (see Composition). Never use a
    channel the policy blocked.
 3. Pipe each message through `python3 scripts/redact.py`, then replace other people's names
@@ -217,4 +221,4 @@ PL 2338/2023 or California AB 410 changes status (flip the `flags`).
 
 | Version | Date | Change |
 |---|---|---|
-| 0.1.0 | 2026-12-18 | First release: 7 modes, global → category → contact profiles, deterministic disclosure policy, redactor, edits ledger, 24 behavioral tests. |
+| 0.1.0 | 2026-12-18 | First release: 7 modes, global → category → contact profiles, deterministic disclosure policy, redactor, edits ledger, 42 behavioral tests (incl. fixes from the independent review of PR #677: typed config reads, per-category autonomous channels, approval-gated style sources, fail-closed opt-out, JSON IO errors, wrapped/Outlook headers, bounded PII regexes). |

@@ -36,6 +36,7 @@ style:
   exemplars_max: 5
   exemplar_max_chars: 280
   source: owner_outgoing_only
+  approved_sources: []            # e.g. [whatsapp_personal] once the owner supplied the export
   drop_sensitive: [health, sex_life, religion, politics, biometrics]
   never_persist: [third_party_text, raw_history]
 logging:

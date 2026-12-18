@@ -53,21 +53,39 @@ art. 50 FAQ, criteria 3-4.] One rule holds in every mode: **answer truthfully wh
 Levels: `required_legal` (law in force) · `required_policy` (our policy, no law) ·
 `recommended` · `optional` · `blocked`. Unknown or other jurisdiction: strictest of BR and EU.
 
-| Category | BR | EU | US-CA | US-UT |
-|---|---|---|---|---|
-| family, friends | required_policy | required_policy | optional | optional |
-| partner-spouse | required_policy; **blocked if disclosure off** | same | same | same |
-| groups | blocked | blocked | blocked | blocked |
-| professional, clients-pj, suppliers, providers, business-partners, community | required_policy | required_legal | required_policy | required_policy |
-| clients-pf | required_policy | required_legal | required_legal | required_legal |
-| any category + health / legal / finance / minors / grief-crisis / politics | blocked | blocked | blocked | blocked |
-| unknown-first-contact | blocked | blocked | blocked | blocked |
+| Category | BR | EU | US-CA | US-UT | Only channels where autonomous is possible |
+|---|---|---|---|---|---|
+| family, friends | required_policy | required_policy | optional | optional | gmail, email |
+| partner-spouse | required_policy; **blocked if disclosure off** | same | same | same | gmail, email (recommended: stay draft) |
+| groups | blocked | blocked | blocked | blocked | none |
+| professional | required_policy | required_legal | required_policy | required_policy | gmail, email, slack_internal_app (the slack app itself caps at assisted_send) |
+| clients-pj, suppliers, providers, business-partners | required_policy | required_legal | required_policy | required_policy | gmail, email, whatsapp_business |
+| community | required_policy | required_legal | required_policy | required_policy | gmail, email |
+| clients-pf | required_policy | required_legal | required_legal | required_legal | gmail, email, whatsapp_business |
+| any category + health / legal / finance / minors / grief-crisis / politics | blocked | blocked | blocked | blocked | none |
+| unknown-first-contact | blocked | blocked | blocked | blocked | none |
+
+Any channel outside the last column caps that category at `assisted_send`
+(`AUTONOMOUS_CHANNELS_BY_CATEGORY` in the script).
 
 Flags: `br_pl2338_enacted: true` raises professional categories to `required_legal` in BR;
 `ca_ab410_enacted: true` raises every non-blocked US-CA cell to `required_legal`.
 
 Our policy makes every `required_*` level need `defaults.disclosure: true` in the owner
 config; without it, autonomous is downgraded to `assisted_send`.
+
+Fail-closed reads:
+- Config booleans (`defaults.disclosure`, `defaults.kill_switch`, `flags.*`) must be real,
+  unquoted YAML booleans, and the opt-in lists must be lists of known ids. Anything else (for
+  example `disclosure: "false"`) is a `bad_input` error, never a truthy string.
+- Any mode above `draft` needs `--contact-id` and an existing opt-out file (`setup` creates an
+  empty one). If either is missing, the reply is capped at `draft` with block
+  `optout_unverifiable`.
+- An unreadable or non-UTF-8 config or opt-out file is a JSON `bad_input` error.
+- Style sources marked `manual_export_only`, `official_data_package` or
+  `org_approval_required` exit 2 (`style_source_needs_approval:<channel>`) unless the channel is
+  listed in `style.approved_sources`. The owner records an approval there only after supplying
+  the export or obtaining the workspace's approval.
 
 ## Disclosure texts (in the owner config)
 

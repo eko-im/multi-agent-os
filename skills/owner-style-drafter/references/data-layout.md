@@ -37,7 +37,8 @@ $CFG/profiles/contacts/<contact-id>.md
 $STATE/ledger.jsonl            one metadata line per state change; no bodies
 $STATE/outbox/                 drafts waiting for the owner (draft → approved → sent | rejected)
 $STATE/edits-ledger.md         corrections and silent edits, with rule promotions
-$STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line per contact wins
+$STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line per contact wins;
+                               created empty by setup (missing file = opt-out unverifiable)
 ```
 
 ## Permissions and hygiene

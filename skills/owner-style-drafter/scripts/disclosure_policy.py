@@ -79,6 +79,27 @@ CHANNELS = {
 }
 PERSONAL_ACCOUNT_CHANNELS = {"whatsapp_personal", "discord_user", "slack_user",
                              "telegram_user_api"}
+# Style sources that need an owner-supplied export or an org approval recorded in
+# `style.approved_sources` before they may feed learning.
+STYLE_SOURCES_NEEDING_APPROVAL = {"org_approval_required", "manual_export_only",
+                                  "official_data_package"}
+
+# Legal §7.2 last column: the only channels on which a category may ever go autonomous.
+# Every other channel caps that category at assisted_send. Categories absent here
+# (groups, unknown-first-contact) are draft-only anyway.
+_MAIL = {"gmail", "email"}
+AUTONOMOUS_CHANNELS_BY_CATEGORY = {
+    "family": _MAIL,
+    "friends": _MAIL,
+    "partner-spouse": _MAIL,
+    "professional": _MAIL | {"slack_internal_app"},
+    "clients-pf": _MAIL | {"whatsapp_business"},
+    "clients-pj": _MAIL | {"whatsapp_business"},
+    "suppliers": _MAIL | {"whatsapp_business"},
+    "providers": _MAIL | {"whatsapp_business"},
+    "business-partners": _MAIL | {"whatsapp_business"},
+    "community": _MAIL,
+}
 
 
 class InputError(Exception):
@@ -174,28 +195,41 @@ def parse_yaml_subset(text: str):
 
 
 # --------------------------------------------------------------------------------------
+def _read_text(path: str, what: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InputError(f"cannot read {what} {path}: {exc.__class__.__name__}") from exc
+
+
 def load_config(path: str | None):
     if not path or not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as fh:
-        return parse_yaml_subset(fh.read())
+    return parse_yaml_subset(_read_text(path, "config"))
 
 
-def load_optout(path: str | None, contact_id: str | None) -> bool:
-    """Last record for the contact wins; a missing file means nobody opted out."""
+def load_optout(path: str | None, contact_id: str | None) -> bool | None:
+    """Return True/False for the contact (last record wins), or None when unverifiable.
+
+    `setup` creates an empty opt-out file, so a missing path, a missing file or a missing
+    contact id means the opt-out cannot be checked, never "nobody opted out".
+    """
     if not path or not contact_id or not os.path.exists(path):
-        return False
+        return None
     disabled = False
-    with open(path, encoding="utf-8") as fh:
-        for n, raw in enumerate(fh, 1):
-            if not raw.strip():
-                continue
-            try:
-                rec = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                raise InputError(f"optout line {n}: invalid JSON ({exc.msg})") from exc
-            if isinstance(rec, dict) and rec.get("contact_id") == contact_id:
-                disabled = bool(rec.get("ai_disabled", True))
+    for n, raw in enumerate(_read_text(path, "optout").splitlines(), 1):
+        if not raw.strip():
+            continue
+        try:
+            rec = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise InputError(f"optout line {n}: invalid JSON ({exc.msg})") from exc
+        if isinstance(rec, dict) and rec.get("contact_id") == contact_id:
+            flag = rec.get("ai_disabled", True)
+            if not isinstance(flag, bool):
+                raise InputError(f"optout line {n}: ai_disabled must be true or false")
+            disabled = flag
     return disabled
 
 
@@ -206,6 +240,30 @@ def _get(cfg, *keys, default=None):
             return default
         cur = cur[k]
     return cur
+
+
+def _get_bool(cfg, *keys, default: bool = False) -> bool:
+    """A real YAML boolean or the default; a quoted "false" or any other type is an error."""
+    val = _get(cfg, *keys, default=None)
+    if val is None:
+        return default
+    if not isinstance(val, bool):
+        raise InputError(f"config {'.'.join(keys)} must be true or false (unquoted), "
+                         f"got {val!r}")
+    return val
+
+
+def _get_list(cfg, *keys, allowed) -> list:
+    """A list of known ids (or empty); a string or an unknown id is an error."""
+    val = _get(cfg, *keys, default=None)
+    if val is None:
+        return []
+    if not isinstance(val, list) or not all(isinstance(v, str) for v in val):
+        raise InputError(f"config {'.'.join(keys)} must be a list of ids, got {val!r}")
+    bad = [v for v in val if v not in allowed]
+    if bad:
+        raise InputError(f"config {'.'.join(keys)} has unknown id(s) {bad}")
+    return val
 
 
 def mode_min(a: str, b: str) -> str:
@@ -245,8 +303,12 @@ def decide(args) -> dict:
 
     cfg = load_config(args.config)
     opted_out = load_optout(args.optout, args.contact_id)
-    flags = _get(cfg, "flags", default={}) or {}
-    disclosure_on = bool(_get(cfg, "defaults", "disclosure", default=False))
+    flags = {k: _get_bool(cfg, "flags", k) for k in ("br_pl2338_enacted", "ca_ab410_enacted")}
+    disclosure_on = _get_bool(cfg, "defaults", "disclosure")
+    kill_on = _get_bool(cfg, "defaults", "kill_switch")
+    auto_cats = _get_list(cfg, "modes", "autonomous_categories", allowed=CATEGORIES)
+    auto_chans = _get_list(cfg, "modes", "autonomous_channels", allowed=CHANNELS)
+    approved_sources = _get_list(cfg, "style", "approved_sources", allowed=CHANNELS)
     blocks, reasons = [], []
     channel = CHANNELS[args.channel]
     ceiling = "autonomous"
@@ -266,6 +328,10 @@ def decide(args) -> dict:
             cap("blocked", f"style_source_blocked:{args.channel}",
                 f"{args.channel} may not feed style learning (platform terms or not the owner's"
                 " own text)")
+        elif src in STYLE_SOURCES_NEEDING_APPROVAL and args.channel not in approved_sources:
+            cap("blocked", f"style_source_needs_approval:{args.channel}",
+                f"{args.channel} style source is {src}: record the export or org approval in "
+                "config style.approved_sources first")
         else:
             reasons.append(f"style source allowed as {src}; owner outgoing messages only, "
                            "quotes stripped, PII redacted before persisting")
@@ -285,11 +351,8 @@ def decide(args) -> dict:
         if max_mode not in MODES[1:]:
             raise InputError(f"config modes.max {max_mode!r} invalid")
         cap(max_mode, None, f"owner config modes.max={max_mode}")
-        if _get(cfg, "defaults", "kill_switch", default=False) or \
-                os.environ.get("OWNER_STYLE_DRAFTER_KILL") == "1":
+        if kill_on:
             cap("draft", "kill_switch", "kill switch is on: drafts only")
-        auto_cats = _get(cfg, "modes", "autonomous_categories", default=[]) or []
-        auto_chans = _get(cfg, "modes", "autonomous_channels", default=[]) or []
         if args.category not in auto_cats:
             cap("assisted_send", None, f"autonomous not opted in for category {args.category}")
         if args.channel not in auto_chans:
@@ -302,8 +365,19 @@ def decide(args) -> dict:
                if args.channel in PERSONAL_ACCOUNT_CHANNELS
                else f"{args.channel} allows at most {channel['ceiling']}")
         cap(channel["ceiling"], block_id, why)
+    allowed_chans = AUTONOMOUS_CHANNELS_BY_CATEGORY.get(args.category, set())
+    if args.channel not in allowed_chans:
+        block_id = (f"category_channel:{args.category}:{args.channel}"
+                    if args.mode == "autonomous" else None)
+        cap("assisted_send", block_id,
+            f"{args.category} may go autonomous only on {sorted(allowed_chans) or 'no channel'}")
+    if os.environ.get("OWNER_STYLE_DRAFTER_KILL") == "1":
+        cap("draft", "kill_switch", "kill switch env is on: drafts only")
 
-    # 3. Opt-out.
+    # 3. Opt-out: fails closed when it cannot be checked.
+    if opted_out is None and args.mode != "draft":
+        cap("draft", "optout_unverifiable", "opt-out not checkable: pass --contact-id and an "
+            "existing --optout file (setup creates an empty one)")
     if opted_out:
         cap("draft", "opt_out", "contact opted out of AI replies; owner must re-enable")
 
