@@ -56,8 +56,10 @@ _MONTH_OR_DAY = (
 # ("Date: 2026-12-20 at 09:00") has neither seconds nor a zone, so it stays weak.
 _NUMERIC_TS = (
     r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
+    # Without seconds the zone must look like a client wrote it ("09:00 -0300", "09:00Z",
+    # "09:00 UTC"); "09:00-10:00" or "14:00 -15:30" is a time range in owner prose.
     r"[T\s,]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?"
-    r"|\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))(?![\w:])"
+    r"|z|\s+(?:utc|gmt|[+-]\d{4}))(?![\w:])"
 )
 DATE_TIMESTAMP_FIELD = re.compile(
     r"^\s*\*?(?:data|date)\s*:\*?\s*(?:"

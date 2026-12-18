@@ -564,6 +564,21 @@ class PolicyTests(unittest.TestCase):
                 self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
                 self.assertIn("optout_possible", out["blocks"])
 
+    def test_multiword_trigger_split_across_paragraphs_is_not_joined(self):
+        # Delta b30e176e P3: only lines of one paragraph are joined.
+        for text in ("Preciso parar\n\nIA na empresa é tema da reunião\n",
+                     "bus stop\n\nAI generated schedule attached\n"):
+            with self.subTest(text=text):
+                rc, out, _ = self.run_auto(text)
+                self.assertNotIn("optout_possible", out["blocks"])
+
+    def test_time_range_line_does_not_hide_a_real_optout(self):
+        # Delta b30e176e P2: "09:00-10:00" is a time range, not a header timestamp.
+        text = "De: segunda\nData: 20/12/2026 09:00-10:00\nHUMANO\n"
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertTrue(out["record_optout"])
+
     def test_compact_numeric_date_header_history_is_possible_only(self):
         # Bot 4982164421: "From: Ana / Date: 2026-12-20 09:00:00 +0000" is a reply header.
         text = "Ok.\n\nFrom: Ana\nDate: 2026-12-20 09:00:00 +0000\n\nHUMANO\n"
@@ -1004,7 +1019,11 @@ class RedactTests(unittest.TestCase):
                      "From: a estação\nData: 20/12/2026 às 10:00 mais ou menos, posso marcar?\n"
                      "abraço",
                      "From: the lobby\nDate: 2026-12-20 09:00 maybe, after setup with friends\n"
-                     "ok"):
+                     "ok",
+                     # delta b30e176e P2: time ranges are owner prose
+                     "Ok, horários:\nDe: 9h às 18h\nData: 20/12/2026 09:00-10:00\n"
+                     "qualquer coisa me chama",
+                     "From: the desk\nDate: 2026-12-20 14:00 -15:30 slot\nsee you"):
             with self.subTest(text=text):
                 self.assertEqual(redact(text).strip(), text)
 

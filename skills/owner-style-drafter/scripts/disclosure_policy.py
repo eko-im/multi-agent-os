@@ -486,6 +486,7 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
         else:
             lead = first_gt if OUTLOOK_FROM.match(lines[i]) else 0
             ambiguous += body[:lead]
+            new.append("")  # segment boundary: never join text across segments
             new += [ln for ln in body[lead:] if not ln.lstrip().startswith(">")]
         i = j
     hist = _squash(" ".join(ambiguous))
@@ -508,7 +509,9 @@ def optout_trigger_in(text: str, triggers: list[str],
     new, hist = split_inbound(text)
     new_folded = [_fold(ln) for ln in new]
     # Plain-text clients wrap lines, so "Please STOP\nAI" must still be seen by the loose scan.
-    new_joined = _squash(" ".join(new_folded))
+    # Join only consecutive non-blank lines (one paragraph); a blank line or a segment
+    # boundary ends the join, so unrelated paragraphs never form a trigger.
+    paragraphs = [_squash(p) for p in re.split(r"\n\s*\n", "\n".join(new_folded)) if p.strip()]
     hist_folded = _without_own_text(_fold(hist), own or []) if hist else ""
     possible = None
     for trig in triggers:
@@ -522,7 +525,7 @@ def optout_trigger_in(text: str, triggers: list[str],
             return trig, None
         if possible is None:
             loose = re.compile(rf"(?<!\w){_phrase(words)}(?!\w)")
-            if loose.search(new_joined) or loose.search(hist_folded):
+            if any(loose.search(p) for p in paragraphs) or loose.search(hist_folded):
                 possible = trig
     return None, possible
 

@@ -18,9 +18,12 @@
 
 ## Pooled (what the drafter reads; `stale: relearn` when a source block was deleted)
 
-| Field | Value |
-|---|---|
-| length_words (median / p90) | {n} / {n} |
+Category and global profiles list the contact HMACs each pooled field counted, so
+`kill --erase` can mark it `stale: relearn`.
+
+| Field | Value | contacts (HMAC, category/global only) |
+|---|---|---|
+| length_words (median / p90) | {n} / {n} | {hmac, ...} |
 | openings (top 3, share) | {"oi" 40%, none 35%, ...} |
 | signoffs (top 3, share) | {"abs" 30%, none 60%, ...} |
 | emoji_rate / position / set | {0.4} / {end} / {😊 🙏} |
@@ -31,7 +34,7 @@
 
 ## Exemplars (≤5, ≤280 chars each, redacted, owner-approved)
 
-1. {exemplar}
+1. {exemplar} (source: {channel}; contact: {hmac}, category/global only)
 
 ## Rules (promoted from the edits ledger)
 

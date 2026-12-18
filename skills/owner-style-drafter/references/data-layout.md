@@ -50,5 +50,6 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
 - Ledger line: `ts, channel, contact_hmac, category, jurisdiction, mode, disclosure_sent,
   approver, sent_text_hash, rule_id`. Sent-text retention 90 days by default.
 - Outbox drafts contain text the owner will send; delete them once sent or rejected.
-- `kill --erase` removes a contact's profile, outbox items and ledger lines; opt-out records
-  stay.
+- `kill --erase` removes a contact's profile, outbox items and ledger lines, deletes that
+  contact's exemplars from the category and global profiles and marks every pooled field that
+  counted the contact `stale: relearn`; opt-out records stay.
