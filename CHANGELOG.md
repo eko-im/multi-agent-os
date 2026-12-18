@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `owner-style-drafter` skill and `/owner-style-drafter` command
+
+- New skill `skills/owner-style-drafter/` (`0.1.0`) and command `commands/owner-style-drafter.md`:
+  learns the owner's writing style per relationship (global → category → contact, contact
+  profile only with ≥3 messages or ≥500 words) from the owner's own sent messages, and drafts
+  replies in that voice for e-mail, WhatsApp, Discord, Slack and Telegram. Modes `setup`,
+  `learn`, `draft`, `feedback` (edits ledger), `policy`, `status`, `kill`.
+- `scripts/disclosure_policy.py` (stdlib): deterministic send-mode and AI-disclosure verdict per
+  category × channel × jurisdiction × topics, with opt-out and kill switch; draft-only when no
+  owner config exists; unknown jurisdiction uses the strictest of BR and EU. Exit 0 allowed,
+  2 downgraded/blocked, 1 bad input. `scripts/redact.py` strips quotes/forwards and redacts
+  e-mail, URL, CPF, CNPJ and phone before style learning.
+- Owner config and state live outside the repo (`$OWNER_STYLE_DRAFTER_HOME` or
+  `$XDG_CONFIG_HOME/owner-style-drafter`, `$XDG_STATE_HOME/owner-style-drafter`); the skill ships
+  only templates with placeholders. 24 tests, run in CI by
+  `.github/workflows/owner-style-drafter-tests.yml`. Not legal advice.
+
 ## [1.24.0] - 2026-12-17
 
 ### Added — `worktree-gate` per-repository RF03 opt-out (`maos.allowDirectMain`)

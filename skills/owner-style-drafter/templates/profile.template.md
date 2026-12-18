@@ -1,0 +1,37 @@
+<!-- owner-style-drafter profile. Copy to $CFG/profiles/{global.md|categories/<cat>.md|contacts/<id>.md}.
+     Never commit a filled copy. Only redacted owner text; no third-party text, no sensitive content. -->
+# Profile: {level} / {scope}
+
+- level: {global|category|contact}
+- scope: {category-name or contact-id}
+- updated: {iso_date}
+- confidence: {low|medium|high}
+
+## Measured
+
+| Field | Value |
+|---|---|
+| length_words (median / p90) | {n} / {n} |
+| openings (top 3, share) | {"oi" 40%, none 35%, ...} |
+| signoffs (top 3, share) | {"abs" 30%, none 60%, ...} |
+| emoji_rate / position / set | {0.4} / {end} / {😊 🙏} |
+| punctuation | {exclamation 0.2/msg; ellipsis rare; lowercase starts} |
+| language | {pt-BR 90%, en 10%} |
+| formality (1-5) and cue | {2: "você", contractions} |
+| phrases (≤10, redacted) | {"bora", "fechado", ...} |
+
+## Exemplars (≤5, ≤280 chars each, redacted, owner-approved)
+
+1. {exemplar}
+
+## Rules (promoted from the edits ledger)
+
+- {rule} (ledger: {line-ids})
+
+## Not me
+
+- {word, phrase or habit the owner rejected}
+
+## Provenance
+
+sources: {channels} · messages: {n} · words: {n} · range: {from}..{to} · held-out threads: {n} · redact.py: {version}
