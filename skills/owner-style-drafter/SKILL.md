@@ -212,8 +212,10 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`. `kill --erase <contact-i
 that contact's profile, outbox entries and ledger lines (by HMAC), keeping opt-out records
 (they must outlive retention). In the category and global profiles it also removes every
 exemplar and every per-channel Measured block whose provenance names that contact (HMAC), and
-any Measured block without a contact list, then marks the pooled fields built from them
-`stale: relearn`; drafts never use a stale field. Confirm with the owner before erasing.
+any Measured block without a contact list, deletes the Provenance rows of those blocks, then
+marks the pooled fields built from them `stale: relearn`; drafts never use a stale field. No
+record that names the erased contact remains, except the opt-out record. Confirm with the
+owner before erasing.
 
 ## Channels and transport
 

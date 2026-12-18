@@ -582,13 +582,19 @@ class PolicyTests(unittest.TestCase):
     def test_compact_numeric_date_header_history_is_possible_only(self):
         # Bot 4982164421 / 4982545054: compact From/Date headers with numeric timestamps.
         for date in ("2026-12-20 09:00:00 +0000", "2026-12-20T09:00+01:00",
-                     "2026-12-20 09:00 -03:00"):
+                     "2026-12-20 09:00+01:00"):
             text = f"Ok.\n\nFrom: Ana\nDate: {date}\n\nHUMANO\n"
             with self.subTest(date=date):
                 rc, out, _ = self.run_auto(text)
                 self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
                 self.assertIn("optout_possible", out["blocks"])
                 self.assertFalse(out["record_optout"])
+
+    def test_optout_below_scheduling_range_is_recorded(self):
+        # Bot 4982687733: a scheduling range is not a header, so the opt-out below it is new.
+        rc, out, _ = self.run_auto("De: segunda\nData: 20/12/2026 09:00 -10:00\nHUMANO\n")
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertTrue(out["record_optout"])
 
     def test_forwarder_own_trigger_above_forward_still_records(self):
         text = ("HUMANO\n\n---------- Forwarded message ---------\nFrom: Other\n\n> x\n")
@@ -1009,10 +1015,11 @@ class RedactTests(unittest.TestCase):
                      + "Tue, 15 Dec 2026 09:00:00 +0000\n\nsegredo de terceiro\n")
         self.assertEqual(out.strip(), "Fechado.")
 
-    def test_end_of_line_range_with_offset_hour_is_strong_by_design(self):
-        # Ambiguous with "-10:00" offset: treated as a header, which only drafts (fail-safe).
-        out = redact("Ok.\nFrom: a sala\nData: 20/12/2026 09:00 -10:00\nsegredo\n")
-        self.assertEqual(out.strip(), "Ok.")
+    def test_end_of_line_spaced_colon_range_stays_weak(self):
+        # Bot 4982687733: "09:00 -10:00" is a scheduling range; a real opt-out below it must
+        # still be recorded, so the line never corroborates a header on its own.
+        text = "Ok.\nFrom: a sala\nData: 20/12/2026 09:00 -10:00\nsegue o resto\n"
+        self.assertEqual(redact(text).strip(), text.strip())
 
     def test_padded_date_line_is_fast(self):
         text = "Ok.\nFrom: Ana\nDate: " + " " * 500_000 + "\nx\n"
@@ -1026,7 +1033,7 @@ class RedactTests(unittest.TestCase):
                        "From: Ana\nDate: 2026-12-20T09:00:00Z\n",
                        # bot 4982545054: ISO minute precision with a colon offset
                        "From: Ana\nDate: 2026-12-20T09:00+01:00\n",
-                       "From: Ana\nDate: 2026-12-20 09:00 -03:00\n"):
+                       "From: Ana\nDate: 2026-12-20 09:00+01:00\n"):
             with self.subTest(header=header):
                 out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
                 self.assertEqual(out.strip(), "Fechado.")

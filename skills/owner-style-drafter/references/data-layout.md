@@ -52,5 +52,5 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
 - Outbox drafts contain text the owner will send; delete them once sent or rejected.
 - `kill --erase` removes a contact's profile, outbox items and ledger lines. In the category
   and global profiles it deletes that contact's exemplars and every per-channel Measured block
-  that lists the contact (or lists no contacts), and marks the pooled fields built from them
-  `stale: relearn`; opt-out records stay.
+  that lists the contact (or lists no contacts) together with its Provenance row, and marks
+  the pooled fields built from them `stale: relearn`; opt-out records stay.

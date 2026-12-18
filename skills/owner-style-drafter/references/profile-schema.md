@@ -56,8 +56,9 @@ of them expires it becomes `stale: relearn` and the drafter falls back to the ne
 for that field. In category and global profiles each Measured block and its provenance row
 also list the contact HMACs that contributed. `kill --erase` deletes every Measured block
 that lists the erased contact, and deletes any Measured block with no contact list at all,
-because its contributors cannot be checked; the pooled fields built from a deleted block
-become `stale: relearn`.
+because its contributors cannot be checked. It deletes the Provenance row of every deleted
+block too, and removes the contact's HMAC from every pooled field's contact list; the pooled
+fields built from a deleted block become `stale: relearn`.
 
 ## Invariants
 
