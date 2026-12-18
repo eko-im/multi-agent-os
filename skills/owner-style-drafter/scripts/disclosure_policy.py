@@ -338,8 +338,13 @@ def own_disclosure_fragments(cfg) -> list[list[str]]:
     return out
 
 
-def _is_own_line(line: str, own: list[list[str]]) -> bool:
-    return any(all(p in line for p in pieces) for pieces in own)
+def _without_own_text(line: str, own: list[list[str]]) -> str:
+    """Blank out our own disclosure text, keeping whatever the contact wrote around it."""
+    for pieces in own:
+        if all(p in line for p in pieces):
+            for p in pieces:
+                line = line.replace(p, " ")
+    return line
 
 
 def optout_trigger_in(text: str, triggers: list[str],
@@ -353,10 +358,10 @@ def optout_trigger_in(text: str, triggers: list[str],
       opt-out. Our own disclosure line ("... responda HUMANO.") is prose, never standalone.
     - possible: the trigger appears as a whole word inside prose ("quero falar com um humano",
       also "Human Resources"). This only caps the reply at draft (fail-safe); the owner
-      decides, and no opt-out is recorded. Lines holding our own disclosure text (`own`)
-      are ignored for this loose match only."""
+      decides, and no opt-out is recorded. Our own disclosure text (`own`) is blanked out
+      for this loose match only; the contact's words on the same line are still scanned."""
     lines = [_fold(line) for line in text.splitlines() if not line.lstrip().startswith(">")]
-    prose = [line for line in lines if not _is_own_line(line, own or [])]
+    prose = [_without_own_text(line, own or []) for line in lines]
     possible = None
     for trig in triggers:
         words = _fold(trig).split()

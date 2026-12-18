@@ -465,6 +465,13 @@ class PolicyTests(unittest.TestCase):
                             config=cfg)
         self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"))
         self.assertNotIn("optout_possible", out["blocks"])
+        # The contact's own words on the same line as our disclosure are still scanned.
+        same_line = text.rstrip("\n") + " quero falar com um humano\n"
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "autonomous",
+                            "--inbound-file", self.inbound(same_line), config=cfg)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("optout_possible", out["blocks"])
         # A real opt-out below our quoted text still wins.
         rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
                             "BR", "--mode", "autonomous",
