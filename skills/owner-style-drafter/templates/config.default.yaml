@@ -9,10 +9,13 @@ owner:
   name: "{owner_name}"
   languages: [pt-BR, en]
   consent_recorded_at: "{iso_timestamp}"
+consent:
+  style_learning: false           # setup sets true only after the owner's explicit yes
+retention:
+  gmail_days: 30                  # Gmail-derived exemplars/features older than this are skipped
 flags:
   br_pl2338_enacted: false        # true -> professional categories become required_legal in BR
   ca_ab410_enacted: false         # true -> US-CA autonomous becomes required_legal everywhere
-  gmail_derived_retention_days: 30
 defaults:
   mode: draft                     # draft | assisted_send | autonomous
   disclosure: false               # AI disclosure on autonomous sends; required before any autonomy

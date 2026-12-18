@@ -5,7 +5,7 @@ mirrors `CHANNELS` in `scripts/disclosure_policy.py`; the script is the source o
 
 | Channel id | Transport skill | Highest send mode | Style source |
 |---|---|---|---|
-| `gmail`, `email` | `email-messenger`, `use-spark`, `mail-triage-loop` | autonomous (opt-in) | owner's sent mail only; Gmail-derived data kept ≤30 days |
+| `gmail`, `email` | `email-messenger`, `use-spark`, `mail-triage-loop` | autonomous (opt-in) | owner's sent mail only; Gmail-derived data kept ≤`retention.gmail_days` (default 30) days: `draft` skips older exemplars/features by `learned_at` and prompts a relearn |
 | `whatsapp_personal` | `whatsapp-messenger` (linked-device read) | **draft** | manual export by the owner only (platform terms not verified for this use) |
 | `whatsapp_business` | `whatsapp-messenger` (official Cloud API) | autonomous (opt-in, AI ancillary) | owner's sent messages |
 | `discord_user` | `discord-messenger` | **draft** (self-bots are banned) | official data package exported by the owner |

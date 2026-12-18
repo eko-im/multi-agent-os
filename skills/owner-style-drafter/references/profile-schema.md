@@ -29,8 +29,18 @@ opaque id from `contacts.yaml` (for example `c-0007`), never a phone number, e-m
 3. **Exemplars**: ≤5, each ≤280 characters, redacted, owner-approved. Never someone else's text.
 4. **Rules**: promoted rules from the edits ledger, each with its ledger line ids.
 5. **Not me**: words, phrases and habits the owner rejected (from rejected drafts and edits).
-6. **Provenance**: sources (channel names), message count, word count, date range, held-out
-   thread count, the `redact.py` version used. No message ids that reveal a person.
+6. **Provenance**: one row per source channel with `learned_at` (ISO date of the `learn` run),
+   message count, word count, date range, held-out thread count and the `redact.py` version
+   used. Each exemplar and measured field records the source it came from. No message ids
+   that reveal a person.
+
+## Gmail retention
+
+Gmail-derived data is kept at most `retention.gmail_days` days (default 30, a precaution
+under Google's Limited Use policy). In `draft`, the agent skips every exemplar and measured
+field whose Gmail source row has a `learned_at` older than that, falls back to the next
+profile level, and asks the owner to run `learn --channel gmail` again. The next `learn` or
+`status` run deletes the expired Gmail rows.
 
 ## Invariants
 

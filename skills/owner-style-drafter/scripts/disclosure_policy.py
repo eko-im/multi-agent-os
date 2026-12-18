@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 POLICY_VERSION = "1"
 
@@ -61,7 +62,12 @@ PROFESSIONAL_CATEGORIES = {
     "professional", "clients-pf", "clients-pj", "suppliers", "providers", "business-partners",
     "community",
 }
-COMMITMENT_NOTICE_CATEGORIES = {"clients-pf", "clients-pj"}
+# Categories that get the commitment notice whenever a commitment topic is in play (any
+# mode), and always on an autonomous send.
+COMMITMENT_NOTICE_CATEGORIES = {"clients-pf", "clients-pj", "suppliers", "providers",
+                                "business-partners"}
+AUTONOMOUS_NOTICE_CATEGORIES = {"clients-pf", "clients-pj"}
+DEFAULT_OPTOUT_TRIGGERS = ["HUMANO", "HUMAN", "PARAR IA", "STOP AI", "sem robô", "fala você"]
 
 # Per channel: highest send mode the platform terms allow, and whether the owner's
 # messages there may feed style learning.
@@ -118,7 +124,20 @@ def _scalar(raw: str):
         return s[1:-1]
     if s.startswith("[") and s.endswith("]"):
         inner = s[1:-1].strip()
-        return [] if not inner else [_scalar(p) for p in inner.split(",")]
+        if not inner:
+            return []
+        parts = inner.split(",")
+        if parts[-1].strip() == "":
+            parts = parts[:-1]  # one trailing comma is valid YAML: [gmail,]
+        items = []
+        for p in parts:
+            if p.strip() == "":
+                raise InputError(f"empty item in inline list {s[:40]!r}")
+            item = _scalar(p)
+            if item is None:
+                raise InputError(f"null item in inline list {s[:40]!r}")
+            items.append(item)
+        return items
     if s.startswith("{") or s.startswith("|") or s.startswith(">") or s.startswith("&"):
         raise InputError(f"unsupported YAML construct: {s[:20]!r}")
     low = s.lower()
@@ -266,6 +285,35 @@ def _get_list(cfg, *keys, allowed) -> list:
     return val
 
 
+def _get_str_list(cfg, *keys, default: list[str]) -> list[str]:
+    val = _get(cfg, *keys, default=None)
+    if val is None:
+        return list(default)
+    if not isinstance(val, list) or not val or not all(isinstance(v, str) and v.strip()
+                                                         for v in val):
+        raise InputError(f"config {'.'.join(keys)} must be a non-empty list of strings")
+    return val
+
+
+def _fold(text: str) -> str:
+    """Lowercase and drop accents, so 'sem robo' and 'SEM ROBÔ' compare equal."""
+    nfkd = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+
+
+def optout_trigger_in(text: str, triggers: list[str]) -> str | None:
+    """Return the first trigger found as a whole word/phrase (any spacing), else None.
+
+    Fail-closed by design: a false positive only turns a reply into a draft."""
+    folded = _fold(text)
+    for trig in triggers:
+        words = _fold(trig).split()
+        pattern = r"(?<!\w)" + r"\s+".join(re.escape(w) for w in words) + r"(?!\w)"
+        if words and re.search(pattern, folded):
+            return trig
+    return None
+
+
 def mode_min(a: str, b: str) -> str:
     return a if MODES.index(a) <= MODES.index(b) else b
 
@@ -309,6 +357,9 @@ def decide(args) -> dict:
     auto_cats = _get_list(cfg, "modes", "autonomous_categories", allowed=CATEGORIES)
     auto_chans = _get_list(cfg, "modes", "autonomous_channels", allowed=CHANNELS)
     approved_sources = _get_list(cfg, "style", "approved_sources", allowed=CHANNELS)
+    consent_style = _get_bool(cfg, "consent", "style_learning")
+    triggers = _get_str_list(cfg, "opt_out", "triggers", default=DEFAULT_OPTOUT_TRIGGERS)
+    inbound = _read_text(args.inbound_file, "inbound") if args.inbound_file else None
     blocks, reasons = [], []
     channel = CHANNELS[args.channel]
     ceiling = "autonomous"
@@ -324,6 +375,9 @@ def decide(args) -> dict:
     # Style learning is a separate question from replying.
     if args.purpose == "style_source":
         src = channel["style_source"]
+        if not consent_style:
+            cap("blocked", "consent_missing", "the owner has not consented to style learning "
+                "(config consent.style_learning must be true)")
         if src == "blocked":
             cap("blocked", f"style_source_blocked:{args.channel}",
                 f"{args.channel} may not feed style learning (platform terms or not the owner's"
@@ -360,7 +414,8 @@ def decide(args) -> dict:
 
     # 2. Platform terms.
     if MODES.index(channel["ceiling"]) < MODES.index("autonomous"):
-        block_id = f"channel_ceiling:{args.channel}" if args.mode == "autonomous" else None
+        capped = MODES.index(args.mode) > MODES.index(channel["ceiling"])
+        block_id = f"channel_ceiling:{args.channel}" if capped else None
         why = (f"{args.channel} is a personal account: the owner sends it"
                if args.channel in PERSONAL_ACCOUNT_CHANNELS
                else f"{args.channel} allows at most {channel['ceiling']}")
@@ -380,6 +435,10 @@ def decide(args) -> dict:
             "existing --optout file (setup creates an empty one)")
     if opted_out:
         cap("draft", "opt_out", "contact opted out of AI replies; owner must re-enable")
+    hit = optout_trigger_in(inbound, triggers) if inbound else None
+    if hit:
+        cap("draft", "optout_trigger_in_thread", f"latest inbound message contains opt-out "
+            f"trigger {hit!r}: record the opt-out and reply with the acknowledgment as a draft")
 
     # 4. Category hard limits.
     if args.category in DRAFT_ONLY_CATEGORIES:
@@ -420,8 +479,13 @@ def decide(args) -> dict:
         text_keys.append("when_asked")
     if allowed == "autonomous" and (disclosure_on or level in (RP, RL)):
         text_keys = ["first_message", "footer", "when_asked"]
-        if args.category in COMMITMENT_NOTICE_CATEGORIES:
+        if args.category in AUTONOMOUS_NOTICE_CATEGORIES:
             text_keys.append("commitment_notice")
+    if args.category in COMMITMENT_NOTICE_CATEGORIES and \
+            any(t in COMMITMENT_TOPICS for t in topics) and "commitment_notice" not in text_keys:
+        text_keys.append("commitment_notice")
+    if hit:
+        text_keys.append("optout_ack")
     if allowed != args.mode:
         reasons.append(f"requested {args.mode}, allowed {allowed}")
     return {
@@ -429,7 +493,7 @@ def decide(args) -> dict:
         "channel": args.channel, "jurisdiction": jurisdiction, "requested_mode": args.mode,
         "allowed_mode": allowed, "disclosure_level": disclosure_level, "text_keys": text_keys,
         "blocks": blocks, "reasons": reasons, "truthful_when_asked": True,
-        "_requested_ok": allowed == args.mode,
+        "record_optout": bool(hit), "_requested_ok": allowed == args.mode,
     }
 
 
@@ -443,6 +507,8 @@ def main(argv=None) -> int:
     p.add_argument("--contact-id", dest="contact_id")
     p.add_argument("--config")
     p.add_argument("--optout")
+    p.add_argument("--inbound-file", dest="inbound_file",
+                   help="file holding the latest inbound message (checked for opt-out triggers)")
     p.add_argument("--purpose", choices=["reply", "style_source"], default="reply")
     try:
         args = p.parse_args(argv)

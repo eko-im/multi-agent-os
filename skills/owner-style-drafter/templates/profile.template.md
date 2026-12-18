@@ -34,4 +34,6 @@
 
 ## Provenance
 
-sources: {channels} · messages: {n} · words: {n} · range: {from}..{to} · held-out threads: {n} · redact.py: {version}
+| source | learned_at | messages | words | range | held-out threads | redact.py |
+|---|---|---|---|---|---|---|
+| {channel} | {iso_date} | {n} | {n} | {from}..{to} | {n} | {version} |

@@ -134,11 +134,36 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(out["allowed_mode"], "blocked")
         self.assertIn("style_source_blocked:telegram_user_api", out["blocks"])
 
+    def consent_cfg(self, extra: str = "") -> str:
+        path = os.path.join(self.tmp.name, "consent.yaml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(PERMISSIVE.format(disclosure="false")
+                     + "consent:\n  style_learning: true\n" + extra)
+        return path
+
     def test_gmail_style_source_allowed(self):
         rc, out, _ = policy("--category", "friends", "--channel", "gmail",
-                            "--purpose", "style_source")
+                            "--purpose", "style_source", config=self.consent_cfg())
         self.assertEqual(rc, 0)
         self.assertEqual(out["style_source"], "owner_outgoing_only")
+
+    # ---- bot finding 4: consent gate for style learning ------------------------------------
+    def test_style_source_without_consent_is_blocked(self):
+        for cfg in (None, self.cfg()):
+            with self.subTest(cfg=cfg):
+                rc, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                    "--purpose", "style_source", config=cfg)
+                self.assertEqual((rc, out["allowed_mode"]), (2, "blocked"))
+                self.assertIn("consent_missing", out["blocks"])
+
+    def test_quoted_consent_is_bad_input(self):
+        path = os.path.join(self.tmp.name, "qc.yaml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('consent:\n  style_learning: "true"\n')
+        rc, _, err = policy("--category", "friends", "--channel", "gmail",
+                            "--purpose", "style_source", config=path)
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(err)["error"], "bad_input")
 
     def test_whatsapp_personal_autonomous_blocked(self):
         rc, out, _ = policy("--category", "friends", "--channel", "whatsapp_personal",
@@ -285,8 +310,7 @@ class PolicyTests(unittest.TestCase):
                             "--purpose", "style_source")
         self.assertEqual(rc, 2)
         self.assertIn("style_source_needs_approval:slack_user", out["blocks"])
-        cfg = self.write("a.yaml", PERMISSIVE.format(disclosure="false")
-                         + "style:\n  approved_sources: [slack_user]\n")
+        cfg = self.consent_cfg("style:\n  approved_sources: [slack_user]\n")
         rc2, out2, _ = policy("--category", "professional", "--channel", "slack_user",
                               "--purpose", "style_source", config=cfg)
         self.assertEqual((rc2, out2["allowed_mode"]), (0, "learn"))
@@ -337,6 +361,97 @@ class PolicyTests(unittest.TestCase):
                 self.assertIsNone(out)
                 self.assertEqual(json.loads(err)["error"], "bad_input")
                 self.assertNotIn("Traceback", err)
+
+    # ---- bot finding 1: opt-out trigger in the inbound thread wins -------------------------
+    def inbound(self, text: str) -> str:
+        path = os.path.join(self.tmp.name, "inbound.txt")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def test_inbound_optout_trigger_caps_to_draft_and_asks_to_record(self):
+        for text in ("ok mas quero falar com HUMANO", "please, stop   ai now",
+                     "Sem robo, por favor", "fala você!"):
+            with self.subTest(text=text):
+                rc, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                    "--jurisdiction", "BR", "--mode", "autonomous",
+                                    "--inbound-file", self.inbound(text), config=self.cfg())
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertIn("optout_trigger_in_thread", out["blocks"])
+                self.assertTrue(out["record_optout"])
+                self.assertIn("optout_ack", out["text_keys"])
+
+    def test_inbound_without_trigger_is_not_an_optout(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "assisted_send",
+                            "--inbound-file", self.inbound("humanidade e humanos, bom dia"),
+                            config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (0, "assisted_send"))
+        self.assertFalse(out["record_optout"])
+
+    def test_config_triggers_replace_defaults(self):
+        cfg = self.write("t.yaml", PERMISSIVE.format(disclosure="true")
+                         + "opt_out:\n  triggers: [PESSOA REAL]\n")
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--mode",
+                            "assisted_send", "--inbound-file",
+                            self.inbound("quero uma pessoa real"), config=cfg)
+        self.assertEqual(rc, 2)
+        self.assertIn("optout_trigger_in_thread", out["blocks"])
+
+    def test_optout_record_without_key_keeps_ai_disabled(self):
+        # Fail-closed by design: a record for the contact that omits ai_disabled counts
+        # as opted out.
+        optout = self.write("nokey.jsonl", json.dumps({"contact_id": "c-7"}) + "\n")
+        rc, out, _ = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                            "BR", "--mode", "assisted_send", "--contact-id", "c-7",
+                            config=self.cfg(), optout=optout)
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("opt_out", out["blocks"])
+
+    # ---- bot finding 5: commitment notice in every mode ------------------------------------
+    def test_commitment_notice_in_draft_for_b2b_categories(self):
+        for cat in ("clients-pf", "clients-pj", "suppliers", "providers", "business-partners"):
+            with self.subTest(category=cat):
+                rc, out, _ = policy("--category", cat, "--channel", "gmail", "--mode",
+                                    "draft", "--topics", "price")
+                self.assertEqual(rc, 0)
+                self.assertIn("commitment_notice", out["text_keys"])
+
+    def test_no_commitment_notice_without_topic_or_for_friends(self):
+        _, out, _ = policy("--category", "suppliers", "--channel", "gmail", "--mode", "draft")
+        self.assertNotIn("commitment_notice", out["text_keys"])
+        _, out2, _ = policy("--category", "friends", "--channel", "gmail", "--mode", "draft",
+                            "--topics", "payment")
+        self.assertNotIn("commitment_notice", out2["text_keys"])
+
+    # ---- bot finding 8: trailing comma in inline lists -------------------------------------
+    def test_inline_list_trailing_comma_parses(self):
+        cfg = self.write("tc.yaml", PERMISSIVE.format(disclosure="true").replace(
+            "autonomous_channels: [gmail, whatsapp_personal, whatsapp_business, "
+            "telegram_bot_api]", "autonomous_channels: [gmail,]"))
+        rc, out, err = policy("--category", "friends", "--channel", "gmail", "--jurisdiction",
+                              "BR", "--mode", "autonomous", config=cfg)
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), err)
+
+    def test_inline_list_empty_or_null_item_rejected(self):
+        for bad in ("[gmail,,email]", "[,gmail]", "[gmail, null]", "[gmail, ~]"):
+            with self.subTest(bad=bad):
+                cfg = self.write("bad-list.yaml", f"modes:\n  autonomous_channels: {bad}\n")
+                rc, _, err = policy("--category", "friends", "--channel", "gmail",
+                                    config=cfg)
+                self.assertEqual(rc, 1)
+                self.assertEqual(json.loads(err)["error"], "bad_input")
+
+    # ---- bot finding 10: channel_ceiling recorded whenever it caps -------------------------
+    def test_channel_ceiling_block_recorded_for_assisted_send(self):
+        rc, out, _ = policy("--category", "friends", "--channel", "whatsapp_personal",
+                            "--jurisdiction", "BR", "--mode", "assisted_send",
+                            config=self.cfg())
+        self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+        self.assertIn("channel_ceiling:whatsapp_personal", out["blocks"])
+        _, draft, _ = policy("--category", "friends", "--channel", "whatsapp_personal",
+                             "--mode", "draft", config=self.cfg())
+        self.assertNotIn("channel_ceiling:whatsapp_personal", draft["blocks"])
 
     def test_malformed_config_exit_1(self):
         bad = os.path.join(self.tmp.name, "bad.yaml")
@@ -422,6 +537,26 @@ class RedactTests(unittest.TestCase):
     def test_redacts_spaced_cpf(self):
         out = redact("cpf 123 456 789 09 ok")
         self.assertEqual(out.strip(), "cpf {cpf} ok")
+
+    # ---- bot finding 7: North American phone formats ---------------------------------------
+    def test_redacts_north_american_phones(self):
+        for phone in ("(415) 555-2671", "+1 202-555-0123", "202.555.0123", "+1 (415) 555-2671"):
+            with self.subTest(phone=phone):
+                self.assertEqual(redact(f"call {phone} today").strip(),
+                                 "call {phone} today")
+
+    def test_plain_numbers_are_not_phones(self):
+        text = "pedido 2026 com 12 itens, total 345"
+        self.assertEqual(redact(text).strip(), text)
+
+    # ---- bot finding 9: Subject/Assunto corroborate an Outlook header ----------------------
+    def test_outlook_header_with_subject_field_is_cut(self):
+        for header in ("From: Someone\nSubject: Re: plan\n",
+                       "De: Fulano\nAssunto: Re: plano\n",
+                       "From: Someone\nTo: Me\nSubject: Re: plan\n"):
+            with self.subTest(header=header):
+                out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
+                self.assertEqual(out.strip(), "Fechado.")
 
     def test_redacts_split_mobile_phone(self):
         for phone in ("(11) 9 1234-5678", "+44 20 9 1234-5678"):

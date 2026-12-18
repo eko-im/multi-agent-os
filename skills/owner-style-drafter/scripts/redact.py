@@ -27,8 +27,14 @@ FORWARD_HEADER = re.compile(
 
 # Outlook-style header block: `De:`/`From:` followed within 3 lines by another header field.
 OUTLOOK_FROM = re.compile(r"^\s*\*?(?:de|from)\s*:\*?\s+\S", re.IGNORECASE)
-OUTLOOK_FIELD = re.compile(r"^\s*\*?(?:enviado|enviada|sent|data|date|para|to)\s*:",
-                           re.IGNORECASE)
+OUTLOOK_FIELD = re.compile(
+    r"^\s*\*?(?:enviado|enviada|sent|data|date|para|to|subject|assunto)\s*:", re.IGNORECASE
+)
+# Fields that almost never open owner prose; one of them corroborates a From/De line alone.
+# `To:`/`Para:` stay weak ("To: be honest...") and need a second field or an address.
+OUTLOOK_STRONG_FIELD = re.compile(
+    r"^\s*\*?(?:enviado|enviada|sent|data|date|subject|assunto)\s*:", re.IGNORECASE
+)
 
 # Bounded on both sides: a left lookbehind stops the engine from rescanning a long
 # `@`-less run from every offset (quadratic), and the length caps follow RFC 5321.
@@ -38,6 +44,11 @@ EMAIL = re.compile(
 URL = re.compile(r"\b(?:https?://|www\.)[^\s<>\"')\]]+", re.IGNORECASE)
 CNPJ = re.compile(r"(?<!\d)\d{2}[.\s]?\d{3}[.\s]?\d{3}/?\d{4}[-\s]?\d{2}(?!\d)")
 CPF = re.compile(r"(?<!\d)\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}(?!\d)")
+# North American numbers: (415) 555-2671, +1 202-555-0123, 202.555.0123. The separator
+# between the 3- and 4-digit groups is required, so plain digit runs are left to the others.
+NA_PHONE = re.compile(
+    r"(?<![\w+])(?:\+1[\s.\-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.\-])\d{3}[\s.\-]\d{4}(?!\d)"
+)
 PHONE = re.compile(
     r"(?<![\w+])(?:\+\d{1,3}[\s.\-]?)?(?:\(?\d{2,3}\)?[\s.\-]?)?"
     r"(?:9[\s.\-]?\d{4}|\d{4,5})[\s.\-]?\d{4}(?!\d)"
@@ -55,8 +66,10 @@ def _is_cut(lines: list[str], i: int) -> bool:
     if OUTLOOK_FROM.match(line):
         # A real header carries an address on the From line or at least two more header fields;
         # owner prose such as "From: the start..." / "To: be honest..." must not cut the sample.
-        fields = sum(bool(OUTLOOK_FIELD.match(n)) for n in lines[i + 1:i + 4])
-        return fields >= 2 or (fields >= 1 and "@" in line)
+        window = lines[i + 1:i + 4]
+        fields = sum(bool(OUTLOOK_FIELD.match(n)) for n in window)
+        strong = any(OUTLOOK_STRONG_FIELD.match(n) for n in window)
+        return fields >= 2 or strong or (fields >= 1 and "@" in line)
     return False
 
 
@@ -81,6 +94,7 @@ def redact(text: str) -> str:
     text = URL.sub("{url}", text)
     text = CNPJ.sub("{cnpj}", text)
     text = CPF.sub("{cpf}", text)
+    text = NA_PHONE.sub("{phone}", text)
     text = PHONE.sub("{phone}", text)
     return text
 
