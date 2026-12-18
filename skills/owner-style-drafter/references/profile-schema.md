@@ -53,7 +53,11 @@ re-measures from data. That deletion and marking is the only write `status` make
 Each profile keeps one **Measured** block per source channel (with `learned_at`), plus a
 **Pooled** block the drafter reads. A pooled field lists the sources it came from; when one
 of them expires it becomes `stale: relearn` and the drafter falls back to the next level
-for that field.
+for that field. In category and global profiles each Measured block and its provenance row
+also list the contact HMACs that contributed. `kill --erase` deletes every Measured block
+that lists the erased contact, and deletes any Measured block with no contact list at all,
+because its contributors cannot be checked; the pooled fields built from a deleted block
+become `stale: relearn`.
 
 ## Invariants
 

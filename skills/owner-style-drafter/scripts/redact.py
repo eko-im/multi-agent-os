@@ -56,10 +56,13 @@ _MONTH_OR_DAY = (
 # ("Date: 2026-12-20 at 09:00") has neither seconds nor a zone, so it stays weak.
 _NUMERIC_TS = (
     r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
-    # Without seconds the zone must look like a client wrote it ("09:00 -0300", "09:00Z",
-    # "09:00 UTC"); "09:00-10:00" or "14:00 -15:30" is a time range in owner prose.
-    r"[T\s,]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?"
-    r"|z|\s+(?:utc|gmt|[+-]\d{4}))(?![\w:])"
+    # Without seconds the zone must look like a client wrote it: ISO "T09:00+01:00" /
+    # "T09:00Z", "09:00 -0300", "09:00 UTC", "09:00+01:00", or a colon offset that ends the
+    # line ("09:00 -03:00"). "09:00-10:00" and "14:00 -15:30 slot" are time ranges in prose.
+    r"(?:[T\s,]+\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?"
+    r"|T\d{1,2}:\d{2}(?:z|[+-]\d{2}:?\d{2})"
+    r"|[\s,]+\d{1,2}:\d{2}(?:z|\s+(?:utc|gmt|[+-]\d{4})|\+\d{2}:?\d{2}"
+    r"|\s+[+-](?:0\d|1[0-4]):(?:00|30|45)\s*$))(?![\w:])"
 )
 DATE_TIMESTAMP_FIELD = re.compile(
     r"^\s*\*?(?:data|date)\s*:\*?\s*(?:"
@@ -135,7 +138,9 @@ def _is_cut(lines: list[str], i: int) -> bool:
         # owner prose such as "From: the start..." / "To: be honest..." must not cut the sample.
         window = lines[i + 1:i + 4]
         fields = sum(bool(OUTLOOK_FIELD.match(n)) for n in window)
-        strong = any(OUTLOOK_STRONG_FIELD.match(n) or DATE_TIMESTAMP_FIELD.match(n)
+        # Header field lines are short; cap what the lookahead-heavy timestamp regex sees so a
+        # padded line cannot make it quadratic.
+        strong = any(OUTLOOK_STRONG_FIELD.match(n) or DATE_TIMESTAMP_FIELD.match(n[:200])
                      for n in window)
         return fields >= 2 or strong or (fields >= 1 and "@" in line)
     return False
