@@ -583,6 +583,38 @@ class PolicyTests(unittest.TestCase):
                 self.assertEqual(out["blocks"], [])
                 self.assertFalse(out["record_optout"])
 
+    # ---- delta 71a27ea4 P2: Outlook body above the first '>' stays ambiguous ---------------
+    def outlook_then_tail(self, tail: str, after: str = "") -> str:
+        import textwrap
+        disclosure = ("🤖 Resposta enviada pelo assistente de IA de Fulano, em nome dele(a). "
+                      "Ele(a) revisa depois. Para falar direto, responda HUMANO.")
+        return ("Ok\n\nFrom: Assistente <bot@example.com>\n"
+                "Sent: Tuesday, December 15, 2026 9:00 AM\nTo: Me\nSubject: Re: plano\n\n"
+                "Claro\n" + "\n".join(textwrap.wrap(disclosure, 60)) + "\n\n" + tail
+                + "> q\n" + after)
+
+    TAILS = {
+        "german": "Am Mo., 14. Dez. 2026 um 08:00 Uhr schrieb Me <me@x.com>:\n",
+        "name_wrote": "Fulano <f@x.com> wrote:\n",
+        "none": "",
+    }
+
+    def test_outlook_body_above_first_quote_is_ambiguous(self):
+        for name, tail in self.TAILS.items():
+            with self.subTest(tail=name):
+                rc, out, _ = self.run_auto(self.outlook_then_tail(tail))
+                self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), out)
+                self.assertEqual(out["blocks"], [])
+                self.assertFalse(out["record_optout"])
+
+    def test_humano_bottom_posted_after_quotes_in_outlook_segment_still_records(self):
+        for name, tail in self.TAILS.items():
+            with self.subTest(tail=name):
+                rc, out, _ = self.run_auto(self.outlook_then_tail(tail, after="\nHUMANO\n"))
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertIn("optout_trigger_in_thread", out["blocks"])
+                self.assertTrue(out["record_optout"])
+
     def test_someone_elses_humano_in_outlook_block_above_gmail_history(self):
         rc, out, _ = self.run_auto(self.outlook_over_gmail("Segue abaixo.\nHUMANO"))
         self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))

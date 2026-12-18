@@ -20,7 +20,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from redact import _is_cut as is_reply_header, header_span  # noqa: E402  (stdlib sibling)
+from redact import OUTLOOK_FROM, _is_cut as is_reply_header, header_span  # noqa: E402
 
 POLICY_VERSION = "1"
 
@@ -444,7 +444,10 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
        runs until the next header). Header lines always go to the ambiguous string, never
        dropped and never recorded.
     3. A segment WITH `>` lines: its non-`>`, non-header lines are the contact's new text
-       (bottom-posted or interleaved between quotes) and join `new`.
+       (bottom-posted or interleaved between quotes) and join `new`. In an Outlook
+       From/Sent segment, the body ABOVE the first `>` line is the earlier sender's
+       unprefixed text (an unrecognized nested attribution may sit between it and the
+       quotes), so it stays ambiguous; only lines from the first `>` onward can be new.
     4. A segment WITHOUT `>` lines (unprefixed forward or Outlook block) is ambiguous.
     The ambiguous text is returned as one whitespace-collapsed string for a loose-only scan."""
     lines = text.splitlines()
@@ -460,10 +463,13 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
         while j < n and not header_span(lines, j):
             j += 1
         body = lines[i + span:j]
-        if any(ln.lstrip().startswith(">") for ln in body):
-            new += [ln for ln in body if not ln.lstrip().startswith(">")]
-        else:
+        first_gt = next((k for k, ln in enumerate(body) if ln.lstrip().startswith(">")), None)
+        if first_gt is None:
             ambiguous += body
+        else:
+            lead = first_gt if OUTLOOK_FROM.match(lines[i]) else 0
+            ambiguous += body[:lead]
+            new += [ln for ln in body[lead:] if not ln.lstrip().startswith(">")]
         i = j
     hist = _squash(" ".join(ambiguous))
     return new, (hist or None)

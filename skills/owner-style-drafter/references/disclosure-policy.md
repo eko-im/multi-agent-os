@@ -116,7 +116,11 @@ Matching rule (`disclosure_policy.py --inbound-file`):
      "To: HUMANO" or a trigger swallowed by a wrapped attribution still gives `possible`.
    - A segment **with** `>` lines: its non-`>` lines are the contact's new text
      (bottom-posted or interleaved between quotes). Reading only the tail after the last
-     `>` line would miss an interleaved "HUMANO" (fail-open).
+     `>` line would miss an interleaved "HUMANO" (fail-open). Exception: in a segment opened
+     by an Outlook From/Sent block, the body **above the first `>` line** is the earlier
+     sender's unprefixed text (a nested attribution the parser does not recognize, such as
+     "Am ... schrieb ...:" or "Fulano <...> wrote:", may sit between it and the quotes), so
+     it stays ambiguous. Only lines from the first `>` onward can be new text.
    - A segment **without** `>` lines (an unprefixed forward or Outlook block, even when
      Gmail `>` history follows further down) is **ambiguous**: it may be our own earlier
      message or someone else's text.
