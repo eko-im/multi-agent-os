@@ -57,13 +57,38 @@ _MONTH_OR_DAY = (
 _NUMERIC_TS = (
     r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
     # Without seconds the zone must look like a client wrote it: ISO "T09:00+01:00" /
-    # "T09:00Z", "09:00 -0300", "09:00 UTC" or "09:00+01:00". A spaced colon form
-    # ("09:00 -10:00") is a scheduling range as often as an offset; reading it as a header
-    # would turn a real opt-out below it into a mere `optout_possible`, so it stays weak.
+    # "T09:00Z", "09:00 -0300", "09:00 UTC", "09:00+01:00" or "09:00 +01:00" (a range never
+    # uses "+"). The spaced minus colon form is decided in `_spaced_minus_offset`.
     r"(?:[T\s,]+\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*(?:z|utc|gmt|[+-]\d{2}:?\d{2}))?"
     r"|T\d{1,2}:\d{2}(?:z|[+-]\d{2}:?\d{2})"
-    r"|[\s,]+\d{1,2}:\d{2}(?:z|\s+(?:utc|gmt|[+-]\d{4})|\+\d{2}:?\d{2}))(?![\w:])"
+    r"|[\s,]+\d{1,2}:\d{2}(?:z|\s+(?:utc|gmt|[+-]\d{4})|\s*\+\d{2}:?\d{2}))(?![\w:])"
 )
+# "09:00 -03:00" (offset) vs "09:00 -10:00" (scheduling range). A range ends later than it
+# starts, so the minus form counts as an offset only when the second value is earlier than
+# the first and looks like a real zone (hour <= 12, minutes 00/30/45). A Hawaii header
+# ("09:00 -10:00") is then read as weak; its Subject/To fields still cut it.
+_SPACED_MINUS = re.compile(
+    r"^\s*\*?(?:data|date|enviado|enviada|sent)\s*:\*?\s*.*?"
+    r"(?:(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})"
+    r"[T\s,]+(\d{1,2}):(\d{2})\s+-(\d{2}):(00|30|45)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _spaced_minus_offset(line: str) -> bool:
+    m = _SPACED_MINUS.match(line)
+    if not m:
+        return False
+    h1, m1, h2, m2 = (int(g) for g in m.groups())
+    return h2 <= 12 and (h2, m2) < (h1, m1)
+
+
+def is_mail_timestamp(line: str) -> bool:
+    """True when a Date:/Data: header line carries a mail-client timestamp."""
+    line = " ".join(line.split())[:200]  # header lines are short; keeps the regex linear
+    return bool(DATE_TIMESTAMP_FIELD.match(line)) or _spaced_minus_offset(line)
+
+
 DATE_TIMESTAMP_FIELD = re.compile(
     r"^\s*\*?(?:data|date)\s*:\*?\s*(?:"
     r"(?=.*\b(?:19|20)\d{2}\b)(?=.*\b\d{1,2}:\d{2}\b)"
@@ -140,9 +165,7 @@ def _is_cut(lines: list[str], i: int) -> bool:
         fields = sum(bool(OUTLOOK_FIELD.match(n)) for n in window)
         # Header field lines are short; cap what the lookahead-heavy timestamp regex sees so a
         # padded line cannot make it quadratic.
-        strong = any(OUTLOOK_STRONG_FIELD.match(n)
-                     or DATE_TIMESTAMP_FIELD.match(" ".join(n.split())[:200])
-                     for n in window)
+        strong = any(OUTLOOK_STRONG_FIELD.match(n) or is_mail_timestamp(n) for n in window)
         return fields >= 2 or strong or (fields >= 1 and "@" in line)
     return False
 

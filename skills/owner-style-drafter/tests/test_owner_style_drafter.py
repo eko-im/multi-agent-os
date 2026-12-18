@@ -582,7 +582,8 @@ class PolicyTests(unittest.TestCase):
     def test_compact_numeric_date_header_history_is_possible_only(self):
         # Bot 4982164421 / 4982545054: compact From/Date headers with numeric timestamps.
         for date in ("2026-12-20 09:00:00 +0000", "2026-12-20T09:00+01:00",
-                     "2026-12-20 09:00+01:00"):
+                     "2026-12-20 09:00+01:00", "2026-12-20 09:00 +01:00",
+                     "2026-12-20 09:00 -03:00"):
             text = f"Ok.\n\nFrom: Ana\nDate: {date}\n\nHUMANO\n"
             with self.subTest(date=date):
                 rc, out, _ = self.run_auto(text)
@@ -1033,7 +1034,10 @@ class RedactTests(unittest.TestCase):
                        "From: Ana\nDate: 2026-12-20T09:00:00Z\n",
                        # bot 4982545054: ISO minute precision with a colon offset
                        "From: Ana\nDate: 2026-12-20T09:00+01:00\n",
-                       "From: Ana\nDate: 2026-12-20 09:00+01:00\n"):
+                       "From: Ana\nDate: 2026-12-20 09:00+01:00\n",
+                       # bot 4982883874: spaced offsets; "-03:00" is earlier than 09:00
+                       "From: Ana\nDate: 2026-12-20 09:00 +01:00\n",
+                       "From: Ana\nDate: 2026-12-20 09:00 -03:00\n"):
             with self.subTest(header=header):
                 out = redact(f"Fechado.\n\n{header}\nsegredo de terceiro\n")
                 self.assertEqual(out.strip(), "Fechado.")
