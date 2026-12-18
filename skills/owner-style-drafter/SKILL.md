@@ -136,10 +136,10 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    `>`-quoted lines and still finds a trigger bottom-posted below a reply header. Above
    draft, the policy caps at draft when the file is not passed (`inbound_unverifiable`).
 3. **Opt-out first.** The policy splits the message at the first reply or forward header:
-   text above it, plus non-`>` lines bottom-posted after the last `>` line, is the contact's
-   new text; `>`-quoted history is ignored; an unprefixed forward or Outlook block is
-   ambiguous history (see `references/disclosure-policy.md`). If the policy finds a
-   standalone opt-out trigger in the new text (built-in triggers plus any in
+   text above it, plus every non-`>`, non-header line inside `>`-quoted history (bottom-posted
+   or interleaved), is the contact's new text; `>` lines are ignored; an unprefixed forward
+   or Outlook block is ambiguous history (see `references/disclosure-policy.md`). If the
+   policy finds a standalone opt-out trigger in the new text (built-in triggers plus any in
    `opt_out.triggers`): append
    `{"contact_id": "<id>", "ai_disabled": true, "ts": "..."}` to `$STATE/optout.jsonl`,
    write the `optout_ack` text as a **draft**, notify the owner, and stop. Never take the

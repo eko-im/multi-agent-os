@@ -68,6 +68,30 @@ def _header_at(lines: list[str], i: int, k: int) -> bool:
         QUOTE_HEADER.match(" ".join(s.strip() for s in lines[i:i + k])))
 
 
+# Extra Outlook header lines that may follow the From/De line inside one header block.
+OUTLOOK_CONT = re.compile(r"^\s*\*?(?:cc|cco|bcc)\s*:", re.IGNORECASE)
+
+
+def header_span(lines: list[str], i: int) -> int:
+    """Number of lines the reply/forward header starting at line i covers (0 = no header).
+
+    A wrapped Gmail attribution covers 2-3 lines; an Outlook block covers the From/De line
+    plus the header fields right after it."""
+    if not _is_cut(lines, i):
+        return 0
+    line = lines[i]
+    if QUOTE_HEADER.match(line) or FORWARD_HEADER.match(line):
+        return 1
+    for k in (2, 3):
+        if _header_at(lines, i, k):
+            return k
+    span = 1
+    while i + span < len(lines) and (OUTLOOK_FIELD.match(lines[i + span])
+                                     or OUTLOOK_CONT.match(lines[i + span])):
+        span += 1
+    return span
+
+
 def _is_cut(lines: list[str], i: int) -> bool:
     line = lines[i]
     if QUOTE_HEADER.match(line) or FORWARD_HEADER.match(line):

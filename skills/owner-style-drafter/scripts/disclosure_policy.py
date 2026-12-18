@@ -20,7 +20,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from redact import _is_cut as is_reply_header  # noqa: E402  (sibling script, stdlib only)
+from redact import _is_cut as is_reply_header, header_span  # noqa: E402  (stdlib sibling)
 
 POLICY_VERSION = "1"
 
@@ -131,7 +131,7 @@ def _scalar(raw: str):
     if s == "" or s in ("~", "null"):
         return None
     if (s[0] == s[-1]) and s[0] in "\"'" and len(s) >= 2:
-        return s[1:-1]
+        return _unquote(s)
     if s.startswith("[") and s.endswith("]"):
         inner = s[1:-1].strip()
         if not inner:
@@ -160,15 +160,54 @@ def _scalar(raw: str):
     return s
 
 
+def _unquote(s: str) -> str:
+    """YAML quoting rules: in '...', '' is a literal quote; in "...", backslash escapes."""
+    body = s[1:-1]
+    if s[0] == "'":
+        if re.search(r"(?<!')'(?!')", body.replace("''", "")):
+            raise InputError(f"unescaped quote in {s[:40]!r}")
+        return body.replace("''", "'")
+    out, i = [], 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\":
+            if i + 1 >= len(body):
+                raise InputError(f"dangling backslash in {s[:40]!r}")
+            nxt = body[i + 1]
+            out.append({"n": "\n", "t": "\t"}.get(nxt, nxt))
+            i += 2
+            continue
+        if ch == '"':
+            raise InputError(f"unescaped quote in {s[:40]!r}")
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _split_inline(inner: str, whole: str) -> list[str]:
-    """Split an inline list on commas outside quotes: ["STOP, AI", x] -> 2 items."""
-    parts, buf, quote = [], [], None
-    for ch in inner:
-        if quote:
+    """Split an inline list on commas outside quotes: ["STOP, AI", x] -> 2 items.
+
+    A quote opens only at the start of an item (`[HUMANO, don't reply]` is 2 plain items).
+    Inside '...', '' is an escaped quote; inside "...", backslash escapes the next char."""
+    parts, buf, quote, i = [], [], None, 0
+    while i < len(inner):
+        ch = inner[i]
+        if quote == "'":
             buf.append(ch)
-            if ch == quote:
+            if ch == "'":
+                if i + 1 < len(inner) and inner[i + 1] == "'":
+                    buf.append("'")
+                    i += 1
+                else:
+                    quote = None
+        elif quote == '"':
+            buf.append(ch)
+            if ch == "\\" and i + 1 < len(inner):
+                buf.append(inner[i + 1])
+                i += 1
+            elif ch == '"':
                 quote = None
-        elif ch in "\"'":
+        elif ch in "\"'" and not "".join(buf).strip():
             quote = ch
             buf.append(ch)
         elif ch == ",":
@@ -176,6 +215,7 @@ def _split_inline(inner: str, whole: str) -> list[str]:
             buf = []
         else:
             buf.append(ch)
+        i += 1
     if quote:
         raise InputError(f"unterminated quote in inline list {whole[:40]!r}")
     parts.append("".join(buf))
@@ -382,18 +422,24 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
     1. Cut at the first reply/forward header (`redact._is_cut`: "On ... wrote:",
        "Em ... escreveu:" incl. 2-3 line wraps, forward markers, "-----Original Message-----",
        Outlook From/Sent blocks). `new` = lines above it, minus `>` lines.
-    2. History with `>` lines: the non-`>`, non-header lines after the LAST `>` line are
-       bottom-posted new text and join `new`; the rest is quoted history and is ignored.
+    2. History with `>` lines: EVERY non-`>` line that is not a header line is the contact's
+       new text (bottom-posted or interleaved between quotes) and joins `new`. Only the `>`
+       lines and the header lines are excluded. Failing open here would miss an opt-out.
     3. History without `>` lines (unprefixed forward or Outlook block) is ambiguous: it is
        returned as one whitespace-collapsed string for a loose-only scan."""
     lines = text.splitlines()
     cut = next((i for i in range(len(lines)) if is_reply_header(lines, i)), len(lines))
     new = [ln for ln in lines[:cut] if not ln.lstrip().startswith(">")]
-    hist_idx = range(cut, len(lines))
-    quoted = [i for i in hist_idx if lines[i].lstrip().startswith(">")]
-    if quoted:
-        new += [lines[i] for i in range(quoted[-1] + 1, len(lines))
-                if not lines[i].lstrip().startswith(">") and not is_reply_header(lines, i)]
+    if any(lines[i].lstrip().startswith(">") for i in range(cut, len(lines))):
+        i = cut
+        while i < len(lines):
+            span = header_span(lines, i)
+            if span:
+                i += span
+                continue
+            if not lines[i].lstrip().startswith(">"):
+                new.append(lines[i])
+            i += 1
         return new, None
     hist = _squash(" ".join(lines[cut:]))
     return new, (hist or None)

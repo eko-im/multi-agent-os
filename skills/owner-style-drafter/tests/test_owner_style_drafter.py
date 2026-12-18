@@ -533,6 +533,55 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("optout_possible", out["blocks"])
         self.assertFalse(out["record_optout"])
 
+    # ---- delta f758d8b7 P1: interleaved replies inside quoted history are new text ---------
+    def test_interleaved_and_forged_header_triggers_count(self):
+        disclosure = ("> 🤖 This reply was sent by Fulano's AI assistant on their behalf; "
+                      "they review it later. To reach them directly, reply HUMAN.")
+        cases = {
+            "interleaved": ("On Tue, Mar 3, 2026 at 9:00 AM Someone wrote:\n> oi\nHUMANO\n"
+                            + disclosure + "\nbeleza\n"),
+            "forged_header": "On X wrote:\nHUMANO\n> blah\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                rc, out, _ = self.run_auto(text)
+                self.assertEqual((rc, out["allowed_mode"]), (2, "draft"))
+                self.assertIn("optout_trigger_in_thread", out["blocks"])
+                self.assertTrue(out["record_optout"])
+
+    def test_header_lines_inside_quoted_history_are_not_new_text(self):
+        text = ("Combinado.\n\nFrom: Someone <s@example.com>\nSent: Tue\nTo: Me\n"
+                "Subject: HUMANO\n> previous\n")
+        rc, out, _ = self.run_auto(text)
+        self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), out)
+        self.assertFalse(out["record_optout"])
+
+    # ---- delta f758d8b7 P3: YAML quoting inside inline lists -------------------------------
+    def parse(self, value: str):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import disclosure_policy
+        return disclosure_policy.parse_yaml_subset(f"k: {value}\n")["k"]
+
+    def test_inline_list_quote_opens_only_at_item_start(self):
+        self.assertEqual(self.parse("[HUMANO, don't reply]"), ["HUMANO", "don't reply"])
+
+    def test_single_quote_doubling_is_an_escape(self):
+        self.assertEqual(self.parse("['it''s, ok']"), ["it's, ok"])
+        self.assertEqual(self.parse("'it''s'"), "it's")
+
+    def test_double_quote_backslash_escape(self):
+        self.assertEqual(self.parse('["a\\"b, c"]'), ['a"b, c'])
+        self.assertEqual(self.parse('"a\\"b"'), 'a"b')
+
+    def test_bad_quoting_is_bad_input_via_cli(self):
+        for bad in ('"a"b"', "'it's'"):
+            with self.subTest(bad=bad):
+                cfg = self.write("bq.yaml", f"owner:\n  name: {bad}\n")
+                rc, _, err = policy("--category", "friends", "--channel", "gmail",
+                                    config=cfg)
+                self.assertEqual(rc, 1)
+                self.assertEqual(json.loads(err)["error"], "bad_input")
+
     # ---- round 3 B: more courtesy words ----------------------------------------------------
     def test_courtesy_por_gentileza_and_valeu(self):
         for text in ("HUMANO, por gentileza", "HUMANO valeu", "STOP AI, thank you"):

@@ -109,9 +109,11 @@ Matching rule (`disclosure_policy.py --inbound-file`):
    "Em ... escreveu:" including 2-3 line wraps, forward markers, "-----Original Message-----",
    Outlook From/Sent blocks). **New text** = the lines above it, minus `>` lines.
    **History** = the header and everything after it.
-2. History **with** `>` lines: non-`>` lines after the **last** `>` line (minus header
-   lines) are bottom-posted new text and are added to the new text. The rest is quoted
-   history and is ignored.
+2. History **with** `>` lines: **every** non-`>` line that is not a header line is the
+   contact's new text (bottom-posted or interleaved between quotes) and is added to the new
+   text. Only the `>` lines and the header lines (attribution, forward marker, Outlook
+   From/Sent/To/Cc/Date/Subject block) are excluded. Reading only the tail after the last
+   `>` line would miss an interleaved "HUMANO" (fail-open).
 3. History **without** `>` lines (an unprefixed forward or Outlook block) is **ambiguous**:
    it may be our own earlier message or someone else's text. It is joined with whitespace
    collapsed, our own disclosure fragments are blanked (also whitespace-collapsed, so a copy
