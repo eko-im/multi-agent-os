@@ -40,13 +40,20 @@ OUTLOOK_STRONG_FIELD = re.compile(
 # and an hh:mm time ("Tue, 15 Dec 2026 09:00:00 +0000"). "Data: 20/12" and "Date: TBD" stay weak.
 # A mail client also writes a month or weekday name ("Tue, 15 Dec 2026 09:00", "terça-feira,
 # 3 de março de 2026 10:00"); owner prose such as "Date: 2026-12-20 at 09:00" has none.
+# Whole tokens only: an abbreviation or the full name, never any word that starts with one
+# ("marcar", "setup", "outro", "abraço" must not count).
 _MONTH_OR_DAY = (
-    r"jan|feb|fev|mar|apr|abr|may|mai|jun|jul|aug|ago|sep|set|oct|out|nov|dec|dez|"
-    r"mon|tue|wed|thu|fri|sat|sun|seg|ter|qua|qui|sex|s[aá]b|dom"
+    r"jan(?:uary|eiro)?|feb(?:ruary)?|fev(?:ereiro)?|mar(?:ch|ço|co)?|apr(?:il)?|"
+    r"abr(?:il)?|may|mai(?:o)?|jun(?:e|ho)?|jul(?:y|ho)?|aug(?:ust)?|ago(?:sto)?|"
+    r"sep(?:t|tember)?|set(?:embro)?|oct(?:ober)?|out(?:ubro)?|nov(?:ember|embro)?|"
+    r"dec(?:ember)?|dez(?:embro)?|"
+    r"mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:rs|rsday)?|fri(?:day)?|"
+    r"sat(?:urday)?|sun(?:day)?|seg(?:unda)?|ter(?:ça|ca)?|qua(?:rta)?|qui(?:nta)?|"
+    r"sex(?:ta)?|s[aá]b(?:ado)?|dom(?:ingo)?"
 )
 DATE_TIMESTAMP_FIELD = re.compile(
     r"^\s*\*?(?:data|date)\s*:\*?\s*(?=.*\b(?:19|20)\d{2}\b)(?=.*\b\d{1,2}:\d{2}\b)"
-    rf"(?=.*\b(?:{_MONTH_OR_DAY})[a-zç]*\.?(?![a-z]))",
+    rf"(?=.*(?<![\wç])(?:{_MONTH_OR_DAY})(?:-feira)?\.?(?![\wç]))",
     re.IGNORECASE,
 )
 

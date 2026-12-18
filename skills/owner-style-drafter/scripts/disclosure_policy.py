@@ -24,6 +24,7 @@ from redact import OUTLOOK_FROM, _is_cut as is_reply_header, header_span  # noqa
 
 # Forward markers only. "-----Original Message-----" / "Mensagem original" open a REPLY
 # (the contact may bottom-post below it), so they are not in this set.
+_QUOTE_PREFIX = re.compile(r"^\s*(?:>\s*)+")
 FORWARD_ONLY = re.compile(
     r"^\s*(?:-{2,}\s*(?:forwarded message|mensagem encaminhada)\s*-{0,}|"
     r"begin forwarded message:|mensagem encaminhada:?|\[?encaminhada\]?|forwarded)\s*$",
@@ -469,7 +470,9 @@ def split_inbound(text: str) -> tuple[list[str], str | None]:
     i = cut
     while i < n:
         if FORWARD_ONLY.match(lines[i]):
-            ambiguous += lines[i:]
+            # Drop quote markers so a wrapped copy of our own disclosure still matches its
+            # fragments; a real forwarded trigger is still seen by the loose scan.
+            ambiguous += [_QUOTE_PREFIX.sub("", ln) for ln in lines[i:]]
             break
         span = header_span(lines, i)
         ambiguous += lines[i:i + span]

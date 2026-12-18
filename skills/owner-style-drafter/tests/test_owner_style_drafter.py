@@ -536,6 +536,26 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("optout_possible", out["blocks"])
         self.assertFalse(out["record_optout"])
 
+    def test_forwarded_quoted_own_disclosure_stays_autonomous(self):
+        # Delta 3d120d60 P2: `>` markers inside a forward must not hide our own wrapped text.
+        own = ("🤖 This reply was sent by Fulano's AI assistant on their behalf; they review it "
+               "later. To reach them directly, reply HUMAN.")
+        cfg = self.write("fwd-own.yaml", PERMISSIVE.format(disclosure="true") + (
+            "disclosure_text:\n  first_message:\n"
+            "    en: \"🤖 This reply was sent by {owner_name}'s AI assistant on their behalf; "
+            "they review it later. To reach them directly, reply HUMAN.\"\n"))
+        import textwrap
+        for width in (40, 60, 72):
+            # Mail clients wrap at word boundaries, never inside a word.
+            wrapped = "\n".join("> " + ln for ln in textwrap.wrap(own, width))
+            text = ("Segue.\n\n---------- Forwarded message ---------\nFrom: Other\n\n"
+                    + wrapped + "\n")
+            with self.subTest(width=width):
+                rc, out, _ = policy("--category", "friends", "--channel", "gmail",
+                                    "--jurisdiction", "BR", "--mode", "autonomous",
+                                    "--inbound-file", self.inbound(text), config=cfg)
+                self.assertEqual((rc, out["allowed_mode"]), (0, "autonomous"), out)
+
     def test_forwarder_own_trigger_above_forward_still_records(self):
         text = ("HUMANO\n\n---------- Forwarded message ---------\nFrom: Other\n\n> x\n")
         rc, out, _ = self.run_auto(text)
@@ -955,7 +975,12 @@ class RedactTests(unittest.TestCase):
                      "De: 9h às 18h\nData: 20/12 às 10:00\nqualquer coisa me chama",
                      # bot 4981574271: owner scheduling prose with an ISO date and a time
                      "Te pego amanhã.\nFrom: Central Station\nDate: 2026-12-20 at 09:00\n"
-                     "Levo o café."):
+                     "Levo o café.",
+                     # delta 3d120d60 P3: words that merely start with a month/day name
+                     "From: a estação\nData: 20/12/2026 às 10:00 mais ou menos, posso marcar?\n"
+                     "abraço",
+                     "From: the lobby\nDate: 2026-12-20 09:00 maybe, after setup with friends\n"
+                     "ok"):
             with self.subTest(text=text):
                 self.assertEqual(redact(text).strip(), text)
 
