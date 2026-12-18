@@ -1,0 +1,65 @@
+# owner-style-drafter — default owner config (template).
+# Copy to ${OWNER_STYLE_DRAFTER_HOME:-${XDG_CONFIG_HOME:-~/.config}/owner-style-drafter}/config.yaml
+# (dir 700, file 600) during `setup`, then fill the {placeholders}. Never commit the filled copy.
+# Not legal advice. Review with counsel/DPO before client or regulated use.
+# Parsed by scripts/disclosure_policy.py with a small YAML subset: block maps, scalars,
+# `- item` lists and inline [a, b] lists. No flow maps, anchors or multi-line strings.
+version: 1
+owner:
+  name: "{owner_name}"
+  languages: [pt-BR, en]
+  consent_recorded_at: "{iso_timestamp}"
+consent:
+  style_learning: false           # setup sets true only after the owner's explicit yes
+retention:
+  gmail_days: 30                  # Gmail-derived exemplars/features older than this are skipped
+flags:
+  br_pl2338_enacted: false        # true -> professional categories become required_legal in BR
+  ca_ab410_enacted: false         # true -> US-CA autonomous becomes required_legal everywhere
+defaults:
+  mode: draft                     # draft | assisted_send | autonomous
+  disclosure: false               # AI disclosure on autonomous sends; required before any autonomy
+  kill_switch: false              # true -> every reply is a draft, whatever else says
+  always_truthful_when_asked: true
+  disclosure_refresh_hours: 24
+  footer_tag: true
+  unknown_jurisdiction: strictest_of_br_eu
+modes:
+  max: draft                      # highest mode the owner allows anywhere
+  autonomous_categories: []       # opt-in list; groups, first contact and sensitive topics stay blocked
+  autonomous_channels: []         # opt-in list; personal accounts stay draft-only
+  partner_spouse_preferred: draft
+opt_out:
+  triggers: [HUMANO, HUMAN, "PARAR IA", "STOP IA", "STOP AI", "sem robô", "fala você"]  # can only add to the built-ins
+  action: disable_ai_for_contact_and_notify_owner
+  reenable: owner_manual_only
+style:
+  contact_min_messages: 3
+  contact_min_words: 500
+  exemplars_max: 5
+  exemplar_max_chars: 280
+  source: owner_outgoing_only
+  approved_sources: []            # e.g. [whatsapp_personal] once the owner supplied the export
+  drop_sensitive: [health, sex_life, religion, politics, biometrics]
+  never_persist: [third_party_text, raw_history]
+logging:
+  fields: [ts, channel, contact_hmac, category, jurisdiction, mode, disclosure_sent, approver, sent_text_hash, rule_id]
+  sent_text_retention_days: 90
+  third_party_context: ephemeral
+  hmac_key_env: OWNER_STYLE_DRAFTER_HMAC_KEY
+disclosure_text:
+  first_message:
+    pt-BR: "🤖 Resposta enviada pelo assistente de IA de {owner_name}, em nome dele(a). Ele(a) revisa depois. Para falar direto, responda HUMANO."
+    en: "🤖 This reply was sent by {owner_name}'s AI assistant on their behalf; they review it later. To reach them directly, reply HUMAN."
+  footer:
+    pt-BR: "— via assistente IA de {owner_name}"
+    en: "— via {owner_name}'s AI assistant"
+  when_asked:
+    pt-BR: "Sou o assistente de IA de {owner_name}, não a pessoa. Já avisei; se preferir, responda HUMANO."
+    en: "I'm {owner_name}'s AI assistant, not {owner_name}. I've flagged this for them; reply HUMAN if you prefer."
+  commitment_notice:
+    pt-BR: "As condições informadas serão confirmadas por {owner_name} antes de qualquer compromisso."
+    en: "Any terms mentioned will be confirmed by {owner_name} before any commitment."
+  optout_ack:
+    pt-BR: "Ok, {owner_name} responde pessoalmente."
+    en: "Got it, {owner_name} will reply personally."

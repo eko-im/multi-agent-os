@@ -1,0 +1,28 @@
+# owner-style-drafter — contacts example (template, fake data only).
+# Copy to $CFG/contacts.yaml (file 600). Ids are local and opaque: never a phone, e-mail or name.
+# `match` values are what the transport skill reports; keep them out of logs (logs use HMAC).
+contacts:
+  c-0001:
+    label: "{contact_label}"
+    category: friends
+    jurisdiction: BR
+    languages: [pt-BR]
+    overlays: []
+    channels: [whatsapp_personal]
+    match: ["{transport_handle}"]
+  c-0002:
+    label: "{contact_label}"
+    category: clients-pj
+    jurisdiction: EU
+    languages: [en]
+    overlays: [finance]
+    channels: [gmail]
+    match: ["{email_address}"]
+  c-0003:
+    label: "{contact_label}"
+    category: partner-spouse
+    jurisdiction: BR
+    languages: [pt-BR, en]
+    overlays: []
+    channels: [whatsapp_personal, gmail]
+    match: ["{transport_handle}"]
