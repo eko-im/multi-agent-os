@@ -48,6 +48,14 @@ _ANYNAME = rf"{_ANYWORD}(?: {_ANYWORD}){{0,3}}"
 # credit ("Drafted by Claude") is not a name.
 _TOOLS = r"(?:claude[- ]code|codex|gemini(?:[- ]agent)?|kiro|copilot|chatgpt)"
 _CREDIT_TOOLS = rf"(?:{_TOOLS}|claude)"
+# What may follow a tool signature on its line: a model/version ("Gemini 2.5 Pro", "Codex
+# CLI") and closing punctuation ("— Codex!"). Bounded.
+# Tail words must look like a model or version, so "— Codex é a melhor." stays owner prose.
+_SIG_WORD = (r"(?:\d[\w.+-]{0,11}|v\d[\w.]{0,9}|pro|flash|ultra|cli|max|mini|opus|sonnet"
+             r"|haiku|code|agent|nano|lite)")
+# One whitespace run before an optional punctuation group: two adjacent [ \t]* runs would
+# backtrack quadratically on a long run of spaces.
+_SIG_TAIL = rf"(?:[ \t]{{1,4}}{_SIG_WORD}\b){{0,3}}[ \t]*(?:[.!:;)]{{1,3}}[ \t]*)?$"
 
 # Built-in markers of text an agent wrote. The config can add markers, never remove these.
 BUILTIN = {
@@ -88,7 +96,7 @@ BUILTIN = {
     # "written by Kiro"); "Usei o Codex ontem" and "Oi Claude" stay owner prose.
     # An inline dash signature must close the line ("Feito. — Codex"); "Testei — Codex é
     # bom" stays owner prose.
-    "agent_names": rf"^[ \t]*(?:[—–-]+[ \t]*)?{_TOOLS}[ \t.]*$|[—–][ \t]*{_TOOLS}[ \t.]*$"
+    "agent_names": rf"^[ \t]*(?:[—–-]+[ \t]*)?{_TOOLS}\b{_SIG_TAIL}|[—–][ \t]*{_TOOLS}\b{_SIG_TAIL}"
                    rf"|\b(?:sent|written|drafted|replied|generated) by (?:an? )?{_CREDIT_TOOLS}\b",
     "agent_uri": r"\b(?:agent|proc|history)://",
     "code_fence": r"^\s*```",

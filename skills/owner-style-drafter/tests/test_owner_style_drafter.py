@@ -1178,6 +1178,8 @@ class AuthorshipTests(unittest.TestCase):
                      "Resumo abaixo.\n\nDrafted by Claude (Cowork)",    # bot 4988465114
                      "Valeu.\n— Gemini",
                      "Feito. — Codex",
+                     "Feito.\n— Codex!",                                  # bot 4988511717
+                     "Resumo pronto.\n— Gemini 2.5 Pro",
                      "Got it, Ana will reply personally.",
                      "Fechado.\n— via Ana da Silva's AI assistant",      # bot 4988358987
                      "I'm Jan van Dijk's AI assistant, not Jan.",
