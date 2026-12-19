@@ -199,7 +199,7 @@ def agent_markers(text: str, pats: dict[str, re.Pattern],
         if p.search(target):
             hits.append(name)
     last = next((ln for ln in reversed(lines) if ln.strip()), "")
-    if "agent_names" not in hits and _LAST_LINE_SIG.search(last[-400:]):
+    if "agent_names" not in hits and _LAST_LINE_SIG.search(_URL.sub(" ", last.rstrip()[-400:])):
         hits.append("agent_names")
     # Per window (a wrapped footer still closes its window) and fully joined (long texts).
     folded = "\n".join(_squash(w) for w in _deaccent(windows).splitlines())
