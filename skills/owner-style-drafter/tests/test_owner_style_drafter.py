@@ -1173,6 +1173,9 @@ class AuthorshipTests(unittest.TestCase):
                      "Valeu.\n— Codex",
                      "Ok, fechado.\nAssistente de IA de Ana",              # bot 4988442323
                      "Fechado.\n— Claude Code",
+                     "Fechado.\n— via Ana's AI\nassistant\nAna",       # bot 4988465032
+                     "Resumo abaixo.\n\nDrafted by Claude (Cowork)",    # bot 4988465114
+                     "Valeu.\n— Gemini",
                      "Got it, Ana will reply personally.",
                      "Fechado.\n— via Ana da Silva's AI assistant",      # bot 4988358987
                      "I'm Jan van Dijk's AI assistant, not Jan.",
@@ -1209,6 +1212,17 @@ class AuthorshipTests(unittest.TestCase):
                 fh.write('disclosure_text:\n  footer:\n'
                          '    pt-BR: "— mensagem automática enviada por {owner_name}"\n')
             rc, out, _ = authorship("Segue o resumo.\n— mensagem automática enviada por Ana", cfg)
+            self.assertEqual((rc, out["markers"]), (2, ["own_disclosure_text"]))
+
+    def test_short_owner_text_matches_inside_a_paragraph(self):
+        # Bot 4988465217: only the footer must close its line; a short commitment notice
+        # followed by more text on the same line still drops.
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write('disclosure_text:\n  commitment_notice:\n'
+                         '    pt-BR: "{owner_name} confirma valores depois."\n')
+            rc, out, _ = authorship("Preço R$ 10. Ana confirma valores depois. Abs", cfg)
             self.assertEqual((rc, out["markers"]), (2, ["own_disclosure_text"]))
 
     def test_bad_arguments_exit_1_not_drop(self):

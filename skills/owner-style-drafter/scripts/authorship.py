@@ -29,7 +29,12 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templ
 # Every text the skill itself sends; the owner may reword them in config.yaml.
 AGENT_TEXT_KEYS = OWN_TEXT_KEYS + ("optout_ack", "commitment_notice")
 MIN_PIECE = 20  # a piece this long is specific enough to mean "the agent sent this"
-SHORT_TEXT = 40  # below this, a sent text must close its line to count
+# The footer is the one sent text that closes a line; it counts only there, so a dash aside
+# "— via Ana's AI assistant — yesterday" stays owner prose. Other texts match anywhere.
+LINE_END_KEYS = ("footer",)
+# Markers anchored to a line; they also run over two adjacent lines joined, so a footer
+# wrapped above a signature ("— via Ana's AI\nassistant\nAna") still matches.
+_LINE_MARKERS = {"assistant_footer", "agent_names"}
 
 # Name words may carry hyphens and apostrophes ("Anne-Marie", "O'Brien").
 _CAP = r"(?-i:[A-ZÀ-Ú])[\w'’-]{0,39}"
@@ -39,8 +44,10 @@ _NAME = rf"{_CAP}(?: (?:{_PART} )?{_CAP}){{0,3}}"
 # After an explicit footer dash any name counts, lowercase too ("— via joão's AI assistant").
 _ANYWORD = r"[^\W\d_][\w'’-]{0,39}"
 _ANYNAME = rf"{_ANYWORD}(?: {_ANYWORD}){{0,3}}"
-# Plain "Claude" is a person's name, so a bare "— Claude" signature stays owner prose.
-_TOOLS = r"(?:claude[- ]code|codex|gemini[- ]agent|kiro|copilot|chatgpt)"
+# Plain "Claude" is a person's name, so a bare "— Claude" signature stays owner prose; a
+# credit ("Drafted by Claude") is not a name.
+_TOOLS = r"(?:claude[- ]code|codex|gemini(?:[- ]agent)?|kiro|copilot|chatgpt)"
+_CREDIT_TOOLS = rf"(?:{_TOOLS}|claude)"
 
 # Built-in markers of text an agent wrote. The config can add markers, never remove these.
 BUILTIN = {
@@ -80,7 +87,7 @@ BUILTIN = {
     # A tool name only as a sign-off ("— Codex", a line that is just "Claude Code",
     # "written by Kiro"); "Usei o Codex ontem" and "Oi Claude" stay owner prose.
     "agent_names": rf"^[ \t]*(?:[—–-]+[ \t]*)?{_TOOLS}[ \t.]*$|[—–][ \t]*{_TOOLS}\b"
-                   rf"|\b(?:sent|written|drafted|replied) by (?:an? )?{_TOOLS}\b",
+                   rf"|\b(?:sent|written|drafted|replied|generated) by (?:an? )?{_CREDIT_TOOLS}\b",
     "agent_uri": r"\b(?:agent|proc|history)://",
     "code_fence": r"^\s*```",
     "orch_marker": r"<!--\s*ORCH-STATUS",
@@ -109,12 +116,9 @@ def agent_text_pieces(*cfgs) -> list[re.Pattern]:
             for t in (per_lang.values() if isinstance(per_lang, dict) else [per_lang]):
                 if isinstance(t, str):
                     parts = _squash(_fold(t)).split("{owner_name}")
-                    literal = sum(len(p.strip()) for p in parts)
-                    if literal >= MIN_PIECE:
+                    if sum(len(p.strip()) for p in parts) >= MIN_PIECE:
                         src = r"[^\n—–]{1,60}?".join(re.escape(p) for p in parts)
-                        # A short text (a footer) counts only when it closes a line, so a
-                        # dash aside "— via Ana's AI assistant — yesterday" stays owner prose.
-                        if literal < SHORT_TEXT:
+                        if key in LINE_END_KEYS:
                             src += r"[ \t.]*$"
                         out[src] = re.compile(src, re.MULTILINE)
     return [out[k] for k in sorted(out)]
@@ -135,13 +139,18 @@ _URL_BLIND = {"agent_names"}
 
 def agent_markers(text: str, pats: dict[str, re.Pattern],
                   pieces: list[re.Pattern]) -> list[str]:
-    no_urls = _URL.sub(" ", text)
-    hits = [name for name, p in pats.items()
-            if p.search(no_urls if name in _URL_BLIND else text)]
-    # Squash spaces per line (a copy wrapped at 72 chars still matches line by line for
-    # footers) and across lines for the long texts.
-    folded = "\n".join(_squash(line) for line in _fold(text).splitlines())
-    joined = _squash(folded)
+    lines = text.splitlines()
+    windows = "\n".join(lines + [f"{a} {b}" for a, b in zip(lines, lines[1:])])
+    hits = []
+    for name, p in pats.items():
+        target = windows if name in _LINE_MARKERS else text
+        if name in _URL_BLIND:
+            target = _URL.sub(" ", target)
+        if p.search(target):
+            hits.append(name)
+    # Per window (a wrapped footer still closes its window) and fully joined (long texts).
+    folded = "\n".join(_squash(w) for w in _fold(windows).splitlines())
+    joined = _squash(_fold(text))
     if any(p.search(folded) or p.search(joined) for p in pieces):
         hits.append("own_disclosure_text")
     return hits
