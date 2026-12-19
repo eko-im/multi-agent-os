@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from disclosure_policy import (  # noqa: E402
@@ -34,7 +35,7 @@ MIN_PIECE = 20  # a piece this long is specific enough to mean "the agent sent t
 LINE_END_KEYS = ("footer",)
 # Markers anchored to a line; they also run over two adjacent lines joined, so a footer
 # wrapped above a signature ("— via Ana's AI\nassistant\nAna") still matches.
-_LINE_MARKERS = {"assistant_footer", "agent_names"}
+_LINE_MARKERS = {"assistant_footer"}
 
 # Name words may carry hyphens and apostrophes ("Anne-Marie", "O'Brien").
 _CAP = r"(?-i:[A-ZÀ-Ú])[\w'’-]{0,39}"
@@ -72,10 +73,9 @@ BUILTIN = {
     #    end of a line of reply text; a hyphen footer only at the line start.
     #    The inline form must close the line, so a dash aside ("I booked it — via Ana's AI
     #    assistant — yesterday") stays owner prose.
-    "assistant_footer": rf"^[ \t]*-+[ \t]*via (?:{_ANYNAME}['’]s )?(?:the )?(?:ai )?"
-                        r"(?:assistant|assistente)\b"
-                        rf"|[—–][ \t]*via (?:{_ANYNAME}['’]s )?(?:the )?(?:ai )?"
-                        rf"(?:assistant|assistente)(?:[ \t]+(?:de )?ia(?: de {_ANYNAME})?)?"
+    #    A footer names the owner or says "AI"/"IA": "— via assistente." stays owner prose.
+    "assistant_footer": rf"(?:^[ \t]*-+|[—–])[ \t]*via (?:{_ANYNAME}['’]s (?:ai )?assistant"
+                        rf"|(?:the )?ai assistant|assistente (?:de )?ia(?: de {_ANYNAME})?)"
                         r"[ \t.]*$"
                         # 1b. The pt footer as its own short line: "Assistente de IA de Ana".
                         rf"|^[ \t]*(?:[—–-]+[ \t]*)?(?:via )?assistente (?:de )?ia de {_NAME}[ \t.]*$"
@@ -90,17 +90,22 @@ BUILTIN = {
                         r"(?=[ \t]*(?:[.,!:;—–-]|$))"
                         r"|(?=[ \t]*(?:[.!][ \t]*|$)$))"
                         r"|🤖.{0,80}?(?:assistant|assistente|\bia\b|\bai\b)",
-    "alert_prefix": r"^\s*\[(?:crit|warn|info|error)\]",
+    # Line-start markers use [ \t]*, never \s*: \s crosses newlines, and on a long run of
+    # blank lines every line start would rescan the rest (quadratic).
+    "alert_prefix": r"^[ \t]*\[(?:crit|warn|info|error)\]",
     # Case-sensitive caps: an owner reply "✅ obrigado" stays; "✅ FEITO" is an agent report.
-    "status_glyphs": r"^\s*(?:🔴|🟡|🟢|✅)\s+(?-i:[A-ZÀ-Ú]{3,})",
-    # A tool name only as a sign-off ("— Codex", a line that is just "Claude Code",
-    # "written by Kiro"); "Usei o Codex ontem" and "Oi Claude" stay owner prose.
-    # An inline dash signature must close the line ("Feito. — Codex"); "Testei — Codex é
-    # bom" stays owner prose.
-    "agent_names": rf"^[ \t]*(?:[—–-]+[ \t]*)?{_TOOLS}\b{_SIG_TAIL}|[—–][ \t]*{_TOOLS}\b{_SIG_TAIL}"
-                   rf"|\b(?:sent|written|drafted|replied|generated) by (?:an? )?{_CREDIT_TOOLS}\b",
+    "status_glyphs": r"^[ \t]*(?:🔴|🟡|🟢|✅)[ \t]+(?-i:[A-ZÀ-Ú]{3,})",
+    # A tool name only as a sign-off: an em/en-dash signature on the LAST non-empty line
+    # ("Feito. — Codex", "— Gemini 2.5 Pro"), or a credit line ("Drafted by Claude
+    # (Cowork)"). Prose ("Usei o Codex", "Testei — Codex é bom"), questions ("Was this
+    # written by ChatGPT?") and tool lists ("- Codex\n- Copilot") stay owner prose.
+    "agent_names": rf"[—–][ \t]*{_TOOLS}\b{_SIG_TAIL}(?=\s*\Z)"
+                   rf"|^[ \t]*[-—–(\[*_]{{0,3}}[ \t]*(?:sent|written|drafted|replied|generated"
+                   rf"|created) (?:with|by|using|via) (?:an? )?{_CREDIT_TOOLS}\b"
+                   rf"(?:[ \t]{{1,4}}{_SIG_WORD}\b){{0,3}}(?:[ \t]{{0,4}}\([^()\n?]{{0,30}}\))?"
+                   r"[ \t]*(?:[.!)]{1,3}[ \t]*)?$",
     "agent_uri": r"\b(?:agent|proc|history)://",
-    "code_fence": r"^\s*```",
+    "code_fence": r"^[ \t]*```",
     "orch_marker": r"<!--\s*ORCH-STATUS",
 }
 
@@ -112,11 +117,34 @@ def compile_markers(extra: list[str]) -> dict[str, re.Pattern]:
     return pats
 
 
+def _deaccent(text: str) -> str:
+    """Drop accents but keep case, so the name slot can still require a capital."""
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+
+
+# The {owner_name} slot: the owner's configured name, or 1-4 capitalized name words (with
+# particles). No commas, periods or lowercase words, so "Ok, vou ver e depois o chefe
+# responde pessoalmente." and "confirmed by legal before …" stay owner prose.
+_SLOT_CAP = r"(?-i:[A-Z])[\w'’-]{0,39}"
+_SLOT_NAME = rf"{_SLOT_CAP}(?: (?:{_PART} )?{_SLOT_CAP}){{0,3}}"
+
+
+def _owner_name(*cfgs) -> str | None:
+    for cfg in cfgs:
+        name = _get(cfg, "owner", "name", default=None) if cfg else None
+        if isinstance(name, str) and name.strip() and "{" not in name:
+            return _squash(_deaccent(name))
+    return None
+
+
 def agent_text_pieces(*cfgs) -> list[re.Pattern]:
-    """One pattern per sent text (template defaults plus the owner's rewording), folded,
-    with `{owner_name}` as a bounded wildcard. The WHOLE text must be present, so a stock
-    phrase ("antes de qualquer compromisso.", "responde pessoalmente.") alone stays owner
-    prose. Texts with fewer than MIN_PIECE literal characters are skipped."""
+    """One pattern per sent text (template defaults plus the owner's rewording), accents
+    dropped, case-insensitive except the name slot. The WHOLE text must be present, so a
+    stock phrase ("antes de qualquer compromisso.", "responde pessoalmente.") alone stays
+    owner prose. Texts with fewer than MIN_PIECE literal characters are skipped."""
+    owner = _owner_name(*cfgs)
+    slot = rf"\b(?:{re.escape(owner)}|{_SLOT_NAME})" if owner else rf"\b{_SLOT_NAME}"
     out = {}
     for cfg in cfgs:
         texts = _get(cfg, "disclosure_text", default=None) if cfg else None
@@ -126,12 +154,12 @@ def agent_text_pieces(*cfgs) -> list[re.Pattern]:
             per_lang = texts.get(key)
             for t in (per_lang.values() if isinstance(per_lang, dict) else [per_lang]):
                 if isinstance(t, str):
-                    parts = _squash(_fold(t)).split("{owner_name}")
+                    parts = _squash(_deaccent(t)).split("{owner_name}")
                     if sum(len(p.strip()) for p in parts) >= MIN_PIECE:
-                        src = r"[^\n—–]{1,60}?".join(re.escape(p) for p in parts)
+                        src = slot.join(re.escape(p) for p in parts)
                         if key in LINE_END_KEYS:
                             src += r"[ \t.]*$"
-                        out[src] = re.compile(src, re.MULTILINE)
+                        out[src] = re.compile(src, re.IGNORECASE | re.MULTILINE)
     return [out[k] for k in sorted(out)]
 
 
@@ -160,8 +188,8 @@ def agent_markers(text: str, pats: dict[str, re.Pattern],
         if p.search(target):
             hits.append(name)
     # Per window (a wrapped footer still closes its window) and fully joined (long texts).
-    folded = "\n".join(_squash(w) for w in _fold(windows).splitlines())
-    joined = _squash(_fold(text))
+    folded = "\n".join(_squash(w) for w in _deaccent(windows).splitlines())
+    joined = _squash(_deaccent(text))
     if any(p.search(folded) or p.search(joined) for p in pieces):
         hits.append("own_disclosure_text")
     return hits
