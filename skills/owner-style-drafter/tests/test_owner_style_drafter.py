@@ -1111,6 +1111,11 @@ class AuthorshipTests(unittest.TestCase):
                      "Olha a doc: https://docs.claude.com/en/home",  # bot 4988229810
                      # bot 4988250527: balanced parens inside a URL stay masked
                      "Veja https://en.wikipedia.org/wiki/Foo_(bar)/claude e [aqui](https://x.io/a_(b)/codex).",
+                     # independent review of fe685352: scheme-less links, a person named
+                     # Claude, and owner prose about AI assistants are the owner's text
+                     "Olha a doc: docs.claude.com/en/home",
+                     "Oi Claude, tudo bem? Abs",
+                     "Preciso de um assistente de IA pra empresa, me indica?",
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
@@ -1125,7 +1130,10 @@ class AuthorshipTests(unittest.TestCase):
                      # bot 4988214845: the built-in English disclosure, without the emoji
                      "I'm Ana's AI assistant, not Ana. I've flagged this for them.",
                      # bot 4988238335: a sign-off glued to a Markdown link is still seen
-                     "Report: [details](https://example.com/report)—Claude"):
+                     "Report: [details](https://example.com/report)—Claude Code",
+                     # default opt-out ack and commitment notice (agent-sent texts)
+                     "Ok, Ana responde pessoalmente.",
+                     "As condições informadas serão confirmadas por Ana antes de qualquer compromisso."):
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
                 self.assertEqual((rc, out["agent_authored"]), (2, True))
@@ -1149,6 +1157,22 @@ class AuthorshipTests(unittest.TestCase):
                 fh.write('style:\n  agent_markers: ["https://example.com/weekly-agent"]\n')
             rc, _, _ = authorship("Relatório da semana: https://example.com/weekly-agent", cfg)
             self.assertEqual(rc, 2)
+
+    def test_owner_reworded_disclosure_is_dropped(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write('disclosure_text:\n  footer:\n'
+                         '    pt-BR: "— mensagem automática enviada por {owner_name}"\n')
+            rc, out, _ = authorship("Segue o resumo.\n— mensagem automática enviada por Ana", cfg)
+            self.assertEqual((rc, out["markers"]), (2, ["own_disclosure_text"]))
+
+    def test_bad_arguments_exit_1_not_drop(self):
+        p = subprocess.run([sys.executable, str(AUTHORSHIP), "--bogus"], input="Oi",
+                           capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.stdout, "")
+        self.assertEqual(json.loads(p.stderr)["error"], "bad_arguments")
 
     def test_bad_config_is_input_error(self):
         with tempfile.TemporaryDirectory() as d:
