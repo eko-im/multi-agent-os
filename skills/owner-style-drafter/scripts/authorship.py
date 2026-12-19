@@ -38,8 +38,10 @@ BUILTIN = {
     # Self-identification tied to a person: "Ana's AI assistant" (en footer / when_asked),
     # "assistente (de) IA de Ana" (pt). "um assistente de IA pra empresa" stays owner prose.
     "assistant_footer": r"via (?:the )?(?:ai )?(?:assistant|assistente)"
-                        r"|\b\w{1,40}['’]s ai assistant\b"  # \b + bound: linear on long words
-                        r"|assistente (?:de )?ia de (?-i:[A-ZÀ-Ú])"
+                        # only as a sign-off or self-identification ("— via Ana's AI
+                        # assistant", "I'm Ana's AI assistant"), not "Does Ana's AI assistant…?"
+                        r"|(?:^[\s—–-]*|\bvia |\bi['’]m |\bi am )\w{1,40}['’]s ai assistant\b"
+                        r"|(?:^[\s—–-]*|\bsou o |\bsou a )assistente (?:de )?ia de (?-i:[A-ZÀ-Ú])"
                         r"|🤖.{0,80}?(?:assistant|assistente|\bia\b|\bai\b)",
     "alert_prefix": r"^\s*\[(?:crit|warn|info|error)\]",
     # Case-sensitive caps: an owner reply "✅ obrigado" stays; "✅ FEITO" is an agent report.

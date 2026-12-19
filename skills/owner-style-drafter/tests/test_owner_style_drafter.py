@@ -1119,6 +1119,9 @@ class AuthorshipTests(unittest.TestCase):
                      # bots 4988302177 / 4988302250: a stock phrase or the company name
                      "Te confirmo amanhã, antes de qualquer compromisso.",
                      "Li o relatório da Anthropic sobre agentes, muito bom.",
+                     # bot 4988314908: asking about someone's assistant is owner prose
+                     "Does Maria's AI assistant handle invoices? Curious.",
+                     "O assistente de IA de Maria funciona bem?",
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
