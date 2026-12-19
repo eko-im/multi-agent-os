@@ -1148,6 +1148,7 @@ class AuthorshipTests(unittest.TestCase):
                      "Fechado.\nAna Maria's AI assistant",
                      "Ana's AI assistant here, Ana will reply soon.",  # bot 4988346101
                      "Ana's AI assistant, at your service.",            # bot 4988373494
+                     "The booking is confirmed. — via Ana's AI assistant",  # bot 4988387925
                      "Fechado.\n— via Ana da Silva's AI assistant",      # bot 4988358987
                      "I'm Jan van Dijk's AI assistant, not Jan.",
                      "Sou o assistente de IA de Ana, não a pessoa.",

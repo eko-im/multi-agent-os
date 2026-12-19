@@ -50,6 +50,8 @@ BUILTIN = {
                         # "via" counts only as a footer at the line start ("— via Ana's AI
                         # assistant"); "I booked via Ana's AI assistant" stays owner prose.
                         rf"|^[ \t]*(?:[—–-]+[ \t]*(?:via )?|via ){_NAME}['’]s ai assistant\b"
+                        # the em/en-dash footer may also close a line of reply text
+                        rf"|[—–][ \t]*via {_NAME}['’]s ai assistant\b"
                         rf"|\b(?:i['’]m|i am) {_NAME}['’]s ai assistant\b"
                         # A bare line start needs the title to end the sentence ("Ana's AI
                         # assistant." / "Ana's AI assistant here, …"); a comma aside ("Ana's
