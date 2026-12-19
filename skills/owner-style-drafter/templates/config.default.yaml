@@ -40,6 +40,7 @@ style:
   exemplar_max_chars: 280
   source: owner_outgoing_only
   approved_sources: []            # e.g. [whatsapp_personal] once the owner supplied the export
+  agent_markers: []               # extra strings that mark agent-written mail (e.g. an agent's name); adds to the built-ins
   drop_sensitive: [health, sex_life, religion, politics, biometrics]
   never_persist: [third_party_text, raw_history]
 logging:

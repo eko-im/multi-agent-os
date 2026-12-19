@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = ROOT / "scripts" / "disclosure_policy.py"
 REDACT = ROOT / "scripts" / "redact.py"
+AUTHORSHIP = ROOT / "scripts" / "authorship.py"
 DEFAULT_CONFIG = ROOT / "templates" / "config.default.yaml"
 
 PERMISSIVE = """\
@@ -1093,6 +1094,51 @@ class RedactTests(unittest.TestCase):
     def test_plain_text_untouched(self):
         text = "Bom dia! Te ligo às 15h, ok? 😊"
         self.assertEqual(redact(text).strip(), text)
+
+
+def authorship(text: str, config: str | None = None):
+    cmd = [sys.executable, str(AUTHORSHIP)] + (["--config", config] if config else [])
+    p = subprocess.run(cmd, input=text, capture_output=True, text=True, check=False)
+    return p.returncode, (json.loads(p.stdout) if p.stdout.strip() else None), p.stderr
+
+
+class AuthorshipTests(unittest.TestCase):
+    def test_owner_text_is_kept(self):
+        for text in ("Oi, tudo bem? Amanhã às 10h fica bom pra mim. Abs",
+                     "Fechado, obrigado pelo retorno!"):
+            with self.subTest(text=text):
+                rc, out, _ = authorship(text)
+                self.assertEqual((rc, out["agent_authored"]), (0, False))
+
+    def test_agent_mail_is_dropped(self):
+        for text in ("[crit] host-01 disco em 97%\nver painel",
+                     "Resumo da semana.\n\nagent-signature/v1 · harness omp",
+                     "🔴 PRECISA DE VOCÊ — aprovar o PR",
+                     "Relatório pronto.\n— via assistente IA de Ana",
+                     "Segue o diff:\n```\n+linha\n```"):
+            with self.subTest(text=text):
+                rc, out, _ = authorship(text)
+                self.assertEqual((rc, out["agent_authored"]), (2, True))
+                self.assertNotIn(text, json.dumps(out))  # never echoes the message
+
+    def test_config_markers_add_to_builtins(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write("style:\n  agent_markers: [Demerzel]\n")
+            rc, out, _ = authorship("Bom dia, aqui é a Demerzel com o resumo.", cfg)
+            self.assertEqual((rc, out["markers"]), (2, ["config_0"]))
+            rc, _, _ = authorship("[warn] fila cheia", cfg)  # built-ins still apply
+            self.assertEqual(rc, 2)
+
+    def test_bad_config_is_input_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write("style:\n  agent_markers: Demerzel\n")
+            rc, _, err = authorship("oi", cfg)
+            self.assertEqual(rc, 1)
+            self.assertEqual(json.loads(err)["error"], "bad_input")
 
 
 if __name__ == "__main__":
