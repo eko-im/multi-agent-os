@@ -47,12 +47,15 @@ BUILTIN = {
                         # assistant", "I'm Ana's AI assistant"), not "Does Ana's AI assistant…?"
                         # The name is 1-4 capitalized words ("Ana Maria Silva"), so "via my
                         # colleague's AI assistant" stays owner prose; bounded, linear.
-                        rf"|(?:^[ \t]*[—–-]+[ \t]*|\bvia |\bi['’]m |\bi am ){_NAME}['’]s ai assistant\b"
+                        # "via" counts only as a footer at the line start ("— via Ana's AI
+                        # assistant"); "I booked via Ana's AI assistant" stays owner prose.
+                        rf"|^[ \t]*(?:[—–-]+[ \t]*(?:via )?|via ){_NAME}['’]s ai assistant\b"
+                        rf"|\b(?:i['’]m|i am) {_NAME}['’]s ai assistant\b"
                         # A bare line start needs the title to end the sentence ("Ana's AI
                         # assistant." / "Ana's AI assistant here, …"); a comma aside ("Ana's
                         # AI assistant, not Ana herself, sent me …") and a question stay.
                         rf"|^[ \t]*{_NAME}['’]s ai assistant"
-                        r"(?:[ \t]+(?:here|speaking)(?=[ \t]*(?:[.,!:;—–-]|$))"
+                        r"(?:[ \t]*,?[ \t]+(?:here|speaking|at your service)(?=[ \t]*(?:[.,!:;—–-]|$))"
                         r"|(?=[ \t]*(?:[.!:;—–-]|$)))"
                         r"|(?:^[\s—–-]*|\bsou o |\bsou a )assistente (?:de )?ia de (?-i:[A-ZÀ-Ú])"
                         r"|🤖.{0,80}?(?:assistant|assistente|\bia\b|\bai\b)",
