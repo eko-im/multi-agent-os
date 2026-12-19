@@ -108,7 +108,7 @@ BUILTIN = {
     # (The last-line dash signature is checked separately in agent_markers.)
     "agent_names": rf"^[ \t]*(?:[-—–(\[*_]{{1,3}}[ \t]*)?(?:sent|written|drafted|replied|generated"
                    rf"|created) (?:with|by|using|via) (?:an? )?{_CREDIT_TOOLS}\b"
-                   rf"(?:[ \t]{{1,4}}{_SIG_WORD}\b){{0,3}}(?:[ \t]{{1,4}}\([^()\n?]{{0,30}}\))?"
+                   rf"(?:[ \t]{{1,4}}{_SIG_WORD}\b){{0,3}}(?:[ \t]{{0,4}}\([^()\n?]{{0,30}}\))?"
                    r"[ \t]*(?:[.!)]{1,3}[ \t]*)?$",
     "agent_uri": r"\b(?:agent|proc|history)://",
     "code_fence": r"^[ \t]*```",
@@ -133,7 +133,9 @@ def _deaccent(text: str) -> str:
 # particles). No commas, periods or lowercase words, so "Ok, vou ver e depois o chefe
 # responde pessoalmente." and "confirmed by legal before …" stay owner prose.
 _SLOT_CAP = r"(?-i:[A-Z])[\w'’-]{0,39}"
-_SLOT_NAME = rf"{_SLOT_CAP}(?: (?:{_PART} )?{_SLOT_CAP}){{0,3}}"
+# "d'Aubigny"-style elisions attach to the next capitalized word. Lowercase names are only
+# recognized once `setup` writes owner.name (the slot then also accepts it verbatim).
+_SLOT_NAME = rf"{_SLOT_CAP}(?: (?:{_PART} )?(?:d['’])?{_SLOT_CAP}){{0,3}}"
 
 
 def _owner_name(*cfgs) -> str | None:
