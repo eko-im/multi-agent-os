@@ -1105,7 +1105,10 @@ def authorship(text: str, config: str | None = None):
 class AuthorshipTests(unittest.TestCase):
     def test_owner_text_is_kept(self):
         for text in ("Oi, tudo bem? Amanhã às 10h fica bom pra mim. Abs",
-                     "Fechado, obrigado pelo retorno!"):
+                     "Fechado, obrigado pelo retorno!",
+                     "✅ obrigado pelo retorno!",                  # bot 4988214794
+                     "Adorei o presente 🤖 rs",                    # bot 4988212421
+                     "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
                 self.assertEqual((rc, out["agent_authored"]), (0, False))
@@ -1115,11 +1118,13 @@ class AuthorshipTests(unittest.TestCase):
                      "Resumo da semana.\n\nagent-signature/v1 · harness omp",
                      "🔴 PRECISA DE VOCÊ — aprovar o PR",
                      "Relatório pronto.\n— via assistente IA de Ana",
-                     "Segue o diff:\n```\n+linha\n```"):
+                     "Segue o diff:\n```\n+linha\n```",
+                     # bot 4988214845: the built-in English disclosure, without the emoji
+                     "I'm Ana's AI assistant, not Ana. I've flagged this for them."):
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
                 self.assertEqual((rc, out["agent_authored"]), (2, True))
-                self.assertNotIn(text, json.dumps(out))  # never echoes the message
+                self.assertEqual(set(out), {"agent_authored", "markers"})  # verdict only
 
     def test_config_markers_add_to_builtins(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1129,6 +1134,15 @@ class AuthorshipTests(unittest.TestCase):
             rc, out, _ = authorship("Bom dia, aqui é a Demerzel com o resumo.", cfg)
             self.assertEqual((rc, out["markers"]), (2, ["config_0"]))
             rc, _, _ = authorship("[warn] fila cheia", cfg)  # built-ins still apply
+            self.assertEqual(rc, 2)
+
+    def test_configured_url_marker_matches_before_redaction(self):
+        # Bot 4988214884: redact.py would turn the URL into {url}; authorship runs first.
+        with tempfile.TemporaryDirectory() as d:
+            cfg = os.path.join(d, "config.yaml")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write('style:\n  agent_markers: ["https://example.com/weekly-agent"]\n')
+            rc, _, _ = authorship("Relatório da semana: https://example.com/weekly-agent", cfg)
             self.assertEqual(rc, 2)
 
     def test_bad_config_is_input_error(self):

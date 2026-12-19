@@ -111,12 +111,14 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    recompute pooled medians from counts; the next fetch below re-measures them from data.
 3. Fetch **only sent messages** through the transport skill (see Composition). Never use a
    channel the policy blocked.
-4. Pipe each message through `python3 scripts/redact.py`, then through
-   `python3 scripts/authorship.py --config "$CFG/config.yaml"`: exit 2 means an agent wrote
-   it (alerts, reports, assistant replies, signed agent mail) → drop it, so the profile never
-   learns the agents' voice. Exit 0 is an estimate, not proof; report the kept and dropped
-   counts to the owner. Then replace other people's names with `{contato}`. Drop the message
-   if it touches a sensitive topic.
+4. Classify each fetched message with `python3 scripts/authorship.py --config
+   "$CFG/config.yaml"` (stdin = the message; it strips quotes itself and prints only a
+   verdict, never the text). Exit 2 means an agent wrote it (alerts, reports, assistant
+   replies, signed agent mail) → drop it, so the profile never learns the agents' voice.
+   Exit 0 is an estimate, not proof: keep that same message and pipe it through
+   `python3 scripts/redact.py`; only the redacted output moves on. Report the kept and
+   dropped counts to the owner. Then replace other people's names with `{contato}`. Drop
+   the message if it touches a sensitive topic.
 5. Measure the features in the schema (length, openings, sign-offs, emoji rate and position,
    punctuation, language, formality, recurring phrases) **per source** (one block per
    channel with its `learned_at`), then pool them per contact, per category and globally.
