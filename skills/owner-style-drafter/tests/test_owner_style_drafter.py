@@ -1109,6 +1109,8 @@ class AuthorshipTests(unittest.TestCase):
                      "✅ obrigado pelo retorno!",                  # bot 4988214794
                      "Adorei o presente 🤖 rs",                    # bot 4988212421
                      "Olha a doc: https://docs.claude.com/en/home",  # bot 4988229810
+                     # bot 4988250527: balanced parens inside a URL stay masked
+                     "Veja https://en.wikipedia.org/wiki/Foo_(bar)/claude e [aqui](https://x.io/a_(b)/codex).",
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)

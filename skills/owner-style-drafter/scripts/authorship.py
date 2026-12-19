@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from disclosure_policy import InputError, _get_str_list, load_config  # noqa: E402
-from redact import URL as _URL, strip_quotes  # noqa: E402
+from redact import strip_quotes  # noqa: E402
 
 # Built-in markers of text an agent wrote. The config can add markers, never remove these.
 BUILTIN = {
@@ -46,7 +46,9 @@ def compile_markers(extra: list[str]) -> dict[str, re.Pattern]:
 
 
 # A tool name inside a link the owner shared ("docs.claude.com/...") is not authorship.
-# redact.URL stops at ) ] " ' < >, so a sign-off right after a Markdown link stays visible.
+# The mask keeps balanced "(...)" inside a URL (wiki/Foo_(bar)) but stops at an unbalanced
+# ")" or "]", so a sign-off glued after a Markdown link "[x](url)—Claude" stays visible.
+_URL = re.compile(r"\b(?:https?://|www\.)(?:[^\s()<>\"'\[\]]|\([^\s()<>\"']*\))+", re.IGNORECASE)
 _URL_BLIND = {"agent_names"}
 
 
