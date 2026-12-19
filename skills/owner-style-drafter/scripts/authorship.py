@@ -31,7 +31,9 @@ AGENT_TEXT_KEYS = OWN_TEXT_KEYS + ("optout_ack", "commitment_notice")
 MIN_PIECE = 20  # a piece this long is specific enough to mean "the agent sent this"
 
 _CAP = r"(?-i:[A-ZÀ-Ú])\w{0,39}"
-_NAME = rf"{_CAP}(?: {_CAP}){{0,3}}"
+# Lowercase particles inside a name: "Ana da Silva", "Jan van Dijk".
+_PART = r"(?-i:da|de|do|das|dos|di|del|della|van|von|der|den|le|la|du|e)"
+_NAME = rf"{_CAP}(?: (?:{_PART} )?{_CAP}){{0,3}}"
 
 # Built-in markers of text an agent wrote. The config can add markers, never remove these.
 BUILTIN = {
@@ -46,10 +48,12 @@ BUILTIN = {
                         # The name is 1-4 capitalized words ("Ana Maria Silva"), so "via my
                         # colleague's AI assistant" stays owner prose; bounded, linear.
                         rf"|(?:^[ \t]*[—–-]+[ \t]*|\bvia |\bi['’]m |\bi am ){_NAME}['’]s ai assistant\b"
-                        # A bare line start ("Ana's AI assistant here, …") needs the title to
-                        # end the clause, so "Does Maria's AI assistant handle …?" stays.
-                        rf"|^[ \t]*{_NAME}['’]s ai assistant(?:[ \t]+(?:here|speaking))?"
-                        r"(?=[ \t]*(?:[.,!:;—–-]|$))"
+                        # A bare line start needs the title to end the sentence ("Ana's AI
+                        # assistant." / "Ana's AI assistant here, …"); a comma aside ("Ana's
+                        # AI assistant, not Ana herself, sent me …") and a question stay.
+                        rf"|^[ \t]*{_NAME}['’]s ai assistant"
+                        r"(?:[ \t]+(?:here|speaking)(?=[ \t]*(?:[.,!:;—–-]|$))"
+                        r"|(?=[ \t]*(?:[.!:;—–-]|$)))"
                         r"|(?:^[\s—–-]*|\bsou o |\bsou a )assistente (?:de )?ia de (?-i:[A-ZÀ-Ú])"
                         r"|🤖.{0,80}?(?:assistant|assistente|\bia\b|\bai\b)",
     "alert_prefix": r"^\s*\[(?:crit|warn|info|error)\]",
