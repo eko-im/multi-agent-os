@@ -1,0 +1,56 @@
+# Data layout: agent SSOT vs owner data
+
+The skill is public and generic. Everything about the owner lives on the owner's machine.
+
+## Agent SSOT (in this repository)
+
+```text
+skills/owner-style-drafter/
+  SKILL.md                     rules and modes
+  references/                  schema, taxonomy, policy, channels, layout, credits
+  templates/                   config.default.yaml, profile.template.md, contacts.example.yaml
+  scripts/                     disclosure_policy.py, redact.py
+  tests/                       behavioral tests
+commands/owner-style-drafter.md
+```
+
+Zero owner data: no real names, numbers, e-mail addresses, ids or message text. Templates use
+placeholders such as `{owner_name}`.
+
+## Owner config (never committed)
+
+`$CFG = ${OWNER_STYLE_DRAFTER_HOME:-${XDG_CONFIG_HOME:-~/.config}/owner-style-drafter}`
+
+```text
+$CFG/config.yaml               copied from templates/config.default.yaml, then filled
+$CFG/contacts.yaml             local contact ids, categories, jurisdictions, overlays
+$CFG/profiles/global.md
+$CFG/profiles/categories/<category>.md
+$CFG/profiles/contacts/<contact-id>.md
+```
+
+## Owner state (never committed)
+
+`$STATE = ${XDG_STATE_HOME:-~/.local/state}/owner-style-drafter`
+
+```text
+$STATE/ledger.jsonl            one metadata line per state change; no bodies
+$STATE/outbox/                 drafts waiting for the owner (draft → approved → sent | rejected)
+$STATE/edits-ledger.md         corrections and silent edits, with rule promotions
+$STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line per contact wins;
+                               created empty by setup (missing file = opt-out unverifiable)
+```
+
+## Permissions and hygiene
+
+- Create both roots with `umask 077`: directories `700`, files `600`.
+- If `$CFG` or `$STATE` resolves inside a git work tree, stop and ask the owner to move it.
+- The HMAC key for `contact_hmac` comes from the environment (`OWNER_STYLE_DRAFTER_HMAC_KEY`),
+  loaded from the owner's secret store at run time. It is never written to disk or logged.
+- Ledger line: `ts, channel, contact_hmac, category, jurisdiction, mode, disclosure_sent,
+  approver, sent_text_hash, rule_id`. Sent-text retention 90 days by default.
+- Outbox drafts contain text the owner will send; delete them once sent or rejected.
+- `kill --erase` removes a contact's profile, outbox items and ledger lines. In the category
+  and global profiles it deletes that contact's exemplars and every per-channel Measured block
+  that lists the contact (or lists no contacts) together with its Provenance row, and marks
+  the pooled fields built from them `stale: relearn`; opt-out records stay.
