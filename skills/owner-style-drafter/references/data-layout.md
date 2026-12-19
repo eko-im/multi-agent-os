@@ -9,7 +9,7 @@ skills/owner-style-drafter/
   SKILL.md                     rules and modes
   references/                  schema, taxonomy, policy, channels, layout, credits
   templates/                   config.default.yaml, profile.template.md, contacts.example.yaml
-  scripts/                     disclosure_policy.py, redact.py
+  scripts/                     disclosure_policy.py, redact.py, authorship.py
   tests/                       behavioral tests
 commands/owner-style-drafter.md
 ```

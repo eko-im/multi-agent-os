@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `owner-style-drafter` `0.2.0`: `learn` drops agent-written sent mail
+
+- New `skills/owner-style-drafter/scripts/authorship.py` (stdlib): classifies one fetched
+  message (quotes stripped, before redaction) by built-in agent markers (agent signatures,
+  alert prefixes, status glyph + caps, the built-in AI disclosures, agent names/URIs, code
+  fences) plus the owner's `style.agent_markers` (adds only). Exit 2 drop, 0 keep, 1 bad
+  input; stdout is a verdict only. `learn` step 4 runs it before `redact.py`. Found on the
+  first real run, where most sent Gmail was agent-written.
+
 ### Added — `owner-style-drafter` skill and `/owner-style-drafter` command
 
 - New skill `skills/owner-style-drafter/` (`0.1.0`) and command `commands/owner-style-drafter.md`:

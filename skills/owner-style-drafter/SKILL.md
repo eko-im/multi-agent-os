@@ -1,6 +1,6 @@
 ---
 name: owner-style-drafter
-version: "0.1.0"
+version: "0.2.0"
 description: >-
   Learn how the owner writes to each relationship (global, then category, then contact) from
   the owner's own sent messages, and draft replies in that voice for e-mail, WhatsApp, Discord,
@@ -111,8 +111,14 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    recompute pooled medians from counts; the next fetch below re-measures them from data.
 3. Fetch **only sent messages** through the transport skill (see Composition). Never use a
    channel the policy blocked.
-4. Pipe each message through `python3 scripts/redact.py`, then replace other people's names
-   with `{contato}`. Drop the message if it touches a sensitive topic.
+4. Classify each fetched message with `python3 scripts/authorship.py --config
+   "$CFG/config.yaml"` (stdin = the message; it strips quotes itself and prints only a
+   verdict, never the text). Exit 2 means an agent wrote it (alerts, reports, assistant
+   replies, signed agent mail) → drop it, so the profile never learns the agents' voice.
+   Exit 0 is an estimate, not proof: keep that same message and pipe it through
+   `python3 scripts/redact.py`; only the redacted output moves on. Report the kept and
+   dropped counts to the owner. Then replace other people's names with `{contato}`. Drop
+   the message if it touches a sensitive topic.
 5. Measure the features in the schema (length, openings, sign-offs, emoji rate and position,
    punctuation, language, formality, recurring phrases) **per source** (one block per
    channel with its `learned_at`), then pool them per contact, per category and globally.
@@ -265,4 +271,5 @@ PL 2338/2023 or California AB 410 changes status (flip the `flags`).
 
 | Version | Date | Change |
 |---|---|---|
+| 0.2.0 | 2026-12-19 | `learn` drops agent-written sent mail through `scripts/authorship.py` (built-in markers plus `style.agent_markers`); found on the first real run, where most sent Gmail was agent-written. |
 | 0.1.0 | 2026-12-18 | First release: 7 modes, global → category → contact profiles, deterministic disclosure policy, redactor, edits ledger, 42 behavioral tests (incl. fixes from the independent review of PR #677: typed config reads, per-category autonomous channels, approval-gated style sources, fail-closed opt-out, JSON IO errors, wrapped/Outlook headers, bounded PII regexes). |
