@@ -199,7 +199,12 @@ def agent_markers(text: str, pats: dict[str, re.Pattern],
         if p.search(target):
             hits.append(name)
     last = next((ln for ln in reversed(lines) if ln.strip()), "")
-    if "agent_names" not in hits and _LAST_LINE_SIG.search(_URL.sub(" ", last.rstrip()[-400:])):
+    # Search the raw line (a link after "— Codex" means it is not a sign-off) and reject a
+    # match that sits inside a link ("wiki/A—Codex").
+    tail = last.rstrip()[-400:]
+    sig = _LAST_LINE_SIG.search(tail) if "agent_names" not in hits else None
+    if sig and not any(u.start() < sig.end() and sig.start() < u.end()
+                       for u in _URL.finditer(tail)):
         hits.append("agent_names")
     # Per window (a wrapped footer still closes its window) and fully joined (long texts).
     folded = "\n".join(_squash(w) for w in _deaccent(windows).splitlines())
