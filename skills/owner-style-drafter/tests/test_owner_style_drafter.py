@@ -1116,6 +1116,9 @@ class AuthorshipTests(unittest.TestCase):
                      "Olha a doc: docs.claude.com/en/home",
                      "Oi Claude, tudo bem? Abs",
                      "Preciso de um assistente de IA pra empresa, me indica?",
+                     # bots 4988302177 / 4988302250: a stock phrase or the company name
+                     "Te confirmo amanhã, antes de qualquer compromisso.",
+                     "Li o relatório da Anthropic sobre agentes, muito bom.",
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
@@ -1133,6 +1136,8 @@ class AuthorshipTests(unittest.TestCase):
                      "Report: [details](https://example.com/report)—Claude Code",
                      # default opt-out ack and commitment notice (agent-sent texts)
                      "Ok, Ana responde pessoalmente.",
+                     "Fechado.\n— via Ana's AI assistant",               # bot 4988302133
+                     "Sou o assistente de IA de Ana, não a pessoa.",
                      "As condições informadas serão confirmadas por Ana antes de qualquer compromisso."):
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
