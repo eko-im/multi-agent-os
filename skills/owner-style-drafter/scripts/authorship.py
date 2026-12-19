@@ -29,6 +29,7 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templ
 # Every text the skill itself sends; the owner may reword them in config.yaml.
 AGENT_TEXT_KEYS = OWN_TEXT_KEYS + ("optout_ack", "commitment_notice")
 MIN_PIECE = 20  # a piece this long is specific enough to mean "the agent sent this"
+SHORT_TEXT = 40  # below this, a sent text must close its line to count
 
 # Name words may carry hyphens and apostrophes ("Anne-Marie", "O'Brien").
 _CAP = r"(?-i:[A-ZÀ-Ú])[\w'’-]{0,39}"
@@ -38,7 +39,8 @@ _NAME = rf"{_CAP}(?: (?:{_PART} )?{_CAP}){{0,3}}"
 # After an explicit footer dash any name counts, lowercase too ("— via joão's AI assistant").
 _ANYWORD = r"[^\W\d_][\w'’-]{0,39}"
 _ANYNAME = rf"{_ANYWORD}(?: {_ANYWORD}){{0,3}}"
-_TOOLS = r"(?:claude(?:[- ]code)?|codex|gemini(?:[- ]agent)?|kiro|copilot|chatgpt)"
+# Plain "Claude" is a person's name, so a bare "— Claude" signature stays owner prose.
+_TOOLS = r"(?:claude[- ]code|codex|gemini[- ]agent|kiro|copilot|chatgpt)"
 
 # Built-in markers of text an agent wrote. The config can add markers, never remove these.
 BUILTIN = {
@@ -52,8 +54,15 @@ BUILTIN = {
     # assistant …?", "Ana's AI assistant: is it any good?"). Every repeat is bounded.
     # 1. A dash footer: "— via Ana's AI assistant", "— via assistente IA de Ana", also at the
     #    end of a line of reply text; a hyphen footer only at the line start.
-    "assistant_footer": rf"(?:^[ \t]*-+|[—–])[ \t]*via (?:{_ANYNAME}['’]s )?(?:the )?(?:ai )?"
+    #    The inline form must close the line, so a dash aside ("I booked it — via Ana's AI
+    #    assistant — yesterday") stays owner prose.
+    "assistant_footer": rf"^[ \t]*-+[ \t]*via (?:{_ANYNAME}['’]s )?(?:the )?(?:ai )?"
                         r"(?:assistant|assistente)\b"
+                        rf"|[—–][ \t]*via (?:{_ANYNAME}['’]s )?(?:the )?(?:ai )?"
+                        rf"(?:assistant|assistente)(?:[ \t]+(?:de )?ia(?: de {_ANYNAME})?)?"
+                        r"[ \t.]*$"
+                        # 1b. The pt footer as its own short line: "Assistente de IA de Ana".
+                        rf"|^[ \t]*(?:[—–-]+[ \t]*)?(?:via )?assistente (?:de )?ia de {_NAME}[ \t.]*$"
                         # 2. Self-identification: "I'm Ana's AI assistant", "Sou o assistente
                         #    de IA de Ana".
                         rf"|\b(?:i['’]m|i am) {_NAME}['’]s ai assistant\b"
@@ -100,9 +109,14 @@ def agent_text_pieces(*cfgs) -> list[re.Pattern]:
             for t in (per_lang.values() if isinstance(per_lang, dict) else [per_lang]):
                 if isinstance(t, str):
                     parts = _squash(_fold(t)).split("{owner_name}")
-                    if sum(len(p.strip()) for p in parts) >= MIN_PIECE:
-                        src = r"[^\n]{1,60}?".join(re.escape(p) for p in parts)
-                        out[src] = re.compile(src)
+                    literal = sum(len(p.strip()) for p in parts)
+                    if literal >= MIN_PIECE:
+                        src = r"[^\n—–]{1,60}?".join(re.escape(p) for p in parts)
+                        # A short text (a footer) counts only when it closes a line, so a
+                        # dash aside "— via Ana's AI assistant — yesterday" stays owner prose.
+                        if literal < SHORT_TEXT:
+                            src += r"[ \t.]*$"
+                        out[src] = re.compile(src, re.MULTILINE)
     return [out[k] for k in sorted(out)]
 
 
@@ -124,8 +138,11 @@ def agent_markers(text: str, pats: dict[str, re.Pattern],
     no_urls = _URL.sub(" ", text)
     hits = [name for name, p in pats.items()
             if p.search(no_urls if name in _URL_BLIND else text)]
-    folded = _squash(_fold(text))
-    if any(p.search(folded) for p in pieces):
+    # Squash spaces per line (a copy wrapped at 72 chars still matches line by line for
+    # footers) and across lines for the long texts.
+    folded = "\n".join(_squash(line) for line in _fold(text).splitlines())
+    joined = _squash(folded)
+    if any(p.search(folded) or p.search(joined) for p in pieces):
         hits.append("own_disclosure_text")
     return hits
 
