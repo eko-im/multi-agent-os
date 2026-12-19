@@ -1121,7 +1121,9 @@ class AuthorshipTests(unittest.TestCase):
                      "Relatório pronto.\n— via assistente IA de Ana",
                      "Segue o diff:\n```\n+linha\n```",
                      # bot 4988214845: the built-in English disclosure, without the emoji
-                     "I'm Ana's AI assistant, not Ana. I've flagged this for them."):
+                     "I'm Ana's AI assistant, not Ana. I've flagged this for them.",
+                     # bot 4988238335: a sign-off glued to a Markdown link is still seen
+                     "Report: [details](https://example.com/report)—Claude"):
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
                 self.assertEqual((rc, out["agent_authored"]), (2, True))
