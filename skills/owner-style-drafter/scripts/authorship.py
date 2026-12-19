@@ -45,8 +45,15 @@ def compile_markers(extra: list[str]) -> dict[str, re.Pattern]:
     return pats
 
 
+_URL = re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.IGNORECASE)
+# A tool name inside a link the owner shared ("docs.claude.com/...") is not authorship.
+_URL_BLIND = {"agent_names"}
+
+
 def agent_markers(text: str, pats: dict[str, re.Pattern]) -> list[str]:
-    return [name for name, p in pats.items() if p.search(text)]
+    no_urls = _URL.sub(" ", text)
+    return [name for name, p in pats.items()
+            if p.search(no_urls if name in _URL_BLIND else text)]
 
 
 def main() -> int:

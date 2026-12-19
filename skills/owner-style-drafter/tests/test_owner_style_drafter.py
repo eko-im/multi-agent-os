@@ -1108,6 +1108,7 @@ class AuthorshipTests(unittest.TestCase):
                      "Fechado, obrigado pelo retorno!",
                      "✅ obrigado pelo retorno!",                  # bot 4988214794
                      "Adorei o presente 🤖 rs",                    # bot 4988212421
+                     "Olha a doc: https://docs.claude.com/en/home",  # bot 4988229810
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
