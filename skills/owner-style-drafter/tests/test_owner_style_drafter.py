@@ -1140,6 +1140,9 @@ class AuthorshipTests(unittest.TestCase):
                      # default opt-out ack and commitment notice (agent-sent texts)
                      "Ok, Ana responde pessoalmente.",
                      "Fechado.\n— via Ana's AI assistant",               # bot 4988302133
+                     "Fechado.\n— via Ana Maria Silva's AI assistant",   # bot 4988333457
+                     "I'm Ana Maria's AI assistant, not Ana Maria.",
+                     "Fechado.\nAna Maria's AI assistant",
                      "Sou o assistente de IA de Ana, não a pessoa.",
                      "As condições informadas serão confirmadas por Ana antes de qualquer compromisso."):
             with self.subTest(text=text):

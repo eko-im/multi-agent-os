@@ -40,7 +40,12 @@ BUILTIN = {
     "assistant_footer": r"via (?:the )?(?:ai )?(?:assistant|assistente)"
                         # only as a sign-off or self-identification ("— via Ana's AI
                         # assistant", "I'm Ana's AI assistant"), not "Does Ana's AI assistant…?"
-                        r"|(?:^[\s—–-]*|\bvia |\bi['’]m |\bi am )\w{1,40}['’]s ai assistant\b"
+                        # names may be up to 4 words ("Ana Maria Silva"); bounded, linear
+                        # A bare line start needs a dash or the whole line, so "Does Maria's
+                        # AI assistant …?" stays owner prose.
+                        r"|(?:^[ \t]*[—–-]+[ \t]*|\bvia |\bi['’]m |\bi am )"
+                        r"(?:\w{1,40} ){0,3}\w{1,40}['’]s ai assistant\b"
+                        r"|^[ \t]*(?:\w{1,40} ){0,3}\w{1,40}['’]s ai assistant[ \t.]*$"
                         r"|(?:^[\s—–-]*|\bsou o |\bsou a )assistente (?:de )?ia de (?-i:[A-ZÀ-Ú])"
                         r"|🤖.{0,80}?(?:assistant|assistente|\bia\b|\bai\b)",
     "alert_prefix": r"^\s*\[(?:crit|warn|info|error)\]",
