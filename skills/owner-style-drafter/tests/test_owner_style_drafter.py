@@ -1125,6 +1125,20 @@ class AuthorshipTests(unittest.TestCase):
                      "I booked it via my colleague's AI assistant.",  # bot 4988346027
                      "Ana's AI assistant, not Ana herself, sent me the invoice.",  # 4988359029
                      "I booked via Ana da Silva's AI assistant yesterday.",  # bot 4988373383
+                     # delta review of d546a6f6: mid-sentence 'via assistente', stock
+                     # halves of the opt-out ack, questions, plain tool mentions
+                     "Mandei via assistente pra você.",
+                     "Paguei via assistente virtual do banco.",
+                     "Ele responde pessoalmente.",
+                     "Pode deixar, o Pedro responde pessoalmente.",
+                     "Sure, my manager will reply personally.",
+                     "Got it, will reply personally.",
+                     "Assistente de IA de Maria funciona?",
+                     "Ana's AI assistant: is it any good?",
+                     "Ana's AI assistant - what do you think",
+                     "— Ana's AI assistant mandou isso?",
+                     "Usei o Codex ontem, ficou ótimo.",
+                     "O Kiro é bom?",
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
@@ -1149,6 +1163,12 @@ class AuthorshipTests(unittest.TestCase):
                      "Ana's AI assistant here, Ana will reply soon.",  # bot 4988346101
                      "Ana's AI assistant, at your service.",            # bot 4988373494
                      "The booking is confirmed. — via Ana's AI assistant",  # bot 4988387925
+                     "Fechado.\n— via Anne-Marie's AI assistant",       # delta review
+                     "Fechado.\n— via O'Brien's AI assistant",
+                     "Fechado.\n— via joão's AI assistant",
+                     "Fechado.\n— via assistente IA de Ana",
+                     "Valeu.\n— Codex",
+                     "Got it, Ana will reply personally.",
                      "Fechado.\n— via Ana da Silva's AI assistant",      # bot 4988358987
                      "I'm Jan van Dijk's AI assistant, not Jan.",
                      "Sou o assistente de IA de Ana, não a pessoa.",

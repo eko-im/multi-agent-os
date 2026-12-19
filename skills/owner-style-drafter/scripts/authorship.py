@@ -30,10 +30,15 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templ
 AGENT_TEXT_KEYS = OWN_TEXT_KEYS + ("optout_ack", "commitment_notice")
 MIN_PIECE = 20  # a piece this long is specific enough to mean "the agent sent this"
 
-_CAP = r"(?-i:[A-ZÀ-Ú])\w{0,39}"
+# Name words may carry hyphens and apostrophes ("Anne-Marie", "O'Brien").
+_CAP = r"(?-i:[A-ZÀ-Ú])[\w'’-]{0,39}"
 # Lowercase particles inside a name: "Ana da Silva", "Jan van Dijk".
 _PART = r"(?-i:da|de|do|das|dos|di|del|della|van|von|der|den|le|la|du|e)"
 _NAME = rf"{_CAP}(?: (?:{_PART} )?{_CAP}){{0,3}}"
+# After an explicit footer dash any name counts, lowercase too ("— via joão's AI assistant").
+_ANYWORD = r"[^\W\d_][\w'’-]{0,39}"
+_ANYNAME = rf"{_ANYWORD}(?: {_ANYWORD}){{0,3}}"
+_TOOLS = r"(?:claude(?:[- ]code)?|codex|gemini(?:[- ]agent)?|kiro|copilot|chatgpt)"
 
 # Built-in markers of text an agent wrote. The config can add markers, never remove these.
 BUILTIN = {
@@ -42,31 +47,31 @@ BUILTIN = {
     # A bare 🤖 or "assistente de IA" in owner prose is not enough.
     # Self-identification tied to a person: "Ana's AI assistant" (en footer / when_asked),
     # "assistente (de) IA de Ana" (pt). "um assistente de IA pra empresa" stays owner prose.
-    "assistant_footer": r"via (?:the )?(?:ai )?(?:assistant|assistente)"
-                        # only as a sign-off or self-identification ("— via Ana's AI
-                        # assistant", "I'm Ana's AI assistant"), not "Does Ana's AI assistant…?"
-                        # The name is 1-4 capitalized words ("Ana Maria Silva"), so "via my
-                        # colleague's AI assistant" stays owner prose; bounded, linear.
-                        # "via" counts only as a footer at the line start ("— via Ana's AI
-                        # assistant"); "I booked via Ana's AI assistant" stays owner prose.
-                        rf"|^[ \t]*(?:[—–-]+[ \t]*(?:via )?|via ){_NAME}['’]s ai assistant\b"
-                        # the em/en-dash footer may also close a line of reply text
-                        rf"|[—–][ \t]*via {_NAME}['’]s ai assistant\b"
+    # Only sign-off or self-identification forms count; mentions in owner prose stay
+    # ("I booked via Ana's AI assistant", "Mandei via assistente", "Does Maria's AI
+    # assistant …?", "Ana's AI assistant: is it any good?"). Every repeat is bounded.
+    # 1. A dash footer: "— via Ana's AI assistant", "— via assistente IA de Ana", also at the
+    #    end of a line of reply text; a hyphen footer only at the line start.
+    "assistant_footer": rf"(?:^[ \t]*-+|[—–])[ \t]*via (?:{_ANYNAME}['’]s )?(?:the )?(?:ai )?"
+                        r"(?:assistant|assistente)\b"
+                        # 2. Self-identification: "I'm Ana's AI assistant", "Sou o assistente
+                        #    de IA de Ana".
                         rf"|\b(?:i['’]m|i am) {_NAME}['’]s ai assistant\b"
-                        # A bare line start needs the title to end the sentence ("Ana's AI
-                        # assistant." / "Ana's AI assistant here, …"); a comma aside ("Ana's
-                        # AI assistant, not Ana herself, sent me …") and a question stay.
-                        rf"|^[ \t]*{_NAME}['’]s ai assistant"
-                        r"(?:[ \t]*,?[ \t]+(?:here|speaking|at your service)(?=[ \t]*(?:[.,!:;—–-]|$))"
-                        r"|(?=[ \t]*(?:[.!:;—–-]|$)))"
-                        r"|(?:^[\s—–-]*|\bsou o |\bsou a )assistente (?:de )?ia de (?-i:[A-ZÀ-Ú])"
+                        r"|\bsou (?:o|a) assistente (?:de )?ia de (?-i:[A-ZÀ-Ú])"
+                        # 3. A bare line that is only the title, a sentence end, or the title
+                        #    plus here/speaking/at your service: "Ana's AI assistant here, …".
+                        rf"|^[ \t]*(?:[—–-]+[ \t]*)?{_NAME}['’]s ai assistant"
+                        r"(?:(?:[ \t]*,[ \t]*|[ \t]+)(?:here|speaking|at your service)"
+                        r"(?=[ \t]*(?:[.,!:;—–-]|$))"
+                        r"|(?=[ \t]*(?:[.!][ \t]*|$)$))"
                         r"|🤖.{0,80}?(?:assistant|assistente|\bia\b|\bai\b)",
     "alert_prefix": r"^\s*\[(?:crit|warn|info|error)\]",
     # Case-sensitive caps: an owner reply "✅ obrigado" stays; "✅ FEITO" is an agent report.
     "status_glyphs": r"^\s*(?:🔴|🟡|🟢|✅)\s+(?-i:[A-ZÀ-Ú]{3,})",
-    # Plain "Claude" is also a person's name; only the product forms count.
-    "agent_names": r"\b(?:claude[- ]code|claude (?:ai|agent|opus|sonnet|haiku)"
-                   r"|codex|gemini[- ]agent|kiro|copilot|chatgpt)\b",
+    # A tool name only as a sign-off ("— Codex", a line that is just "Claude Code",
+    # "written by Kiro"); "Usei o Codex ontem" and "Oi Claude" stay owner prose.
+    "agent_names": rf"^[ \t]*(?:[—–-]+[ \t]*)?{_TOOLS}[ \t.]*$|[—–][ \t]*{_TOOLS}\b"
+                   rf"|\b(?:sent|written|drafted|replied) by (?:an? )?{_TOOLS}\b",
     "agent_uri": r"\b(?:agent|proc|history)://",
     "code_fence": r"^\s*```",
     "orch_marker": r"<!--\s*ORCH-STATUS",
@@ -80,11 +85,12 @@ def compile_markers(extra: list[str]) -> dict[str, re.Pattern]:
     return pats
 
 
-def agent_text_pieces(*cfgs) -> list[tuple[str, ...]]:
-    """Per sent text, its folded long pieces (split at {owner_name}): the template defaults
-    plus the owner's rewording. A text matches only when ALL its long pieces are present, so
-    a stock phrase like "antes de qualquer compromisso." alone stays owner prose."""
-    out = set()
+def agent_text_pieces(*cfgs) -> list[re.Pattern]:
+    """One pattern per sent text (template defaults plus the owner's rewording), folded,
+    with `{owner_name}` as a bounded wildcard. The WHOLE text must be present, so a stock
+    phrase ("antes de qualquer compromisso.", "responde pessoalmente.") alone stays owner
+    prose. Texts with fewer than MIN_PIECE literal characters are skipped."""
+    out = {}
     for cfg in cfgs:
         texts = _get(cfg, "disclosure_text", default=None) if cfg else None
         if not isinstance(texts, dict):
@@ -93,11 +99,11 @@ def agent_text_pieces(*cfgs) -> list[tuple[str, ...]]:
             per_lang = texts.get(key)
             for t in (per_lang.values() if isinstance(per_lang, dict) else [per_lang]):
                 if isinstance(t, str):
-                    long = tuple(p for p in (_squash(x) for x in _fold(t).split("{owner_name}"))
-                                 if len(p) >= MIN_PIECE)
-                    if long:
-                        out.add(long)
-    return sorted(out)
+                    parts = _squash(_fold(t)).split("{owner_name}")
+                    if sum(len(p.strip()) for p in parts) >= MIN_PIECE:
+                        src = r"[^\n]{1,60}?".join(re.escape(p) for p in parts)
+                        out[src] = re.compile(src)
+    return [out[k] for k in sorted(out)]
 
 
 # A tool name inside a link the owner shared ("docs.claude.com/...") is not authorship.
@@ -114,12 +120,12 @@ _URL_BLIND = {"agent_names"}
 
 
 def agent_markers(text: str, pats: dict[str, re.Pattern],
-                  pieces: list[tuple[str, ...]]) -> list[str]:
+                  pieces: list[re.Pattern]) -> list[str]:
     no_urls = _URL.sub(" ", text)
     hits = [name for name, p in pats.items()
             if p.search(no_urls if name in _URL_BLIND else text)]
     folded = _squash(_fold(text))
-    if any(all(p in folded for p in text_pieces) for text_pieces in pieces):
+    if any(p.search(folded) for p in pieces):
         hits.append("own_disclosure_text")
     return hits
 
