@@ -86,7 +86,9 @@ BUILTIN = {
     "status_glyphs": r"^\s*(?:🔴|🟡|🟢|✅)\s+(?-i:[A-ZÀ-Ú]{3,})",
     # A tool name only as a sign-off ("— Codex", a line that is just "Claude Code",
     # "written by Kiro"); "Usei o Codex ontem" and "Oi Claude" stay owner prose.
-    "agent_names": rf"^[ \t]*(?:[—–-]+[ \t]*)?{_TOOLS}[ \t.]*$|[—–][ \t]*{_TOOLS}\b"
+    # An inline dash signature must close the line ("Feito. — Codex"); "Testei — Codex é
+    # bom" stays owner prose.
+    "agent_names": rf"^[ \t]*(?:[—–-]+[ \t]*)?{_TOOLS}[ \t.]*$|[—–][ \t]*{_TOOLS}[ \t.]*$"
                    rf"|\b(?:sent|written|drafted|replied|generated) by (?:an? )?{_CREDIT_TOOLS}\b",
     "agent_uri": r"\b(?:agent|proc|history)://",
     "code_fence": r"^\s*```",
