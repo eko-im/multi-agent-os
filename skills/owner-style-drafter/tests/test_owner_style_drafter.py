@@ -1143,6 +1143,7 @@ class AuthorshipTests(unittest.TestCase):
                      "Abraço,\n— Claude",                                  # bot 4988442277
                      "Valeu!\nClaude",
                      "Testei duas ferramentas — Codex é a melhor.",      # bot 4988494097
+                     "Comparei as duas.\n\nGemini:\nmais rápido, menos preciso.",  # 4988532085
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)

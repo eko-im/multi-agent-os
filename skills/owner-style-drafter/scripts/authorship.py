@@ -55,7 +55,8 @@ _SIG_WORD = (r"(?:\d[\w.+-]{0,11}|v\d[\w.]{0,9}|pro|flash|ultra|cli|max|mini|opu
              r"|haiku|code|agent|nano|lite)")
 # One whitespace run before an optional punctuation group: two adjacent [ \t]* runs would
 # backtrack quadratically on a long run of spaces.
-_SIG_TAIL = rf"(?:[ \t]{{1,4}}{_SIG_WORD}\b){{0,3}}[ \t]*(?:[.!:;)]{{1,3}}[ \t]*)?$"
+# No ":" or ";": a line "Gemini:" is a heading the owner explains below, not a signature.
+_SIG_TAIL = rf"(?:[ \t]{{1,4}}{_SIG_WORD}\b){{0,3}}[ \t]*(?:[.!)]{{1,3}}[ \t]*)?$"
 
 # Built-in markers of text an agent wrote. The config can add markers, never remove these.
 BUILTIN = {
