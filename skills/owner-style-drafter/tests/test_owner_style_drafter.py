@@ -1122,6 +1122,7 @@ class AuthorshipTests(unittest.TestCase):
                      # bot 4988314908: asking about someone's assistant is owner prose
                      "Does Maria's AI assistant handle invoices? Curious.",
                      "O assistente de IA de Maria funciona bem?",
+                     "I booked it via my colleague's AI assistant.",  # bot 4988346027
                      "Valeu!\n\n> 🤖 Resposta enviada pelo assistente de IA de Ana\n"):  # quoted
             with self.subTest(text=text):
                 rc, out, _ = authorship(text)
@@ -1143,6 +1144,7 @@ class AuthorshipTests(unittest.TestCase):
                      "Fechado.\n— via Ana Maria Silva's AI assistant",   # bot 4988333457
                      "I'm Ana Maria's AI assistant, not Ana Maria.",
                      "Fechado.\nAna Maria's AI assistant",
+                     "Ana's AI assistant here, Ana will reply soon.",  # bot 4988346101
                      "Sou o assistente de IA de Ana, não a pessoa.",
                      "As condições informadas serão confirmadas por Ana antes de qualquer compromisso."):
             with self.subTest(text=text):
