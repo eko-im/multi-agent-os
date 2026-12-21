@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `saas-brand-naming-strategist` (Mara Marca) agent + skill `0.1.0`
+
+- New professional commercial-naming agent for SaaS (multi-tenant) products:
+  `agents/saas-brand-naming-strategist.md` + `skills/saas-brand-naming-strategist/`
+  (SKILL.md + `references/screening-gates.md`). Soul-name Mara Marca, descriptor
+  *estrategista de nome comercial SaaS multi-tenant* — named by Anima
+  (confidence 0.82; runner-up Namesmith rejected on external collision), forged
+  by Forge after recon showed no equivalent: Anima's `kb/brand-product.md` is a
+  generic pre-screen and `naming-organizer` is internal taxonomy.
+- Workflow: strategy-first (must-NOT-imply kills), generation composed with
+  Anima, then 8 evidence-graded gates (VERIFIED/INDICATED/UNVERIFIED) — INPI/Nice
+  classes, phonetic/SEO collision, domains (RDAP only), app stores/handles,
+  oral-spelling test, comprehension test, linguistic screen, multi-tenant
+  architecture fit. Recommends ONE name + runner-up, flags
+  `[HUMAN_DOMAIN: ratify]`; never registers, buys, files or contacts. Pre-screen,
+  not legal clearance.
+- `skills/anima/kb/brand-product.md`: pointer to Mara Marca for deep commercial
+  screening (Anima baptizes; Mara decides if it can be sold).
+
 ### Added — `owner-style-drafter` `0.2.0`: `learn` drops agent-written sent mail
 
 - New `skills/owner-style-drafter/scripts/authorship.py` (stdlib): classifies one fetched
