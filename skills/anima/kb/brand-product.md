@@ -4,6 +4,12 @@
 > This adapter pronounces a recommended name but **flags it `[HUMAN_DOMAIN: ratify]`** — never auto-registers a
 > domain/package/trademark. It is a *pre-screen*, not legal clearance.
 
+> **Deep commercial screen**: when the product will be *sold* (SaaS, charging,
+> multi-tenant), this adapter generates/scores candidates and
+> `saas-brand-naming-strategist` (Mara Marca) runs the evidence-graded gates
+> (INPI/Nice, phonetic/SEO, domains, stores, oral-spelling, comprehension,
+> tenant architecture). Anima baptizes; Mara decides if it can be sold.
+
 ## Method (borrowed + cited — DRY with external craft, not reinvented)
 1. **Strategy first** (Placek *Diamond Framework*, Lexicon Branding): lock the ONE idea the name must carry before
    generating — domain → vision → advantage → gap → message. A messy brief makes messy names.
