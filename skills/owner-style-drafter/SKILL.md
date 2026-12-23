@@ -1,6 +1,6 @@
 ---
 name: owner-style-drafter
-version: "0.2.0"
+version: "0.3.0"
 description: >-
   Learn how the owner writes to each relationship (global, then category, then contact) from
   the owner's own sent messages, and draft replies in that voice for e-mail, WhatsApp, Discord,
@@ -118,7 +118,10 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    Exit 0 is an estimate, not proof: keep that same message and pipe it through
    `python3 scripts/redact.py`; only the redacted output moves on. Report the kept and
    dropped counts to the owner. Then replace other people's names with `{contato}`. Drop
-   the message if it touches a sensitive topic.
+   the message if it touches a sensitive topic. **Attribution:** pipe every To, Cc and Bcc
+   handle of the message (one per line) to `python3 scripts/contacts.py resolve`. Exit 2 (no
+   recipient, or one that is not in `contacts.yaml`) → drop the message: its data could not
+   be erased later. Exit 0 returns the `contact_hmac` values to list in the profile.
 5. Measure the features in the schema (length, openings, sign-offs, emoji rate and position,
    punctuation, language, formality, recurring phrases) **per source** (one block per
    channel with its `learned_at`), then pool them per contact, per category and globally.
@@ -183,7 +186,8 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
 ### `feedback` (edits ledger)
 
 Compare what the owner sent against the draft (or record a rejection). Append to
-`$STATE/edits-ledger.md` and apply:
+`$STATE/edits-ledger.md`, one `- ` item per edit that carries the `contact_hmac` (so erase can
+find it), and apply:
 
 - A stated correction ("never sign with 'abs' to clients") → rule, immediately, at the scope
   the owner named (contact, category or global).
@@ -214,14 +218,24 @@ one profile.
 
 ### `kill`
 
-Set `defaults.kill_switch: true` in `$CFG/config.yaml`. `kill --erase <contact-id|all>` deletes
-that contact's profile, outbox entries and ledger lines (by HMAC), keeping opt-out records
-(they must outlive retention). In the category and global profiles it also removes every
+Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
+
+`kill --erase <contact-id|all>` runs `python3 scripts/contacts.py erase --contact-id <id|all>`.
+Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
+with `--apply`. Exit 0 = applied and re-read, nothing left; exit 2 = files listed in
+`remaining` still mention the contact (for example a free-text rule), so fix them by hand;
+exit 1 = nothing was changed. Never erase by hand-editing instead of running it.
+
+It deletes that contact's profile, outbox entries, ledger lines, edit entries and
+`contacts.yaml` entry, keeping opt-out records
+(they must outlive retention). The `contacts.yaml` entry of a contact who opted out stays,
+because without it the opt-out could not be matched to that person again. In the category and
+global profiles it also removes every
 exemplar and every per-channel Measured block whose provenance names that contact (HMAC), and
 any Measured block without a contact list, deletes the Provenance rows of those blocks, then
-marks the pooled fields built from them `stale: relearn`; drafts never use a stale field. No
-record that names the erased contact remains, except the opt-out record. Confirm with the
-owner before erasing.
+marks the pooled fields built from them `stale: relearn`; drafts never use a stale field. It
+does not reach backups, session transcripts or the messages in the mail account itself: say so
+to the owner.
 
 ## Channels and transport
 
@@ -271,5 +285,6 @@ PL 2338/2023 or California AB 410 changes status (flip the `flags`).
 
 | Version | Date | Change |
 |---|---|---|
+| 0.3.0 | 2026-12-22 | `scripts/contacts.py`: defined `contact_hmac` (over the opaque id), `resolve` (learn only from messages whose recipients are all known) and a tested `erase` (plan by default, re-reads after applying). Before this, `kill --erase` was prose only. |
 | 0.2.0 | 2026-12-19 | `learn` drops agent-written sent mail through `scripts/authorship.py` (built-in markers plus `style.agent_markers`); found on the first real run, where most sent Gmail was agent-written. |
 | 0.1.0 | 2026-12-18 | First release: 7 modes, global → category → contact profiles, deterministic disclosure policy, redactor, edits ledger, 42 behavioral tests (incl. fixes from the independent review of PR #677: typed config reads, per-category autonomous channels, approval-gated style sources, fail-closed opt-out, JSON IO errors, wrapped/Outlook headers, bounded PII regexes). |

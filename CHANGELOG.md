@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `owner-style-drafter` `0.3.0`: contact identity and tested per-contact erase
+
+- New `skills/owner-style-drafter/scripts/contacts.py` (stdlib). `hmac` defines `contact_hmac`
+  over the opaque contact id; `resolve` tells `learn` whether every recipient of a message is a
+  known contact (unattributable messages are dropped); `erase --contact-id ID|all` prints a plan
+  by default and, with `--apply`, removes the contact and re-reads the files. A contact who
+  opted out keeps their `contacts.yaml` entry so the opt-out still matches. `kill --erase` was
+  documented before but had no code.
+
 ### Added — `saas-brand-naming-strategist` (Mara Marca) agent + skill `0.1.0`
 
 - New professional commercial-naming agent for SaaS (multi-tenant) products:
