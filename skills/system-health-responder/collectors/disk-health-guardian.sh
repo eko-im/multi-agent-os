@@ -199,8 +199,8 @@ sample_disk() {  # DF_OK AVAIL_KB AVAIL_GB CAP_PCT TOTAL_KB USED_KB CTR_FREE_B C
   CTR_FREE_B=""; CTR_SIZE_B=""; IMPORTANT_B=""; PURGE_EST_B=""
   p="$(mktemp "$STATE_DIR/.diskutil.XXXXXX" 2>/dev/null || true)"
   if [ -n "$p" ] && bounded 10 diskutil info -plist "$DATA_VOL" >"$p" 2>/dev/null; then
-    CTR_FREE_B="$(num_or_empty "$(plutil -extract APFSContainerFree raw -o - "$p" 2>/dev/null || true)")"
-    CTR_SIZE_B="$(num_or_empty "$(plutil -extract APFSContainerSize raw -o - "$p" 2>/dev/null || true)")"
+    CTR_FREE_B="$(num_or_empty "$(bounded 5 plutil -extract APFSContainerFree raw -o - "$p" 2>/dev/null || true)")"
+    CTR_SIZE_B="$(num_or_empty "$(bounded 5 plutil -extract APFSContainerSize raw -o - "$p" 2>/dev/null || true)")"
   fi
   [ -z "$p" ] || rm -f "$p"
   # diskutil -plist has no purgeable key on this macOS (measured); Foundation's "important usage"
@@ -508,7 +508,7 @@ cfg_json() {
 }
 build_contract() {
   local sha snaps
-  sha="$(shasum -a 256 "$SELF" 2>/dev/null | awk '{print $1}')"
+  sha="$(bounded 10 shasum -a 256 "$SELF" 2>/dev/null | awk '{print $1}')"
   snaps="$(bounded 10 tmutil listlocalsnapshots / 2>/dev/null | grep -c 'com[.]apple' || true)"
   [ -e "$CENSUS_TSV" ] || put "$CENSUS_TSV" </dev/null; [ -e "$OFFENDER_TSV" ] || put "$OFFENDER_TSV" </dev/null
   "$JQ" -n --arg schema "$DHG_SCHEMA" --arg ver "$DHG_VERSION" --arg sha "${sha:-unknown}" --arg gen "$(ts)" \
