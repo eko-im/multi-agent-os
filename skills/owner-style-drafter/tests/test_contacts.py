@@ -28,7 +28,7 @@ CONTACTS = """contacts:
 def profile(blocks: str, pooled: str, exemplars: str, provenance: str) -> str:
     return (f"# Profile: global / all\n\n- level: global\n\n## Measured per source\n\n{blocks}\n"
             "## Pooled\n\n| Field | Value | contacts |\n|---|---|---|\n"
-            f"{pooled}\n## Exemplars\n\n{exemplars}\n## Rules\n\n- sign with 'abs' (ledger: 4)\n\n"
+            f"{pooled}\n## Exemplars\n\n{exemplars}\n## Rules\n\n- sign with 'abs'\n\n"
             "## Provenance\n\n| source | learned_at | messages | contacts |\n|---|---|---|---|\n"
             f"{provenance}")
 
@@ -494,7 +494,7 @@ class ContactsTests(unittest.TestCase):
         self.seed()                                       # edit 1 is hers, edit 2 is not
         p = self.cfg / "profiles/global.md"
         p.write_text(p.read_text(encoding="utf-8").replace(
-            "- sign with 'abs' (ledger: 4)",
+            "- sign with 'abs'",
             "- regra dela (ledger: 1, 7)\n- regra do beto (ledger: 2)\n- sem origem"), "utf-8")
         rc, out, err = self.erase_ana()
         self.assertEqual((rc, out["shared_profiles"]["global.md"]["rules"]), (0, 1), err)
@@ -502,6 +502,61 @@ class ContactsTests(unittest.TestCase):
         self.assertNotIn("regra dela", text)
         self.assertIn("regra do beto", text)
         self.assertIn("sem origem", text)
+
+    # Fifth independent review, of 27e175bb.
+    def rules_case(self, edits, *rules):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(edits, encoding="utf-8")
+        p = self.cfg / "profiles/global.md"
+        p.write_text("## Rules\n\n" + "\n".join(rules) + "\n", encoding="utf-8")
+        rc, out, err = self.erase_ana()
+        self.assertIsNotNone(out, err)
+        return rc, out, p.read_text(encoding="utf-8")
+
+    def test_rule_of_a_deleted_edit_is_reported_until_fixed(self):
+        rule = "- nunca Aninha (ledger: 5)"
+        beto = f"- 6 {self.b} b\n"
+        self.assertEqual(self.rules_case("- 5 nunca Aninha\n" + beto, rule)[0], 2)
+        (self.state / "edits-ledger.md").write_text(beto, encoding="utf-8")   # owner deletes it
+        for _ in range(2):
+            rc, out, _ = self.erase_ana()
+            self.assertEqual((rc, out["unverifiable_rules"], out["contact_entries_removed"]),
+                             (2, 1, 0))
+        rc, _, text = self.rules_case(f"- 5 {self.a} nunca Aninha\n" + beto, rule)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Aninha", text)
+
+    def test_unreadable_rule_reference_is_reported(self):
+        edits = f"- 1 {self.b} a\n- 2 {self.a} b\n- 3 {self.b} c\n"
+        for ref in ("(ledger: 1-3)", "(Ledger: 2)", "(ledger 2)", "[ledger: 2]",
+                    "(ledger: 1; seen 2x)", "(ledger: 9)"):
+            with self.subTest(ref=ref):
+                rc, out, text = self.rules_case(edits, f"- regra {ref}")
+                self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
+                self.assertIn("regra", text)
+
+    def test_only_a_real_line_id_removes_a_rule(self):
+        # "4" is text of her edit, and it is the id of an edit of his.
+        rc, _, text = self.rules_case(f"- 4 vezes, disse {self.a}\n- 4 {self.b} b\n",
+                                      "- regra do beto (ledger: 4)")
+        self.assertEqual(rc, 0)
+        self.assertIn("regra do beto", text)
+        # The same id on two edits: nobody can tell which one the rule came from.
+        rc, out, text = self.rules_case(f"- 4 {self.a} a\n- 4 {self.b} b\n", "- r (ledger: 4)")
+        self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
+        self.assertIn("- r", text)
+        self.assertEqual(self.erase_ana()[0], 2)          # a rerun finds the same doubt
+
+    def test_edit_in_the_older_format_leaves_its_rule_reported(self):
+        rc, out, _ = self.rules_case(f"- {self.a} nunca abs\n", "- nunca abs (ledger: 1)")
+        self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
+
+    def test_subheading_after_a_removed_rule_stays(self):
+        rc, _, text = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", "### clientes",
+                                      "- r1 (ledger: 1)", "### amigos", "- r2 (ledger: 2)")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("r1", text)
+        self.assertIn("### amigos\n- r2", text)
 
     def test_indented_entry_does_not_join_another_contact(self):
         edits = self.state / "edits-ledger.md"

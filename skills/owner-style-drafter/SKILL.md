@@ -192,7 +192,8 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
 Compare what the owner sent against the draft (or record a rejection). Append to
 `$STATE/edits-ledger.md`, one `- <n> <contact_hmac> <edit>` item per edit and no other text
 but headings (`<n>` is the line id, never reused; erase uses both to find the edit and the rules
-promoted from it), and apply:
+promoted from it). A promoted rule ends with exactly `(ledger: 1, 2)`: line ids, commas, nothing
+else. Apply:
 
 - A stated correction ("never sign with 'abs' to clients") → rule, immediately, at the scope
   the owner named (contact, category or global).
@@ -228,7 +229,8 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
 `kill --erase <contact-id|all>` runs `python3 scripts/contacts.py erase --contact-id <id|all>`.
 Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
 with `--apply`. Exit 0 = applied and re-read, nothing left. Exit 2 = files in `remaining`
-still mention the contact (for example a free-text rule), or edit entries name no contact:
+still mention the contact (for example a free-text rule), edit entries name no contact, or a
+rule cites an edit that is missing or unreadable (assign or remove that rule too):
 fix them with the owner and run it again; the `contacts.yaml` entry stays until then. Files in
 `label_only` contain just the contact's label, which may be a common word: the owner reads
 them, fixes the real mentions, then repeats with `--labels-reviewed`. Exit 1 =
@@ -236,7 +238,8 @@ refused, nothing was changed (bad file, symbolic link, or stored hashes that thi
 explain). Exit 3 = failed part way: run the same command again. Never replace it with hand edits.
 
 It deletes that contact's profile, outbox entries, ledger lines, edit entries, the shared
-rules promoted from those edits (`ledger: <n>`) and the
+rules promoted from those edits (`ledger: <n>`; a rule that also cites another contact's edit
+goes whole, and a rule with no reference counts as the owner's own) and the
 `contacts.yaml` entry, keeping opt-out records
 (they must outlive retention). The `contacts.yaml` entry of a contact who opted out stays,
 because without it the opt-out could not be matched to that person again. Comments in

@@ -26,7 +26,7 @@ Drafts by default. Nothing is sent unless the owner opted the category and chann
 | `--channel` | auto from the thread | `gmail`, `whatsapp_personal`, `whatsapp_business`, `discord_user`, `discord_bot`, `slack_user`, `slack_internal_app`, `telegram_user_api`, `telegram_bot_api` |
 | `--mode` | `draft` | requested send mode; the policy may downgrade it |
 | `--topics` | detected | sensitive or commitment topics to pass to the policy |
-| `--erase` | — | with `kill`: delete a contact's (or all) profiles, outbox and ledger lines; opt-outs stay |
+| `--erase` | — | with `kill`: delete a contact's (or all) profiles, outbox, ledger lines, edits and the rules promoted from them; opt-outs stay |
 
 ## Examples
 

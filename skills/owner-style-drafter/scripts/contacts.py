@@ -12,7 +12,7 @@ one value. The key comes only from OWNER_STYLE_DRAFTER_HMAC_KEY.
                             owner checked the files where only a label (a common word) matched
 
 Exit codes: 0 = done, nothing left; 2 = resolve: not attributable, erase: `remaining`,
-`label_only` or `unverifiable_edit_entries` need the owner; 1 = refused, nothing was changed; 3 = failed part
+`label_only` or an `unverifiable_*` count needs the owner; 1 = refused, nothing was changed; 3 = failed part
 way, run the same command again. Output never contains a handle, a label or message text.
 """
 from __future__ import annotations
@@ -137,21 +137,30 @@ def _is_data_row(section: list[str], i: int) -> bool:
     return i in rows[2:]  # header and separator come first
 
 
-def _ledger_ids(rule: str) -> set[str]:
-    return {i for m in re.findall(r"\(ledger:([^)]*)\)", rule) for i in re.findall(r"\d+", m)}
+def _cited(rule: str) -> set[str] | None:
+    """Line ids in "(ledger: 1, 2)"; empty when there is no reference; None when unreadable."""
+    if not re.search(r"\bledger\b", rule, re.IGNORECASE):
+        return set()
+    refs = re.findall(r"\(ledger: *(\d+(?: *, *\d+)*) *\)", rule)
+    if len(refs) != len(re.findall(r"\bledger\b", rule, re.IGNORECASE)):
+        return None
+    return {n for ref in refs for n in re.findall(r"\d+", ref)}
 
 
-def erase_from_shared(text: str, h: str, edit_ids: set[str]) -> tuple[str, dict]:
+def erase_from_shared(text: str, h: str, edit_ids: set[str],
+                      kept_ids: set[str]) -> tuple[str, dict, int]:
     """Remove one contact from a global or category profile.
 
     A block whose contributors cannot be checked is removed too. Any removed block makes every
     pooled field stale: a median cannot be un-pooled. A rule promoted from an erased edit
-    (`edit_ids`) goes too.
+    (`edit_ids`) goes too. The last value counts rules whose source edit cannot be established:
+    an unreadable reference, a line that no longer exists, or an id used by two edits.
     """
     n = {"blocks": 0, "exemplars": 0, "provenance_rows": 0, "stale_fields": 0,
          "rules": 0}
     sections = _chunks(text.split("\n"), re.compile(r"## "))
     gone: set[tuple[str, str]] = set()
+    unverifiable = 0
     for sec in sections:
         if sec and sec[0].startswith("## Measured"):
             head, *blocks = _chunks(sec, re.compile(r"### source:"))
@@ -189,10 +198,19 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str]) -> tuple[str, dict]
             if sec[-1].strip():
                 sec.append("")
         elif title.startswith("## Rules"):
-            head, *items = _items(sec)
-            keep = [it for it in items if not edit_ids & _ledger_ids("\n".join(it))]
-            n["rules"] += len(items) - len(keep)
-            sec[:] = head + [ln for it in keep for ln in it]
+            kept_rules = []
+            for part in _chunks(sec, re.compile(r"#{3,6}\s")):  # a subheading is not a rule's text
+                head, *items = _items(part)
+                kept_rules += head
+                for it in items:
+                    cited = _cited("\n".join(it))
+                    if cited and cited & (edit_ids - kept_ids):
+                        n["rules"] += 1
+                        continue
+                    unverifiable += cited is None or bool(
+                        cited - kept_ids or cited & edit_ids)
+                    kept_rules += it
+            sec[:] = kept_rules
             if sec[-1].strip():
                 sec.append("")
         elif title.startswith("## Provenance"):
@@ -205,7 +223,7 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str]) -> tuple[str, dict]
                         drop.add(i)
             n["provenance_rows"] += len(drop)
             sec[:] = [ln for i, ln in enumerate(sec) if i not in drop]
-    return "\n".join(ln for sec in sections for ln in sec).rstrip("\n") + "\n", n
+    return "\n".join(ln for sec in sections for ln in sec).rstrip("\n") + "\n", n, unverifiable
 
 
 def _without_contacts(text: str, ids: set[str]) -> str:
@@ -328,6 +346,12 @@ class Names:
                         for x in rel.split("/"))
 
 
+def _line_id(line: str, names: Names) -> set[str]:
+    """The id in "- <n> <contact> <edit>". Any other leading number is part of the edit."""
+    m = re.match(r"\s*[-*+]\s+(\d+)\s+(\S+)", line)
+    return {m.group(1)} if m and names.record_owners(m.group(2)) else set()
+
+
 def _erase_edits(text: str, names: Names, target: str,
                  others: set[str]) -> tuple[str, int, int, set[str]]:
     """(new text, removed, unverifiable, line ids removed). An entry belongs to the contact it
@@ -352,7 +376,7 @@ def _erase_edits(text: str, names: Names, target: str,
             named = own or inherited
             if named == {target} and not (inherited and not own and names.mentions(body, others)):
                 removed += 1
-                ids |= set(re.findall(r"^\s*(?:[-*+]|\d+[.)])\s+(\d+)\b", entry[0]))
+                ids |= _line_id(entry[0], names)
                 continue
             # In doubt: nobody named, or both the target and someone else are involved.
             keyed = own and names.record_owners(" ".join(body.split()[:3])) == own
@@ -432,7 +456,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
     names = Names(contacts, by_hash)
     writes: dict[Path, str] = {}
     report: dict = {"target": target, "applied": apply, "shared_profiles": {},
-                    "unverifiable_edit_entries": 0,
+                    "unverifiable_edit_entries": 0, "unverifiable_rules": 0,
                     "contact_entries_kept_for_optout": sorted(keep)}
 
     if everyone:
@@ -446,15 +470,18 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
         deletes = finder + [p for p in drafts if h in _hashes(p.name)]
         deletes += [p for p in files
                     if profiles / "contacts" in p.parents and p.name == f"{target}.md"]
-        new_edits, edit_ids = None, set()
+        new_edits, edit_ids, kept_ids = None, set(), set()
         if edits in files:
             new, gone, unknown, edit_ids = _erase_edits(files[edits], names, target,
                                                         set(contacts) - ids)
             report["edit_entries"], report["unverifiable_edit_entries"] = gone, unknown
             new_edits = new if new != files[edits] else None
+            for ln in new.split("\n"):
+                kept_ids |= _line_id(ln, names)
         for p, text in files.items():
             if p.suffix == ".md" and p.parent in (profiles, profiles / "categories"):
-                new, counts = erase_from_shared(text, h, edit_ids)
+                new, counts, unknown = erase_from_shared(text, h, edit_ids, kept_ids)
+                report["unverifiable_rules"] += unknown
                 if any(counts.values()):
                     writes[p] = new
                     report["shared_profiles"][names.mask(str(p.relative_to(profiles)))] = counts
@@ -462,6 +489,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
         report["ledger_lines"] = len(rows) - len(kept)
         if len(kept) != len(rows):
             writes[ledger] = "".join(r + "\n" for r in kept)
+        if report["unverifiable_rules"]:  # the edits are the evidence; keep them for the rerun
+            new_edits, report["edit_entries"] = None, 0
         if new_edits is not None:  # after the profiles: they need its line ids on a rerun
             writes[edits] = new_edits
 
@@ -490,7 +519,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
     def judge(paths: dict[Path, str], folders: list[Path]) -> bool:
         sure, label = remaining(paths, folders)
         report["remaining"], report["label_only"] = sure, label
-        return not (sure or report["unverifiable_edit_entries"] or (label and not labels_ok))
+        return not (sure or report["unverifiable_edit_entries"]
+                    or report["unverifiable_rules"] or (label and not labels_ok))
 
     deletes = list(dict.fromkeys(deletes))
     report["files_deleted"] = len(deletes)
