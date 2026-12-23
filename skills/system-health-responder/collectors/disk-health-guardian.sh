@@ -361,7 +361,8 @@ run_census() {  # round-robin, budget-bounded; unmeasured entries keep their pre
   LSOF_SNAP="$(mktemp "$STATE_DIR/.lsof.XXXXXX")" || LSOF_SNAP=""
   APPS_RUNNING="$(bounded 5 lsappinfo list 2>/dev/null | sed -n 's/.*bundleID="\([^"]*\)".*/\1/p' || true)"
   { bounded 10 lsof -nP -w -F n -u "$(id -u)" 2>/dev/null || true; } | awk -v h="$HOME/" -v t="$_T/" \
-    '{ sub(/^n\/private\/var\//, "n/var/") } substr($0,1,1) == "n" && (index($0, "n" h) == 1 || index($0, "n" t) == 1)' >"${LSOF_SNAP:-/dev/null}" 2>/dev/null || true
+    '{ sub(/^n\/private\/var\//, "n/var/") } substr($0,1,1) == "n" && (index($0, "n" h) == 1 || index($0, "n" t) == 1)' 2>/dev/null \
+    | head -c "$STATE_MAX_BYTES" >"${LSOF_SNAP:-/dev/null}" 2>/dev/null || true   # snapshot capped: lsof_count reads it whole
   census_offenders
   cur="$(head -c 64 "$STATE_DIR/.census-cursor" 2>/dev/null || echo 0)"; case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
   [ "$n" -gt 0 ] && cur=$(( cur % n ))
@@ -516,6 +517,9 @@ build_contract() {
   sha="$(bounded 10 shasum -a 256 "$SELF" 2>/dev/null | awk '{print $1}')"
   snaps="$(bounded 10 tmutil listlocalsnapshots / 2>/dev/null | grep -c 'com[.]apple' || true)"
   [ -e "$CENSUS_TSV" ] || put "$CENSUS_TSV" </dev/null; [ -e "$OFFENDER_TSV" ] || put "$OFFENDER_TSV" </dev/null
+  local cf="$CENSUS_TSV" of="$OFFENDER_TSV"   # jq reads them whole: over the cap they count as empty, and the log says so
+  [ "$(stat -f %z "$cf" 2>/dev/null || echo 0)" -le "$STATE_MAX_BYTES" ] || { cf=/dev/null; log "CENSUS-OVERSIZE census.tsv over $STATE_MAX_BYTES bytes; contract shows no census"; }
+  [ "$(stat -f %z "$of" 2>/dev/null || echo 0)" -le "$STATE_MAX_BYTES" ] || { of=/dev/null; log "CENSUS-OVERSIZE offenders.tsv over $STATE_MAX_BYTES bytes; contract shows no offenders"; }
   "$JQ" -n --arg schema "$DHG_SCHEMA" --arg ver "$DHG_VERSION" --arg sha "${sha:-unknown}" --arg gen "$(ts)" \
     --argjson epoch "$NOW" --argjson dry "$DRY_RUN" --arg home "$HOME" --argjson cfg "$(cfg_json)" --arg cerr "${CONFIG_ERRORS# }" \
     --argjson dfok "$DF_OK" --argjson akb "$AVAIL_KB" --argjson agb "$AVAIL_GB" --argjson cap "$CAP_PCT" --argjson tkb "$TOTAL_KB" --argjson ukb "$USED_KB" \
@@ -525,7 +529,7 @@ build_contract() {
     --arg level "$LEVEL" --arg prev "$PREV_LEVEL" --argjson pred "$PREDICTED" --arg ndec "$NOTIFY_DEC" \
     --argjson cran "$CENSUS_RAN" --argjson cmeas "${CENSUS_MEASURED:-0}" --argjson ctot "${CENSUS_TOTAL:-0}" --argjson cdur "${CENSUS_DURATION_S:-0}" \
     --argjson anom "$ANOMALY_MB_PER_H" --argjson seeds "$(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | wc -l | tr -d ' ')" \
-    --rawfile census "$CENSUS_TSV" --rawfile off "$OFFENDER_TSV" "$CONTRACT_JQ"
+    --rawfile census "$cf" --rawfile off "$of" "$CONTRACT_JQ"
 }
 IFS= read -r -d '' CONTRACT_JQ <<'JQEOF' || true  # read, not $(cat): bash 3.2 mis-parses heredocs in \$( )
 def tl: if startswith($home + "/") then "~/" + .[($home | length) + 1:] else . end;

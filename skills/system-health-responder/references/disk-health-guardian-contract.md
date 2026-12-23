@@ -39,7 +39,10 @@ the deadline even when the guardian and the supervisor were killed. Short local 
 bounded (`stat` or `getconf` on one path, `jq` on the guardian's own contract, `awk`/`sed`/`sort`/`tr` on
 in-memory text, `mktemp`/`mv`/`rm` on state files) run without a supervisor: if the guardian is killed
 while one runs, that helper finishes its bounded input on its own. The one-time v1 `free-samples`
-migration reads that file only when it is a single-link regular file of at most 1 MiB. Census globs
+migration reads that file only when it is a single-link regular file of at most 1 MiB. Files a tick
+generates are capped too: the `lsof` snapshot is cut at 16 MiB as it is written, and `jq` reads
+`census.tsv` and `offenders.tsv` only up to 16 MiB each (above that the contract shows them empty and
+the log records `CENSUS-OVERSIZE`). Census globs
 (`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell: they read
 directories, one level per wildcard component, and start no process, so they are outside this
 process-lifetime guarantee. A descendant that leaves a probe's process group on purpose (`setsid`,
