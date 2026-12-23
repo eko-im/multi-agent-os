@@ -530,7 +530,10 @@ class ContactsTests(unittest.TestCase):
         edits = f"- 1 {self.b} a\n- 2 {self.a} b\n- 3 {self.b} c\n"
         for ref in ("(ledger: 1-3)", "(Ledger: 2)", "(ledger 2)", "[ledger: 2]",
                     "(ledger: 1; seen 2x)", "(ledger: 9)", "see ledger entry 2",
-                    "(edits ledger, line 2)", "(`ledger`: 2)"):
+                    "(edits ledger, line 2)", "(`ledger`: 2)", "ledger: 2", "ledger 2",
+                    "(Ledger: 1) (ledger: 2)", "[ledger: 1] (ledger: 2)",
+                    "(ledger 1); curto (ledger: 2)", "see ledger entry 1 (ledger: 2)",
+                    "\n  - x (Ledger: 1)\n  - y (ledger: 2)"):
             with self.subTest(ref=ref):
                 rc, out, text = self.rules_case(edits, f"- regra {ref}")
                 self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
@@ -541,6 +544,9 @@ class ContactsTests(unittest.TestCase):
         edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
         for rule in ("- nunca citar o ledger do cliente (ledger: 2)", "- Ledger e cliente, nao marca",
                      "- nao mandar o ledger 2026 ao cliente (ledger: 2)", "- {rule} (ledger: {n, n})",
+                     "- manter o ledger interno no Q4", "- no ledger, use 2 casas decimais",
+                     "1. nunca citar o ledger do cliente", "- nao citar (ledger interno) (ledger: 2)",
+                     "<!-- max 10 -->\nMax 10 regras.\n\n- r0 (ledger: 2)",
                      "- ok\n\n## Not me\n\n- \"Ledger: quick update\", \"ledger 2026\""):
             with self.subTest(rule=rule):
                 rc, _, text = self.rules_case(edits, rule)
@@ -550,7 +556,8 @@ class ContactsTests(unittest.TestCase):
     def test_reference_outside_a_rule_item_is_reported_with_its_file(self):
         edits = f"- 1 {self.a} a\n"
         for rule in ("nunca Aninha (ledger: 1)", "- typo (ledgers: 1)",
-                     "- r1 (ledger: 1)\n\nnunca Aninha (ledger: 1)", "## Regras\n\n- x (ledger: 1)"):
+                     "- r1 (ledger: 1)\n\nnunca Aninha (ledger: 1)", "## Regras\n\n- x (ledger: 1)",
+                     "## Regras\n\n- x ledger: 1", "## Regras\n\n- x (edits ledger, line 1)"):
             with self.subTest(rule=rule):
                 rc, out, _ = self.rules_case(edits, rule)
                 self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
@@ -571,6 +578,18 @@ class ContactsTests(unittest.TestCase):
         rc, out, _ = self.erase_ana()
         self.assertEqual(rc, 2)
         self.assertNotIn("exemplo", json.dumps(out).lower())
+
+    def test_mask_handles_underscores_on_either_side(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        from contacts import Names
+        for label, name, shown in (("Beto_Exemplo", "Beto_Exemplo.md", "<contact>.md"),
+                                   ("Beto_Exemplo", "Beto Exemplo.md", "<contact>.md"),
+                                   ("Close", "close_friends.md", "<contact>_friends.md"),
+                                   ("_", "a_b.md", "a_b.md")):
+            with self.subTest(label=label, name=name):
+                names = Names({"c-0001": {"label": label}}, {})
+                self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
 
     def test_only_a_real_line_id_removes_a_rule(self):
         # "4" is text of her edit, and it is the id of an edit of his.

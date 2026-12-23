@@ -138,21 +138,21 @@ def _is_data_row(section: list[str], i: int) -> bool:
 
 
 _REF = re.compile(r"\(ledger: *(\d+(?: *, *\d+)*) *\)")
-_WORD = re.compile(r"\bledgers?\b", re.IGNORECASE)
-_BRACKETED = re.compile(r"[(\[{]\s*ledgers?\b[^()\[\]{}\n]{0,80}\d", re.IGNORECASE)
+# Other ways to write a reference: "ledger" and a number inside one bracket, "ledger: 1",
+# "ledger entry 1", "ledger 1". A year ("ledger 2026") or a number elsewhere in the text is not.
+_UNIT = r"(?:lines?|entry|entries|edits?|ids?|linhas?|entradas?)"
+_REF_LIKE = re.compile(
+    r"[(\[{][^()\[\]{}]{0,80}\bledgers?\b[^()\[\]{}]{0,80}\d"
+    rf"|\bledgers?\b[`\"'*]*\s*(?:[:=]\s*(?:{_UNIT}\s*)?#?\d|{_UNIT}\s*[:#]?\s*\d|#?\d{{1,3}}\b)",
+    re.IGNORECASE)
 
 
-def _cited(rule: str) -> set[str] | None:
-    """Line ids in "(ledger: 1, 2)"; empty when there is no reference; None when in doubt.
-
-    A rule that ends with the exact form is readable whatever its text says. Otherwise the word
-    "ledger" plus any number may be a reference in another form ("see ledger entry 1")."""
-    ids = {n for ref in _REF.findall(rule) for n in re.findall(r"\d+", ref)}
-    rest = _REF.sub("", rule)
-    exact = ids and _REF.fullmatch(rule.rstrip()[rule.rstrip().rfind("("):])
-    if not exact and _WORD.search(rest) and re.search(r"\d", rest):
+def _cited(text: str) -> set[str] | None:
+    """Line ids in "(ledger: 1, 2)"; empty when there is no reference; None when any part of the
+    text looks like a reference in another form, even next to a valid one."""
+    if _REF_LIKE.search(_REF.sub("", text)):
         return None
-    return ids
+    return {n for ref in _REF.findall(text) for n in re.findall(r"\d+", ref)}
 
 
 def erase_from_shared(text: str, h: str, edit_ids: set[str],
@@ -228,7 +228,7 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
             if sec[-1].strip():
                 sec.append("")
         elif not title.startswith(("## Provenance", "## Measured")):
-            unverifiable += bool(_BRACKETED.search("\n".join(sec)))  # a rule in another section
+            unverifiable += _cited("\n".join(sec)) != set()  # a rule in another section
         elif title.startswith("## Provenance"):
             drop = set()
             for i, ln in enumerate(sec):
@@ -337,6 +337,11 @@ class Names:
         labels = {cid: _plain(str(c.get("label") or "")) for cid, c in contacts.items()}
         self.labels = {cid: v for cid, v in labels.items() if v and "{" not in v}
         self.certain = _any_of(self.owner)
+        # A file name may write "Beto Exemplo" as "Beto_Exemplo", and the reverse.
+        words = [[w for w in re.split(r"[ _]+", v) if w] for v in self.labels.values()]
+        alts = "|".join(sorted(("[ _]+".join(map(re.escape, w)) for w in words if w),
+                               key=len, reverse=True)) or "(?!)"
+        self.in_paths = re.compile(rf"(?<![^\W_])(?:{alts})(?![^\W_])")
         self.by_ids: dict[frozenset, re.Pattern] = {}
 
     def record_owners(self, text: str) -> set[str]:
@@ -357,9 +362,9 @@ class Names:
 
     def mask(self, rel: str) -> str:
         rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
-        labels = self._label_pattern(set(self.labels))
-        parts = [(x, _plain(x.replace("_", " "))) for x in rel.split("/")]
-        return "/".join(labels.sub("<contact>", y) if labels.search(y) else x for x, y in parts)
+        parts = [(x, _plain(x)) for x in rel.split("/")]
+        return "/".join(self.in_paths.sub("<contact>", y) if self.in_paths.search(y) else x
+                        for x, y in parts)
 
 
 def _line_id(line: str, names: Names) -> set[str]:
