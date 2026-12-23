@@ -13,12 +13,14 @@ notifies. It never deletes outside its state dir, never signals a process, uses 
 | `--dry-run` | same tick without notification, seed write/move or `SUGGESTIONS.md` |
 | `--census` | force the census on this tick |
 | `--print` | print the contract to stdout after the tick |
+| `--escalate-now` | force the notification and a (deduped) seed on this tick; ignored under `--dry-run` |
 | `--self-test` | tools present, config valid, fail-closed cores; JSON on stdout, exit 0 pass / 1 fail |
 | `--version` | print the version |
 | `--core <name> ARGS` | run one pure decision core (tests): `df-parse forecast alert notify classify` |
 
 Unknown options exit 2 with a JSON-RPC error on stderr. A run that finds another live run's lock logs
-`SKIP` and exits 0; a lock older than `LOCK_STALE_S` or held by a dead pid is stolen.
+`SKIP` and exits 0; a fresh lock whose pid is not written yet also counts as live. A lock older than
+`LOCK_STALE_S`, or a fresh one held by a dead pid, is stolen.
 
 ## State (`DHG_STATE_DIR`, default `~/.local/state/disk-health-guardian`)
 
@@ -40,7 +42,7 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 `config_errors[]`, `disk`, `memory`, `forecast`, `burn_rate`, `alert`, `census`, `offenders[]`,
 `recommendations[]`, `seeds_unconsumed`, `invariants`. Paths under `$HOME` are printed as `~/...`.
 
-- `disk`: `df_ok`; `avail_kb`, `avail_gb`, `cap_pct`, `total_kb` (null when `df_ok` is false);
+- `disk`: `df_ok`; `avail_kb`, `avail_gb`, `cap_pct`, `total_kb`, `used_kb` (null when `df_ok` is false);
   `apfs_container_free_bytes`, `apfs_container_size_bytes` (`diskutil info -plist`);
   `important_usage_available_bytes` (Foundation); `purgeable_est_bytes` (important minus available,
   since `diskutil` exposes no purgeable key on current macOS); `local_snapshots` (`tmutil`).

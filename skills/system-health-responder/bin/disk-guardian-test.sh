@@ -23,7 +23,7 @@ shift_t() { awk -v d="$1" '{ $1 += d; print }'; }
 
 echo "-- df-parse (fails closed to unknown)"
 H='Filesystem 1024-blocks Used Available Capacity Mounted on'
-ck "valid df line" "$(printf '%s\n/dev/d 1000 400 600 40%% /x\n' "$H" | core df-parse)" "600 40 1000"
+ck "valid df line" "$(printf '%s\n/dev/d 1000 400 600 40%% /x\n' "$H" | core df-parse)" "600 40 1000 400"
 ck "garbage -> unknown" "$(printf '%s\n/dev/d a b c d%% /x\n' "$H" | core df-parse)" "unknown"
 ck "empty -> unknown" "$(printf '' | core df-parse)" "unknown"
 ck "avail > total -> unknown" "$(printf '%s\n/dev/d 10 0 99 0%% /x\n' "$H" | core df-parse)" "unknown"
@@ -158,6 +158,8 @@ ck "non-numeric rejected" "$(cj '.config_errors | index("non-numeric:LOW_FREE_GB
 mkdir -p "$S/.guardian.lock"; echo 4242 >"$S/.guardian.lock/pid"; NL0="$(wc -l <"$S/guardian.log")"
 run --dry-run; ck "live lock -> run skipped" "$(tail -n 1 "$S/guardian.log" | grep -c 'SKIP another run holds the lock')" "1"
 ck "live lock -> nothing else logged" "$(( $(wc -l <"$S/guardian.log") - NL0 ))" "1"
+rm -f "$S/.guardian.lock/pid"; NL0="$(wc -l <"$S/guardian.log")"
+run --dry-run; ck "fresh lock without pid -> skipped, not stolen" "$(( $(wc -l <"$S/guardian.log") - NL0 ))" "1"
 echo 999 >"$S/.guardian.lock/pid"; touch -t 202001010000 "$S/.guardian.lock"
 run --dry-run; ck "stale lock is stolen" "$(grep -c 'LOCK-STOLEN' "$S/guardian.log")" "1"
 ck "lock released after run" "$([ -e "$S/.guardian.lock" ] && echo held || echo free)" "free"

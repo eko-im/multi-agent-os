@@ -116,7 +116,10 @@ acquire_lock() {
   if mkdir "$LOCK_DIR" 2>/dev/null; then printf '%s\n' "$$" >"$LOCK_DIR/pid"; return 0; fi
   pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"; case "$pid" in ''|*[!0-9]*) pid=0 ;; esac
   age=$(( $(date +%s) - $(stat -f %m "$LOCK_DIR" 2>/dev/null || echo 0) ))
-  if [ "$pid" -gt 0 ] && ps -p "$pid" >/dev/null 2>&1 && [ "$age" -lt "$LOCK_STALE_S" ]; then return 1; fi
+  if [ "$age" -lt "$LOCK_STALE_S" ]; then
+    [ "$pid" -gt 0 ] || return 1   # fresh lock, pid not written yet: a run between mkdir and its pid write
+    ps -p "$pid" >/dev/null 2>&1 && return 1
+  fi
   rm -f "$LOCK_DIR/pid"; rmdir "$LOCK_DIR" 2>/dev/null || return 1
   mkdir "$LOCK_DIR" 2>/dev/null || return 1
   printf '%s\n' "$$" >"$LOCK_DIR/pid"; log "LOCK-STOLEN stale lock (pid=$pid age=${age}s)"; return 0
@@ -127,20 +130,20 @@ release_lock() {
 }
 
 # ── sampling (read-only probes, each bounded) ──────────────────────────────────
-# pure core: `df -kP` output on stdin → "avail_kb cap_pct total_kb", or "unknown" (fail closed)
+# pure core: `df -kP` output on stdin → "avail_kb cap_pct total_kb used_kb", or "unknown" (fail closed)
 core_df_parse() {
-  awk 'NR==2 { a=$4; c=$5; t=$2; sub(/%$/,"",c)
-         if (a ~ /^[0-9]+$/ && c ~ /^[0-9]+$/ && t ~ /^[0-9]+$/ && t+0 > 0 && a+0 <= t+0) { print a, c, t; ok=1 } }
+  awk 'NR==2 { a=$4; c=$5; t=$2; u=$3; sub(/%$/,"",c)
+         if (a ~ /^[0-9]+$/ && c ~ /^[0-9]+$/ && t ~ /^[0-9]+$/ && u ~ /^[0-9]+$/ && t+0 > 0 && a+0 <= t+0) { print a, c, t, u; ok=1 } }
        END { if (!ok) print "unknown" }'
 }
 num_or_empty() { case "$1" in ''|*[!0-9]*) printf '' ;; *) printf '%s' "$1" ;; esac; }
-sample_disk() {  # DF_OK AVAIL_KB AVAIL_GB CAP_PCT TOTAL_KB CTR_FREE_B CTR_SIZE_B IMPORTANT_B PURGE_EST_B
+sample_disk() {  # DF_OK AVAIL_KB AVAIL_GB CAP_PCT TOTAL_KB USED_KB CTR_FREE_B CTR_SIZE_B IMPORTANT_B PURGE_EST_B
   local out p
   out="$(bounded 10 df -kP "$DATA_VOL" 2>/dev/null | core_df_parse || true)"
-  DF_OK=0; AVAIL_KB=0; AVAIL_GB=0; CAP_PCT=0; TOTAL_KB=0
+  DF_OK=0; AVAIL_KB=0; AVAIL_GB=0; CAP_PCT=0; TOTAL_KB=0; USED_KB=0
   case "$out" in
     unknown|'') ;;
-    *) read -r AVAIL_KB CAP_PCT TOTAL_KB <<<"$out"; DF_OK=1; AVAIL_GB=$(( AVAIL_KB / 1048576 )) ;;
+    *) read -r AVAIL_KB CAP_PCT TOTAL_KB USED_KB <<<"$out"; DF_OK=1; AVAIL_GB=$(( AVAIL_KB / 1048576 )) ;;
   esac
   CTR_FREE_B=""; CTR_SIZE_B=""; IMPORTANT_B=""; PURGE_EST_B=""
   p="$STATE_DIR/.diskutil.plist.tmp"
@@ -450,7 +453,7 @@ build_contract() {
   [ -f "$CENSUS_TSV" ] || : >"$CENSUS_TSV"; [ -f "$OFFENDER_TSV" ] || : >"$OFFENDER_TSV"
   "$JQ" -n --arg schema "$DHG_SCHEMA" --arg ver "$DHG_VERSION" --arg sha "${sha:-unknown}" --arg gen "$(ts)" \
     --argjson epoch "$NOW" --argjson dry "$DRY_RUN" --arg home "$HOME" --argjson cfg "$(cfg_json)" --arg cerr "${CONFIG_ERRORS# }" \
-    --argjson dfok "$DF_OK" --argjson akb "$AVAIL_KB" --argjson agb "$AVAIL_GB" --argjson cap "$CAP_PCT" --argjson tkb "$TOTAL_KB" \
+    --argjson dfok "$DF_OK" --argjson akb "$AVAIL_KB" --argjson agb "$AVAIL_GB" --argjson cap "$CAP_PCT" --argjson tkb "$TOTAL_KB" --argjson ukb "$USED_KB" \
     --arg cfree "$CTR_FREE_B" --arg csize "$CTR_SIZE_B" --arg imp "$IMPORTANT_B" --arg purge "$PURGE_EST_B" --arg snaps "$(num_or_empty "$snaps")" \
     --arg swt "$SWAP_TOTAL_MB" --arg swu "$SWAP_USED_MB" --arg press "$PRESSURE" --argjson fc "$FC_JSON" \
     --argjson burn "{\"active\":$BURN,\"drop_gb\":$DROP_GB,\"interval_s\":$DT,\"ttz_min\":$TTZ_MIN}" \
@@ -499,7 +502,7 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
 | { schema: $schema, guardian_version: $ver, script_sha256: $sha, generated: $gen, epoch: $epoch, dry_run: ($dry == 1),
     config: $cfg, config_errors: ($cerr | if . == "" then [] else split(" ") end),
     disk: { df_ok: ($dfok == 1), avail_kb: (if $dfok == 1 then $akb else null end), avail_gb: (if $dfok == 1 then $agb else null end),
-            cap_pct: (if $dfok == 1 then $cap else null end), total_kb: (if $dfok == 1 then $tkb else null end),
+            cap_pct: (if $dfok == 1 then $cap else null end), total_kb: (if $dfok == 1 then $tkb else null end), used_kb: (if $dfok == 1 then $ukb else null end),
             apfs_container_free_bytes: ($cfree | nn), apfs_container_size_bytes: ($csize | nn),
             important_usage_available_bytes: ($imp | nn), purgeable_est_bytes: ($purge | nn), local_snapshots: ($snaps | nn) },
     memory: { swap_total_mb: ($swt | nn), swap_used_mb: ($swu | nn), pressure: $press },
