@@ -239,7 +239,7 @@ mentions, then repeats with `--labels-reviewed`. Profiles in `rules_to_review_in
 ledger outside the `Rules` list, or in some other way than one final `(ledger: 1, 2)`: before
 `--apply`, the owner reads them, moves misplaced rules to `Rules` (one inside a removed exemplar
 or Measured block is deleted with it), rewrites real references in that form, then repeats with
-`--rules-reviewed`. Exit 1 = refused, nothing was changed (bad file, symbolic link, or stored
+`--rules-reviewed`, which also deletes a rule of this contact that has such a mention. Exit 1 = refused, nothing was changed (bad file, symbolic link, or stored
 hashes that this key does not explain). Exit 3 = failed part way: run the same command again.
 Never replace it with hand edits.
 

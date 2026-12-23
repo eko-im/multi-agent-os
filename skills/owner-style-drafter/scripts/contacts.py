@@ -143,19 +143,18 @@ _REF = re.compile(r"\(ledger: *(\d+(?: *, *\d+)*) *\)")
 _TEMPLATE_TEXT = re.compile(r"\(promoted from the edits ledger\)|\{rule\} \(ledger: \{n, n\}\)")
 
 
-def _cited(text: str) -> tuple[set[str], bool]:
-    """(line ids in the last "(ledger: 1, 2)", whether the ledger is mentioned in any other way).
+def _cited(text: str) -> tuple[list[set[str]], bool]:
+    """(line ids of each "(ledger: 1, 2)", whether the ledger is mentioned in any other way).
 
-    Only the exact form is a reference, and the last one is the rule's own. No pattern can tell
-    "see ledger entry 1" from ordinary text in every case, so the owner reads other mentions."""
-    refs = _REF.findall(text)
-    ids = set(re.findall(r"\d+", refs[-1])) if refs else set()
-    rest = _TEMPLATE_TEXT.sub("", _REF.sub("", text)).casefold()
-    return ids, len(refs) > 1 or "ledger" in rest
+    Only the exact form is a reference. No pattern can tell "see ledger entry 1" from ordinary
+    text in every case, so the owner reads any other mention."""
+    refs = [set(re.findall(r"\d+", r)) for r in _REF.findall(text)]
+    return refs, "ledger" in _TEMPLATE_TEXT.sub("", _REF.sub("", text)).casefold()
 
 
 def erase_from_shared(text: str, h: str, edit_ids: set[str],
-                      kept_ids: set[str], rules_only: bool = False) -> tuple[str, dict, int, int]:
+                      kept_ids: set[str], rules_only: bool = False,
+                      rules_ok: bool = False) -> tuple[str, dict, int, int]:
     """Remove one contact from a global or category profile.
 
     A block whose contributors cannot be checked is removed too. Any removed block makes every
@@ -173,8 +172,8 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
 
     def not_a_rule(lines: list[str]) -> None:
         nonlocal to_review
-        ids, mention = _cited("\n".join(lines))
-        to_review += bool(ids) or mention
+        refs, mention = _cited("\n".join(lines))
+        to_review += bool(refs) or mention
 
     for sec in sections:  # before anything is removed; a misplaced rule may be in one of these
         if sec and sec[0].startswith(("## Measured", "## Pooled", "## Exemplars", "## Provenance")):
@@ -227,22 +226,22 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                     # An unindented paragraph after a blank line is a note, not the rule's text.
                     end = next((k for k in range(1, len(it))
                                 if it[k][:1].strip() and not it[k - 1].strip()), len(it))
-                    cited, mention = _cited("\n".join(it[:end]))
+                    refs, mention = _cited("\n".join(it[:end]))
                     not_a_rule(it[end:])
-                    erased = edit_ids - kept_ids
-                    hits = [bool(erased & set(re.findall(r"\d+", r)))
-                            for r in _REF.findall("\n".join(it[:end]))]
-                    if any(hits) and not all(hits):
-                        unverifiable += 1  # grouped rules of several edits: the owner splits them
+                    to_review += mention
+                    cited = {i for r in refs for i in r}
+                    hits = [bool(r & edit_ids) for r in refs]
+                    # The owner fixes a reused id, grouped rules of several edits, or a missing id
+                    # (which does not matter when every reference lists an erased edit).
+                    if cited & edit_ids & kept_ids or \
+                            not all(hits) and (any(hits) or cited - kept_ids):
+                        unverifiable += 1
                         kept_rules += it
-                        continue
-                    if cited & erased:
+                    elif any(hits) and (rules_ok or not mention):
                         n["rules"] += 1
                         kept_rules += it[end - 1:] if end < len(it) else []  # with its blank line
-                        continue
-                    unverifiable += bool(cited - kept_ids or cited & edit_ids)
-                    to_review += mention
-                    kept_rules += it
+                    else:
+                        kept_rules += it
                 not_a_rule(head)
             sec[:] = kept_rules
             if sec[-1].strip():
@@ -315,8 +314,10 @@ class Tree:
     def _read(self, p: Path) -> None:
         raw = p.read_bytes()
         try:
+            if b"\0" in raw:  # UTF-16 without a BOM is valid UTF-8, but hides every word
+                raise ValueError
             self.text[p] = raw.decode("utf-8")
-        except UnicodeDecodeError:  # searchable text only; such a file is never rewritten
+        except ValueError:  # searchable text only; such a file is never rewritten
             self.not_utf8.add(p)
             self.text[p] = raw.decode("utf-8", "replace") + "\n" + \
                 raw.replace(b"\0", b"").decode("latin-1")
@@ -382,9 +383,11 @@ class Names:
 
     def mask(self, rel: str) -> str:
         rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
-        rel = re.sub(r"[^\s/<>]+@[^\s/<>]+", "<unknown>", rel)  # not in contacts.yaml
-        if not rel.startswith("outbox/"):  # there a long number is the draft's timestamp
-            rel = re.sub(r"\+?\(?\d(?:[ ().-]*\d){9,}", "<unknown>", rel)
+        rel = re.sub(r"(?<![^\s/<>])[^\s/<>]+@[^\s/<>]+", "<unknown>", rel)  # not in contacts.yaml
+        ts = re.match(r"outbox/(?:20\d\d[-\dtz:. ]*|\d{10,})", rel)  # a draft's timestamp stays
+        cut = ts.end() if ts else 0
+        rel = rel[:cut] + re.sub(
+            r"\+?\(?\d(?:[\s()._\-\u2010-\u2015\u2212]*\d){9,}", "<unknown>", rel[cut:])
         parts = [(x, _plain(x)) for x in rel.split("/")]
         return "/".join(self.in_paths.sub("<contact>", y) if self.in_paths.search(y) else x
                         for x, y in parts)
@@ -530,12 +533,12 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             rel = p.relative_to(profiles)
             own = rel.parts[0] == "contacts"  # an edit may be promoted to any profile
             if p.suffix == ".md" and str(rel.parent) in (".", "categories", "contacts"):
-                new, counts, unknown, mentions = erase_from_shared(text, h, edit_ids, kept_ids, own)
+                new, counts, unknown, mentions = erase_from_shared(
+                    text, h, edit_ids, kept_ids, own, rules_ok)
             else:  # not a documented profile: read it, never edit it
-                ids_there, mentions = _cited(text)
-                cites = {i for r in _REF.findall(text) for i in re.findall(r"\d+", r)}
-                new, counts, unknown = text, {}, int(bool(cites & edit_ids))
-                mentions = mentions or bool(ids_there)
+                refs, mention = _cited(text)
+                new, counts, unknown = text, {}, int(any(r & edit_ids for r in refs))
+                mentions = int(bool(refs) or mention)
             if own:  # ids are not private; any other name may be a handle
                 known = len(rel.parts) == 2 and p.suffix == ".md" and p.stem in contacts
                 shown = str(rel) if known else "contacts/<unknown>"

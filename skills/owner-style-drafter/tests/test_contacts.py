@@ -551,9 +551,35 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
 
     def test_exact_reference_decides_whatever_else_the_rule_says(self):
-        rc, _, text = self.rules_case(f"- 1 {self.a} a\n", "- extra (ledger 2026 edition) (ledger: 1)")
-        self.assertEqual(rc, 0)
-        self.assertNotIn("extra", text)
+        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
+        for rule in ("- extra (ledger 2026 edition) (ledger: 1)",
+                     "- extra\n  - sem emoji (Ledger: 2)\n  - curto (ledger: 1)"):
+            with self.subTest(rule=rule):
+                rc, out, text = self.rules_case(edits, rule)   # shown before it is deleted
+                self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
+                self.assertIn(rule, text)
+                rc, _, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
+                self.assertEqual(rc, 0)
+                self.assertNotIn("extra", text)
+
+    def test_every_reference_is_checked_for_reused_and_missing_ids(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.a} b\n- 2 {self.b} c\n- 3 {self.b} d\n"
+        for rule in ("- r\n  - x (ledger: 1, 2)\n  - y (ledger: 1)", "- x (ledger: 2) (ledger: 3)",
+                     "- x (ledger: 9) (ledger: 3)", "- x (ledger: 9) (ledger: 1)"):
+            with self.subTest(rule=rule):
+                rc, out, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
+                self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+                self.assertIn(rule, text)
+
+    def test_utf16_file_without_bom_is_searched(self):
+        for enc in ("utf-16-le", "utf-16-be"):
+            with self.subTest(enc=enc):
+                f = self.state / "ledger.jsonl.1"
+                raw = f'{{"contact_hmac": "{self.a}"}}\n'.encode(enc)
+                f.write_bytes(raw)
+                rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- ok")
+                self.assertEqual((rc, out["remaining"]), (2, ["ledger.jsonl.1"]))
+                self.assertEqual(f.read_bytes(), raw)
 
     def test_rule_in_any_other_section_is_reported(self):
         edits = f"- 1 {self.a} a\n"
@@ -693,11 +719,15 @@ class ContactsTests(unittest.TestCase):
                                    ("Close", "close_friends.md", "<contact>_friends.md"),
                                    ("_", "a_b.md", "a_b.md"),
                                    ("Beto", "+55 11 90000-0000.md", "<unknown>.md"),
-                                   ("Beto", "11-90000-0000.md", "<unknown>.md")):
+                                   ("Beto", "11-90000-0000.md", "<unknown>.md"),
+                                   ("Beto", "+55_11_90000_0000.md", "<unknown>.md"),
+                                   ("Beto", "11\u00a090000\u20110000.md", "<unknown>.md")):
             with self.subTest(label=label, name=name):
                 names = Names({"c-0001": {"label": label}}, {})
                 self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
-        self.assertEqual(names.mask("outbox/20261222101112-x.md"), "outbox/20261222101112-x.md")
+        for ts in ("20261222101112", "1797934272", "2026-12-22t10:11:12z", "2026-12-22 10-11-12"):
+            self.assertEqual(names.mask(f"outbox/{ts}-x.md"), f"outbox/{ts}-x.md")
+        self.assertEqual(names.mask("outbox/+5511900000000-x.md"), "outbox/<unknown>-x.md")
 
     def test_only_a_real_line_id_removes_a_rule(self):
         # "4" is text of her edit, and it is the id of an edit of his.
