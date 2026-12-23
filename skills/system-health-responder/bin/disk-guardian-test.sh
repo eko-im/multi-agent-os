@@ -90,8 +90,12 @@ ck "--version" "$(/bin/bash "$G" --version)" "2.0.0"
 t0=$SECONDS; /bin/bash "$G" --core bounded 1 /bin/sleep 29.0731; ck "bounded: deadline -> rc 124" "$?" "124"
 ck "bounded: returns by the deadline" "$(( SECONDS - t0 <= 3 ))" "1"
 ck "bounded: exit code passes through" "$(/bin/bash "$G" --core bounded 5 /bin/sh -c 'exit 3'; echo $?)" "3"
-/bin/bash "$G" --core bounded 30 /bin/sleep 29.0732 & BP=$!; sleep 0.6; kill -9 "$BP"; wait "$BP" 2>/dev/null; sleep 1
+# The guardian's parent must reap it, as launchd does: a killed guardian left as a zombie still answers
+# kill(0), so its probes then end only at the deadline (+2 s backup alarm). /bin/bash -c reaps it here.
+/bin/bash -c '/bin/bash "$1" --core bounded 30 /bin/sleep 29.0732 & BP=$!; sleep 0.6; kill -9 "$BP"; wait "$BP" 2>/dev/null; sleep 1' _ "$G"
 ck "bounded: guardian killed -> its probe ends (no orphan)" "$(pgrep -f 'sleep 29[.]0732' | wc -l | tr -d ' ')" "0"
+/bin/bash -c '/usr/bin/perl -e "setpgrp(0,0); exec @ARGV" /bin/bash "$1" --core bounded 2 /bin/sleep 29.0733 & BP=$!; sleep 0.6; kill -9 -- -"$BP"; wait "$BP" 2>/dev/null' _ "$G"; sleep 4.5
+ck "bounded: guardian and supervisor killed -> backup alarm ends the probe" "$(pgrep -f 'sleep 29[.]0733' | wc -l | tr -d ' ')" "0"
 /bin/bash "$G" --core bounded 5 /bin/sh -c '/bin/sleep 29.0734 & exit 0'; ck "bounded: probe exit code 0 passes" "$?" "0"
 sleep 0.3; ck "bounded: what the probe left behind ends with it" "$(pgrep -f 'sleep 29[.]0734' | wc -l | tr -d ' ')" "0"
 
@@ -194,6 +198,9 @@ ck "hard-link target outside the state dir untouched" "$(cat "$HL")" "keep"
 rm -f "$S/.healthy-streak"
 EXTRA="_DHG_LOCKED=1" run --dry-run; ck "worker not under lockf -> refuses (exit 1)" "$?" "1"
 chmod 770 "$S"; run --dry-run; ck "group-writable state dir -> refuses (exit 1)" "$?" "1"; chmod 700 "$S"
+[ ! -e "$S/offenders.tsv" ] || mv "$S/offenders.tsv" "$TMP/offenders.keep"; mkfile -n 17m "$S/offenders.tsv"
+run --dry-run; ck "state file over 16 MiB -> refuses (exit 1)" "$?" "1"
+rm -f "$S/offenders.tsv"; [ ! -e "$TMP/offenders.keep" ] || mv "$TMP/offenders.keep" "$S/offenders.tsv"
 ln -s "$S" "$TMP/state-link"
 EXTRA="DHG_STATE_DIR=$TMP/state-link/" run --dry-run; ck "symlinked state dir given with a trailing slash -> refuses (exit 1)" "$?" "1"
 EXTRA="DHG_STATE_DIR=$TMP/state-link/." run --dry-run; ck "state dir with a . component -> refuses (exit 2)" "$?" "2"

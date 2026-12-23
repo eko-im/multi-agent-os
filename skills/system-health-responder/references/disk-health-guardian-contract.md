@@ -24,9 +24,12 @@ to run when its parent is not `lockf`. A run that finds the lock held logs `SKIP
 releases it when `lockf` exits, so no stale lock exists to steal, and no probe holds the lock descriptor.
 `DHG_STATE_DIR` must be absolute, without `.` or `..` components (exit 2 otherwise); repeated and
 trailing slashes are collapsed. A run refuses (exit 1, JSON-RPC error) when the state dir is a symlink, is not owned by the user, is group-
-or other-writable, or one of its persistent state names is not a single-link regular file. Whole-file
-writes go through a fresh `mktemp` file and an atomic `mv -fh`; appends (log, seeds) reach only
-single-link regular files. Threat boundary: only the same user can create entries in the state dir.
+or other-writable, or one of its fixed state names is not a single-link regular file or (except
+`guardian.log`) is larger than 16 MiB. A seed-named entry that is not a single-link regular file is
+never written, appended to or moved; it is skipped, not refused. Whole-file writes go through a fresh
+`mktemp` file and an atomic `mv -fh`; appends (log, seeds) reach only single-link regular files. Small
+counters and `alert-state` are read with `head -c`; the log size comes from `stat` and its trim uses
+`tail`, which seeks from the end. Threat boundary: only the same user can create entries in the state dir.
 Every probe that reads the system or walks the filesystem (`df`, `diskutil`, `plutil`, `sysctl`, `tmutil`,
 `ps`, `lsof`, `lsappinfo`, `mdfind`, `osascript`, `find`, `shasum`) runs in its own process group under a
 supervisor, which signals only that group (never a bare pid) while its leader is unreaped. The group ends
@@ -37,9 +40,12 @@ bounded (`stat` or `getconf` on one path, `jq` on the guardian's own contract, `
 in-memory text, `mktemp`/`mv`/`rm` on state files) run without a supervisor: if the guardian is killed
 while one runs, that helper finishes its bounded input on its own. The one-time v1 `free-samples`
 migration reads that file only when it is a single-link regular file of at most 1 MiB. Census globs
-(`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell, one directory
-level each, and start no process. A descendant that leaves a probe's process group on purpose
-(`setsid`, `setpgid`) is outside this guarantee; none of the probes does that.
+(`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell: they read
+directories, one level per wildcard component, and start no process, so they are outside this
+process-lifetime guarantee. A descendant that leaves a probe's process group on purpose (`setsid`,
+`setpgid`) is outside it too; none of the probes does that. A killed guardian that its parent never
+reaps stays a zombie and still looks alive to the supervisor; its probes then end at the deadline,
+or at the backup alarm 2 s later. launchd reaps the guardian, so in production this does not occur.
 
 ## State (`DHG_STATE_DIR`, default `~/.local/state/disk-health-guardian`)
 

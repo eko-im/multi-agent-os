@@ -120,6 +120,7 @@ CFG_PATHS=(); CFG_OFFENDERS=(); CFG_EXCLUDES=(); CONFIG_ERRORS=""
 load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB|ARGS_ERE|NOTE" · "exclude GLOB"
   local line k v
   [ -f "$CONFIG_FILE" ] || return 0
+  [ "$(stat -f %z "$CONFIG_FILE" 2>/dev/null || echo 0)" -le 1048576 ] || { CONFIG_ERRORS="$CONFIG_ERRORS config-too-large"; return 0; }
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       ''|'#'*) continue ;;
@@ -160,6 +161,7 @@ resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors 
 # link at a state name is replaced, never written through; appends (log, seeds) need a single-link
 # regular file. The run lock (.guardian.flock) is held by lockf(1) around the worker (see main).
 STATE_NAMES="guardian.log disk-health.json census.tsv offenders.tsv samples.v2 alert-state SUGGESTIONS.md .census-cursor .census-tick .healthy-streak .guardian.flock"
+STATE_MAX_BYTES=16777216   # every state file but the log stays far below this; it bounds each unsupervised read
 regular_single() { [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -f %l "$1" 2>/dev/null)" = 1 ]; }
 state_integrity() {
   local m n
@@ -170,7 +172,10 @@ state_integrity() {
   [ ! -L "$STATE_DIR/consumed" ] || return 1
   [ ! -e "$STATE_DIR/consumed" ] || [ -d "$STATE_DIR/consumed" ] || return 1
   for n in $STATE_NAMES; do
-    if [ -e "$STATE_DIR/$n" ] || [ -L "$STATE_DIR/$n" ]; then regular_single "$STATE_DIR/$n" || return 1; fi
+    if [ -e "$STATE_DIR/$n" ] || [ -L "$STATE_DIR/$n" ]; then
+      regular_single "$STATE_DIR/$n" || return 1
+      [ "$n" = guardian.log ] || [ "$(stat -f %z "$STATE_DIR/$n" 2>/dev/null || echo $(( STATE_MAX_BYTES + 1 )))" -le "$STATE_MAX_BYTES" ] || return 1
+    fi
   done
 }
 put() {  # $1=target; stdin → fresh mktemp file → atomic rename onto the target
@@ -358,7 +363,7 @@ run_census() {  # round-robin, budget-bounded; unmeasured entries keep their pre
   { bounded 10 lsof -nP -w -F n -u "$(id -u)" 2>/dev/null || true; } | awk -v h="$HOME/" -v t="$_T/" \
     '{ sub(/^n\/private\/var\//, "n/var/") } substr($0,1,1) == "n" && (index($0, "n" h) == 1 || index($0, "n" t) == 1)' >"${LSOF_SNAP:-/dev/null}" 2>/dev/null || true
   census_offenders
-  cur="$(cat "$STATE_DIR/.census-cursor" 2>/dev/null || echo 0)"; case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
+  cur="$(head -c 64 "$STATE_DIR/.census-cursor" 2>/dev/null || echo 0)"; case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
   [ "$n" -gt 0 ] && cur=$(( cur % n ))
   cn="$(mktemp "$STATE_DIR/.census-new.XXXXXX")" || return 0
   for (( i = 0; i < n; i++ )); do
@@ -466,7 +471,7 @@ handle_seed() {  # dedupe: refresh the newest seed younger than SEED_TTL_H; expi
 }
 resolve_seeds() {  # capacity healthy for 2 consecutive runs → seeds to consumed/ (root cause unverified)
   local hs="$STATE_DIR/.healthy-streak" n f
-  n="$(cat "$hs" 2>/dev/null || true)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  n="$(head -c 64 "$hs" 2>/dev/null || true)"; case "$n" in ''|*[!0-9]*) n=0 ;; esac
   n=$(( 10#$n + 1 )); printf '%s\n' "$n" | put "$hs" 2>/dev/null || true
   [ "$n" -ge 2 ] || return 0
   mkdir -p "$STATE_DIR/consumed"
@@ -604,7 +609,7 @@ esac
 rm -f "$STATE_DIR"/.put.?????? "$STATE_DIR"/.diskutil.?????? "$STATE_DIR"/.lsof.?????? "$STATE_DIR"/.census-new.?????? \
   "$STATE_DIR"/.census-order.?????? "$STATE_DIR"/.census.?????? "$STATE_DIR"/.offenders.?????? "$STATE_DIR"/.contract.?????? \
   "$STATE_DIR"/.seed.?????? "$STATE_DIR"/.selftest.??????
-if [ -f "$LOG" ] && [ "$(wc -c <"$LOG" 2>/dev/null || echo 0)" -gt "$LOG_MAX_BYTES" ]; then
+if [ -f "$LOG" ] && [ "$(stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt "$LOG_MAX_BYTES" ]; then   # size from stat; tail seeks from the end
   tail -n 2000 "$LOG" 2>/dev/null | put "$LOG" || true
 fi
 [ -z "$CONFIG_ERRORS" ] || log "CONFIG-INVALID${CONFIG_ERRORS} (invalid keys use defaults)"
@@ -633,14 +638,14 @@ IFS=$'\t' read -r FC_STATE FC_CONF FC_LOW FC_SLOPE FC_SWAP <<<"$(printf '%s' "$F
 PREDICTED="$(awk -v s="$FC_STATE" -v c="$FC_CONF" -v l="$FC_LOW" -v h="$PRED_ALERT_H" -v m="$PRED_MIN_CONF_PCT" 'BEGIN { print (s == "draining" && l != "null" && l + 0 <= h + 0 && c * 100 >= m + 0) ? 1 : 0 }')"
 { [ "$BURN" -eq 1 ] && [ "$TTZ_MIN" -lt "$BURN_TTZ_MIN" ]; } && PREDICTED=1
 FC_SUMMARY="$FC_STATE conf=$FC_CONF slope_gb_per_h=$FC_SLOPE eta_low_h=$FC_LOW swap_mb_per_h=$FC_SWAP"
-read -r PREV_LEVEL N_EPOCH N_GB N_LEVEL <<<"$(cat "$STATE_DIR/alert-state" 2>/dev/null || true)"
+read -r PREV_LEVEL N_EPOCH N_GB N_LEVEL <<<"$(head -c 256 "$STATE_DIR/alert-state" 2>/dev/null || true)"
 PREV_LEVEL="${PREV_LEVEL:-healthy}"; N_LEVEL="${N_LEVEL:-healthy}"
 LEVEL="$(core_alert "$PREV_LEVEL" "$DF_OK" "$AVAIL_GB" "$EARLY_FREE_GB" "$LOW_FREE_GB" "$CRIT_FREE_GB" "$HYSTERESIS_GB" "$PREDICTED")"
 if [ "$LEVEL" = healthy ]; then N_EPOCH=0; N_GB=""; N_LEVEL=healthy; fi
 NOTIFY_DEC="$(core_notify "$LEVEL" "$N_LEVEL" "$N_EPOCH" "$N_GB" "$NOW" "$AVAIL_GB" "$NOTIFY_REPEAT_S" "$PREDICTED")"
 [ "$ESCALATE_NOW" -eq 0 ] || NOTIFY_DEC="notify forced"
 [ "$DRY_RUN" -eq 0 ] || NOTIFY_DEC="${NOTIFY_DEC} (suppressed: dry-run)"
-CENSUS_RAN=0; TICK="$(cat "$STATE_DIR/.census-tick" 2>/dev/null || echo 0)"; case "$TICK" in ''|*[!0-9]*) TICK=0 ;; esac
+CENSUS_RAN=0; TICK="$(head -c 64 "$STATE_DIR/.census-tick" 2>/dev/null || echo 0)"; case "$TICK" in ''|*[!0-9]*) TICK=0 ;; esac
 if [ "$FORCE_CENSUS" -eq 1 ] || [ $(( TICK % CENSUS_EVERY )) -eq 0 ]; then run_census; CENSUS_RAN=1; fi
 printf '%s\n' $(( TICK + 1 )) | put "$STATE_DIR/.census-tick" || true
 _ct="$(mktemp "$STATE_DIR/.contract.XXXXXX" 2>/dev/null || true)"
