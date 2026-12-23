@@ -137,14 +137,16 @@ def _is_data_row(section: list[str], i: int) -> bool:
     return i in rows[2:]  # header and separator come first
 
 
+# What looks like a reference: "ledger" right after a bracket, or followed by ":" or a number.
+# The word alone ("nunca citar o ledger") is ordinary rule text.
+_REF_LIKE = re.compile(r"[(\[{]\s*ledgers?\b|\bledgers?\s*(?::|#?\d)", re.IGNORECASE)
+_REF = re.compile(r"\(ledger: *(\d+(?: *, *\d+)*) *\)")
+
+
 def _cited(rule: str) -> set[str] | None:
     """Line ids in "(ledger: 1, 2)"; empty when there is no reference; None when unreadable."""
-    if not re.search(r"\bledger\b", rule, re.IGNORECASE):
-        return set()
-    refs = re.findall(r"\(ledger: *(\d+(?: *, *\d+)*) *\)", rule)
-    if len(refs) != len(re.findall(r"\bledger\b", rule, re.IGNORECASE)):
-        return None
-    return {n for ref in refs for n in re.findall(r"\d+", ref)}
+    ids = {n for ref in _REF.findall(rule) for n in re.findall(r"\d+", ref)}
+    return None if _REF_LIKE.search(_REF.sub("", rule)) else ids
 
 
 def erase_from_shared(text: str, h: str, edit_ids: set[str],
@@ -203,16 +205,25 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                 head, *items = _items(part)
                 kept_rules += head
                 for it in items:
-                    cited = _cited("\n".join(it))
+                    # An unindented paragraph after a blank line is a note, not the rule's text.
+                    end = next((k for k in range(1, len(it))
+                                if it[k][:1].strip() and not it[k - 1].strip()), len(it))
+                    cited = _cited("\n".join(it[:end]))
                     if cited and cited & (edit_ids - kept_ids):
                         n["rules"] += 1
+                        kept_rules += it[end:]
                         continue
                     unverifiable += cited is None or bool(
                         cited - kept_ids or cited & edit_ids)
-                    kept_rules += it
+                    kept_rules += it[:end]
+                    unverifiable += bool(_REF_LIKE.search("\n".join(it[end:])))
+                    kept_rules += it[end:]
+                unverifiable += bool(_REF_LIKE.search("\n".join(head)))
             sec[:] = kept_rules
             if sec[-1].strip():
                 sec.append("")
+        elif not title.startswith(("## Provenance", "## Measured")):
+            unverifiable += bool(_REF_LIKE.search("\n".join(sec)))  # a rule in another section
         elif title.startswith("## Provenance"):
             drop = set()
             for i, ln in enumerate(sec):
@@ -457,6 +468,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
     writes: dict[Path, str] = {}
     report: dict = {"target": target, "applied": apply, "shared_profiles": {},
                     "unverifiable_edit_entries": 0, "unverifiable_rules": 0,
+                    "rules_to_fix_in": [],
                     "contact_entries_kept_for_optout": sorted(keep)}
 
     if everyone:
@@ -482,6 +494,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
             if p.suffix == ".md" and p.parent in (profiles, profiles / "categories"):
                 new, counts, unknown = erase_from_shared(text, h, edit_ids, kept_ids)
                 report["unverifiable_rules"] += unknown
+                if unknown:
+                    report["rules_to_fix_in"].append(names.mask(str(p.relative_to(profiles))))
                 if any(counts.values()):
                     writes[p] = new
                     report["shared_profiles"][names.mask(str(p.relative_to(profiles)))] = counts

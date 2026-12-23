@@ -535,6 +535,29 @@ class ContactsTests(unittest.TestCase):
                 self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
                 self.assertIn("regra", text)
 
+    # Sixth independent review, of 87a9be04.
+    def test_the_word_ledger_in_rule_text_is_not_a_reference(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
+        for rule in ("- nunca citar o ledger do cliente (ledger: 2)", "- Ledger e cliente, nao marca"):
+            with self.subTest(rule=rule):
+                rc, _, text = self.rules_case(edits, rule)
+                self.assertEqual(rc, 0)
+                self.assertIn(rule, text)
+
+    def test_reference_outside_a_rule_item_is_reported_with_its_file(self):
+        edits = f"- 1 {self.a} a\n"
+        for rule in ("nunca Aninha (ledger: 1)", "- typo (ledgers: 1)", "## Regras\n\n- x (ledger: 1)"):
+            with self.subTest(rule=rule):
+                rc, out, _ = self.rules_case(edits, rule)
+                self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+
+    def test_note_after_a_removed_rule_stays(self):
+        rc, _, text = self.rules_case(f"- 1 {self.a} a\n", "- r1 (ledger: 1)\n  mais r1",
+                                      "", "Nota do dono")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("r1", text)
+        self.assertIn("Nota do dono", text)
+
     def test_only_a_real_line_id_removes_a_rule(self):
         # "4" is text of her edit, and it is the id of an edit of his.
         rc, _, text = self.rules_case(f"- 4 vezes, disse {self.a}\n- 4 {self.b} b\n",

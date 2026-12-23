@@ -230,7 +230,8 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
 Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
 with `--apply`. Exit 0 = applied and re-read, nothing left. Exit 2 = files in `remaining`
 still mention the contact (for example a free-text rule), edit entries name no contact, or a
-rule cites an edit that is missing or unreadable (assign or remove that rule too):
+rule cites an edit that is missing or unreadable (`rules_to_fix_in` names the profile; assign or
+remove that rule too):
 fix them with the owner and run it again; the `contacts.yaml` entry stays until then. Files in
 `label_only` contain just the contact's label, which may be a common word: the owner reads
 them, fixes the real mentions, then repeats with `--labels-reviewed`. Exit 1 =
