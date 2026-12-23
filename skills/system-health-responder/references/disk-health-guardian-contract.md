@@ -42,7 +42,9 @@ while one runs, that helper finishes its bounded input on its own. The one-time 
 migration reads that file only when it is a single-link regular file of at most 1 MiB. Files a tick
 generates are capped too: the `lsof` snapshot is cut at 16 MiB as it is written, and `jq` reads
 `census.tsv` and `offenders.tsv` only up to 16 MiB each (above that the contract shows them empty and
-the log records `CENSUS-OVERSIZE`). Census globs
+the log records `CENSUS-OVERSIZE`). A census tick takes at most 2000 expanded paths (the contract sets
+`census.truncated_at_max_entries` when it stops there), so its row and order temp files and the `awk`
+merge over them stay bounded. Census globs
 (`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell: they read
 directories, one level per wildcard component, and start no process, so they are outside this
 process-lifetime guarantee. A descendant that leaves a probe's process group on purpose (`setsid`,

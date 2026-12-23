@@ -162,6 +162,7 @@ resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors 
 # regular file. The run lock (.guardian.flock) is held by lockf(1) around the worker (see main).
 STATE_NAMES="guardian.log disk-health.json census.tsv offenders.tsv samples.v2 alert-state SUGGESTIONS.md .census-cursor .census-tick .healthy-streak .guardian.flock"
 STATE_MAX_BYTES=16777216   # every state file but the log stays far below this; it bounds each unsupervised read
+CENSUS_MAX_ENTRIES=2000; CENSUS_TRUNCATED=0   # expanded census paths per tick; caps the merge temp files and awk input
 regular_single() { [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -f %l "$1" 2>/dev/null)" = 1 ]; }
 state_integrity() {
   local m n
@@ -333,6 +334,7 @@ census_expand() {  # → E_P E_C E_H, deterministic glob order; paths with a tab
       case "$p" in *$'\t'*) continue ;; esac
       excluded "$p" && continue
       E_P+=("$p"); E_C+=("$cls"); E_H+=("$hint")
+      [ "${#E_P[@]}" -lt "$CENSUS_MAX_ENTRIES" ] || { CENSUS_TRUNCATED=1; unset IFS; return 0; }
     done
     unset IFS
   done
@@ -527,7 +529,7 @@ build_contract() {
     --arg swt "$SWAP_TOTAL_MB" --arg swu "$SWAP_USED_MB" --arg press "$PRESSURE" --argjson fc "$FC_JSON" \
     --argjson burn "{\"active\":$BURN,\"drop_gb\":$DROP_GB,\"interval_s\":$DT,\"ttz_min\":$TTZ_MIN}" \
     --arg level "$LEVEL" --arg prev "$PREV_LEVEL" --argjson pred "$PREDICTED" --arg ndec "$NOTIFY_DEC" \
-    --argjson cran "$CENSUS_RAN" --argjson cmeas "${CENSUS_MEASURED:-0}" --argjson ctot "${CENSUS_TOTAL:-0}" --argjson cdur "${CENSUS_DURATION_S:-0}" \
+    --argjson cran "$CENSUS_RAN" --argjson cmeas "${CENSUS_MEASURED:-0}" --argjson ctot "${CENSUS_TOTAL:-0}" --argjson cdur "${CENSUS_DURATION_S:-0}" --argjson ctrunc "${CENSUS_TRUNCATED:-0}" \
     --argjson anom "$ANOMALY_MB_PER_H" --argjson seeds "$(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | wc -l | tr -d ' ')" \
     --rawfile census "$cf" --rawfile off "$of" "$CONTRACT_JQ"
 }
@@ -577,7 +579,7 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
     memory: { swap_total_mb: ($swt | nn), swap_used_mb: ($swu | nn), pressure: $press },
     forecast: $fc, burn_rate: $burn,
     alert: { level: $level, previous_level: $prev, predicted_breach: ($pred == 1), notification: $ndec },
-    census: { ran: ($cran == 1), measured_this_tick: $cmeas, entries_total: $ctot, duration_s: $cdur,
+    census: { ran: ($cran == 1), measured_this_tick: $cmeas, entries_total: $ctot, duration_s: $cdur, truncated_at_max_entries: ($ctrunc == 1),
               anomaly_mb_per_h: $anom, entries: $entries },
     offenders: $offs, recommendations: $recs, seeds_unconsumed: $seeds,
     invariants: { deletes_outside_state_dir: false, signals_other_processes: false, network: false, sudo: false } }
