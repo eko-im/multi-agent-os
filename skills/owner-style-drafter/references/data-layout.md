@@ -57,7 +57,7 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
   approver, sent_text_hash, rule_id`. Sent-text retention 90 days by default.
 - Outbox drafts contain text the owner will send; delete them once sent or rejected.
 - `kill --erase` (`scripts/contacts.py erase`) removes a contact's profile, outbox items,
-  ledger lines, edit entries, the shared rules promoted from those edits and the
+  ledger lines, edit entries, the rules promoted from those edits and the
   `contacts.yaml` entry (kept if they opted out). In the category
   and global profiles it deletes that contact's exemplars and every per-channel Measured block
   that lists the contact (or lists no contacts) together with its Provenance row, and marks

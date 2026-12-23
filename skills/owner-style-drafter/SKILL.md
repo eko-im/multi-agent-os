@@ -230,16 +230,18 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
 Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
 with `--apply`. Exit 0 = applied and re-read, nothing left. Exit 2 = files in `remaining`
 still mention the contact (for example a free-text rule), edit entries name no contact, or a
-rule cites an edit that is missing or unreadable (`rules_to_fix_in` names the profile; assign or
-remove that rule too):
+rule cites an edit that does not exist (`rules_to_fix_in` names the profile; assign or remove
+that rule too):
 fix them with the owner and run it again; the `contacts.yaml` entry stays until then. Files in
 `label_only` contain just the contact's label, which may be a common word: the owner reads
-them, fixes the real mentions, then repeats with `--labels-reviewed`. Exit 1 =
+them, fixes the real mentions, then repeats with `--labels-reviewed`. Profiles in
+`rules_to_review_in` mention the ledger in some other way than `(ledger: 1, 2)`: the owner reads
+them, rewrites real references in that form, then repeats with `--rules-reviewed`. Exit 1 =
 refused, nothing was changed (bad file, symbolic link, or stored hashes that this key does not
 explain). Exit 3 = failed part way: run the same command again. Never replace it with hand edits.
 
-It deletes that contact's profile, outbox entries, ledger lines, edit entries, the shared
-rules promoted from those edits (`ledger: <n>`; a rule that also cites another contact's edit
+It deletes that contact's profile, outbox entries, ledger lines, edit entries, the rules
+promoted from those edits to any profile (`ledger: <n>`; a rule that also cites another contact's edit
 goes whole, and a rule with no reference counts as the owner's own) and the
 `contacts.yaml` entry, keeping opt-out records
 (they must outlive retention). The `contacts.yaml` entry of a contact who opted out stays,

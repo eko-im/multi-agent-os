@@ -7,13 +7,14 @@ one value. The key comes only from OWNER_STYLE_DRAFTER_HMAC_KEY.
 
   hmac    --contact-id ID   print the contact_hmac of a known contact
   resolve                   stdin: every To/Cc/Bcc handle of ONE message, one per line
-  erase   --contact-id ID|all [--apply] [--labels-reviewed]
+  erase   --contact-id ID|all [--apply] [--labels-reviewed] [--rules-reviewed]
                             plan by default; --apply changes files; --labels-reviewed says the
-                            owner checked the files where only a label (a common word) matched
+                            owner checked the files where only a label (a common word) matched;
+                            --rules-reviewed says the same of `rules_to_review_in`
 
 Exit codes: 0 = done, nothing left; 2 = resolve: not attributable, erase: `remaining`,
-`label_only` or an `unverifiable_*` count needs the owner; 1 = refused, nothing was changed; 3 = failed part
-way, run the same command again. Output never contains a handle, a label or message text.
+`label_only`, `rules_to_review_in` or an `unverifiable_*` count needs the owner; 1 = refused,
+nothing was changed; 3 = failed part way, run the same command again. Output never contains a handle, a label or message text.
 """
 from __future__ import annotations
 
@@ -138,39 +139,44 @@ def _is_data_row(section: list[str], i: int) -> bool:
 
 
 _REF = re.compile(r"\(ledger: *(\d+(?: *, *\d+)*) *\)")
-# Other ways to write a reference: "ledger" and a number inside one bracket, "ledger: 1",
-# "ledger entry 1", "ledger 1". A year ("ledger 2026") or a number elsewhere in the text is not.
-_UNIT = r"(?:lines?|entry|entries|edits?|ids?|linhas?|entradas?)"
-_REF_LIKE = re.compile(
-    r"[(\[{][^()\[\]{}]{0,80}\bledgers?\b[^()\[\]{}]{0,80}\d"
-    rf"|\bledgers?\b[`\"'*]*\s*(?:[:=]\s*(?:{_UNIT}\s*)?#?\d|{_UNIT}\s*[:#]?\s*\d|#?\d{{1,3}}\b)",
-    re.IGNORECASE)
+# Template text that mentions the ledger without citing a line.
+_TEMPLATE_TEXT = re.compile(r"\(promoted from the edits ledger\)|\{rule\} \(ledger: \{n, n\}\)")
 
 
-def _cited(text: str) -> set[str] | None:
-    """Line ids in "(ledger: 1, 2)"; empty when there is no reference; None when any part of the
-    text looks like a reference in another form, even next to a valid one."""
-    if _REF_LIKE.search(_REF.sub("", text)):
-        return None
-    return {n for ref in _REF.findall(text) for n in re.findall(r"\d+", ref)}
+def _cited(text: str) -> tuple[set[str], bool]:
+    """(line ids in "(ledger: 1, 2)", whether the text mentions the ledger in any other way).
+
+    Only the exact form is a reference. No pattern can tell "see ledger entry 1" from ordinary
+    text in every case, so any other mention is left for the owner to read."""
+    ids = {n for ref in _REF.findall(text) for n in re.findall(r"\d+", ref)}
+    return ids, "ledger" in _TEMPLATE_TEXT.sub("", _REF.sub("", text)).casefold()
 
 
 def erase_from_shared(text: str, h: str, edit_ids: set[str],
-                      kept_ids: set[str]) -> tuple[str, dict, int]:
+                      kept_ids: set[str], rules_only: bool = False) -> tuple[str, dict, int, int]:
     """Remove one contact from a global or category profile.
 
     A block whose contributors cannot be checked is removed too. Any removed block makes every
     pooled field stale: a median cannot be un-pooled. A rule promoted from an erased edit
-    (`edit_ids`) goes too. The last value counts rules whose source edit cannot be established:
-    an unreadable reference, a line that no longer exists, or an id used by two edits.
+    (`edit_ids`) goes too. The last two values count references whose source edit cannot be
+    established (a line that no longer exists, an id used by two edits, a reference that is not
+    in a rule), and texts that mention the ledger in another way. `rules_only` is for another
+    contact's own profile, where everything else belongs to that contact.
     """
     n = {"blocks": 0, "exemplars": 0, "provenance_rows": 0, "stale_fields": 0,
          "rules": 0}
     sections = _chunks(text.split("\n"), re.compile(r"## "))
     gone: set[tuple[str, str]] = set()
-    unverifiable = 0
+    unverifiable = to_review = 0
+
+    def not_a_rule(lines: list[str]) -> None:
+        nonlocal unverifiable, to_review
+        ids, mention = _cited("\n".join(lines))
+        unverifiable += bool(ids)
+        to_review += mention
+
     for sec in sections:
-        if sec and sec[0].startswith("## Measured"):
+        if sec and sec[0].startswith("## Measured") and not rules_only:
             head, *blocks = _chunks(sec, re.compile(r"### source:"))
             kept = head
             for b in blocks:
@@ -185,6 +191,8 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
             sec[:] = kept
     for sec in sections:
         title = sec[0] if sec else ""
+        if rules_only and title.startswith(("## Pooled", "## Exemplars", "## Provenance")):
+            continue
         if title.startswith("## Pooled"):
             for i, ln in enumerate(sec):
                 if not _is_data_row(sec, i):
@@ -214,21 +222,21 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                     # An unindented paragraph after a blank line is a note, not the rule's text.
                     end = next((k for k in range(1, len(it))
                                 if it[k][:1].strip() and not it[k - 1].strip()), len(it))
-                    cited = _cited("\n".join(it[:end]))
-                    unverifiable += _cited("\n".join(it[end:])) != set()  # a note that cites
-                    if cited and cited & (edit_ids - kept_ids):
+                    cited, mention = _cited("\n".join(it[:end]))
+                    not_a_rule(it[end:])
+                    if cited & (edit_ids - kept_ids):
                         n["rules"] += 1
                         kept_rules += it[end - 1:] if end < len(it) else []  # with its blank line
                         continue
-                    unverifiable += cited is None or bool(
-                        cited - kept_ids or cited & edit_ids)
+                    unverifiable += bool(cited - kept_ids or cited & edit_ids)
+                    to_review += mention
                     kept_rules += it
-                unverifiable += _cited("\n".join(head)) != set()
+                not_a_rule(head)
             sec[:] = kept_rules
             if sec[-1].strip():
                 sec.append("")
         elif not title.startswith(("## Provenance", "## Measured")):
-            unverifiable += _cited("\n".join(sec)) != set()  # a rule in another section
+            not_a_rule(sec)
         elif title.startswith("## Provenance"):
             drop = set()
             for i, ln in enumerate(sec):
@@ -239,7 +247,7 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                         drop.add(i)
             n["provenance_rows"] += len(drop)
             sec[:] = [ln for i, ln in enumerate(sec) if i not in drop]
-    return "\n".join(ln for sec in sections for ln in sec).rstrip("\n") + "\n", n, unverifiable
+    return "\n".join(ln for sec in sections for ln in sec).rstrip("\n") + "\n", n, unverifiable, to_review
 
 
 def _without_contacts(text: str, ids: set[str]) -> str:
@@ -455,7 +463,8 @@ def _ledger_owners(rows: list[str]) -> list[str]:
         raise InputError("ledger.jsonl has a line without a readable contact_hmac") from None
 
 
-def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> tuple[int, dict]:
+def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
+          rules_ok: bool = False) -> tuple[int, dict]:
     contacts = load_contacts(cfg)
     everyone = target == "all"
     if not everyone and target not in contacts:
@@ -478,7 +487,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
     writes: dict[Path, str] = {}
     report: dict = {"target": target, "applied": apply, "shared_profiles": {},
                     "unverifiable_edit_entries": 0, "unverifiable_rules": 0,
-                    "rules_to_fix_in": [],
+                    "rules_to_fix_in": [], "rules_to_review_in": [],
                     "contact_entries_kept_for_optout": sorted(keep)}
 
     if everyone:
@@ -501,19 +510,28 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
             for ln in new.split("\n"):
                 kept_ids |= _line_id(ln, names)
         for p, text in files.items():
-            if p.suffix == ".md" and p.parent in (profiles, profiles / "categories"):
-                new, counts, unknown = erase_from_shared(text, h, edit_ids, kept_ids)
-                report["unverifiable_rules"] += unknown
-                if unknown:
-                    report["rules_to_fix_in"].append(names.mask(str(p.relative_to(profiles))))
-                if any(counts.values()):
-                    writes[p] = new
-                    report["shared_profiles"][names.mask(str(p.relative_to(profiles)))] = counts
+            if p.suffix != ".md" or profiles not in p.parents or p in deletes:
+                continue
+            own = p.parent == profiles / "contacts"  # an edit may be promoted to any profile
+            if not own and p.parent not in (profiles, profiles / "categories"):
+                continue
+            new, counts, unknown, mentions = erase_from_shared(text, h, edit_ids, kept_ids, own)
+            rel = str(p.relative_to(profiles))
+            shown = rel if own and p.stem in contacts else names.mask(rel)  # ids are not private
+            report["unverifiable_rules"] += unknown
+            if unknown:
+                report["rules_to_fix_in"].append(shown)
+            if mentions:
+                report["rules_to_review_in"].append(shown)
+            if any(counts.values()):
+                writes[p] = new
+                report["shared_profiles"][shown] = counts
         kept = [r for r, o in zip(rows, owners) if o != h]
         report["ledger_lines"] = len(rows) - len(kept)
         if len(kept) != len(rows):
             writes[ledger] = "".join(r + "\n" for r in kept)
-        if report["unverifiable_rules"]:  # the edits are the evidence; keep them for the rerun
+        if report["unverifiable_rules"] or (report["rules_to_review_in"] and not rules_ok):
+            # The edits are the evidence; keep them for the rerun.
             new_edits, report["edit_entries"] = None, 0
         if new_edits is not None:  # after the profiles: they need its line ids on a rerun
             writes[edits] = new_edits
@@ -544,7 +562,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
         sure, label = remaining(paths, folders)
         report["remaining"], report["label_only"] = sure, label
         return not (sure or report["unverifiable_edit_entries"]
-                    or report["unverifiable_rules"] or (label and not labels_ok))
+                    or report["unverifiable_rules"] or (label and not labels_ok)
+                    or (report["rules_to_review_in"] and not rules_ok))
 
     deletes = list(dict.fromkeys(deletes))
     report["files_deleted"] = len(deletes)
@@ -586,6 +605,7 @@ def main(argv=None) -> int:
     p.add_argument("--contact-id", dest="contact_id")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--labels-reviewed", dest="labels_reviewed", action="store_true")
+    p.add_argument("--rules-reviewed", dest="rules_reviewed", action="store_true")
     p.add_argument("--config-dir")
     p.add_argument("--state-dir")
     try:
@@ -595,7 +615,8 @@ def main(argv=None) -> int:
         if args.command != "resolve" and not (cid and ID_RE.fullmatch(cid)):
             raise InputError("--contact-id is missing or invalid")
         if args.command == "erase":
-            code, out = erase(cfg, state, cid, args.apply, args.labels_reviewed)
+            code, out = erase(cfg, state, cid, args.apply, args.labels_reviewed,
+                              args.rules_reviewed)
         elif args.command == "hmac":
             if cid not in load_contacts(cfg):
                 raise InputError("unknown contact id")

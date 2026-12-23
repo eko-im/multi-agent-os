@@ -504,12 +504,12 @@ class ContactsTests(unittest.TestCase):
         self.assertIn("sem origem", text)
 
     # Fifth independent review, of 27e175bb.
-    def rules_case(self, edits, *rules):
+    def rules_case(self, edits, *rules, flags=()):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
         (self.state / "edits-ledger.md").write_text(edits, encoding="utf-8")
         p = self.cfg / "profiles/global.md"
         p.write_text("## Rules\n\n" + "\n".join(rules) + "\n", encoding="utf-8")
-        rc, out, err = self.erase_ana()
+        rc, out, err = self.run_cli("erase", "--contact-id", "c-0001", "--apply", *flags)
         self.assertIsNotNone(out, err)
         return rc, out, p.read_text(encoding="utf-8")
 
@@ -526,38 +526,57 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("Aninha", text)
 
-    def test_unreadable_rule_reference_is_reported(self):
-        edits = f"- 1 {self.b} a\n- 2 {self.a} b\n- 3 {self.b} c\n"
-        for ref in ("(ledger: 1-3)", "(Ledger: 2)", "(ledger 2)", "[ledger: 2]",
-                    "(ledger: 1; seen 2x)", "(ledger: 9)", "see ledger entry 2",
-                    "(edits ledger, line 2)", "(`ledger`: 2)", "ledger: 2", "ledger 2",
-                    "(Ledger: 1) (ledger: 2)", "[ledger: 1] (ledger: 2)",
-                    "(ledger 1); curto (ledger: 2)", "see ledger entry 1 (ledger: 2)",
-                    "\n  - x (Ledger: 1)\n  - y (ledger: 2)"):
-            with self.subTest(ref=ref):
-                rc, out, text = self.rules_case(edits, f"- regra {ref}")
-                self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
-                self.assertIn("regra", text)
-
-    # Sixth independent review, of 87a9be04.
-    def test_the_word_ledger_in_rule_text_is_not_a_reference(self):
+    def test_any_other_mention_of_the_ledger_waits_for_the_owner(self):
         edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
-        for rule in ("- nunca citar o ledger do cliente (ledger: 2)", "- Ledger e cliente, nao marca",
-                     "- nao mandar o ledger 2026 ao cliente (ledger: 2)", "- {rule} (ledger: {n, n})",
-                     "- manter o ledger interno no Q4", "- no ledger, use 2 casas decimais",
-                     "1. nunca citar o ledger do cliente", "- nao citar (ledger interno) (ledger: 2)",
-                     "<!-- max 10 -->\nMax 10 regras.\n\n- r0 (ledger: 2)",
-                     "- ok\n\n## Not me\n\n- \"Ledger: quick update\", \"ledger 2026\""):
+        for rule in ("- x (ledger: 1-2)", "- x (Ledger: 1)", "- x [ledger: 1]", "- x (ledgers: 1)",
+                     "- x (ledger: 1; seen 2x)", "- see ledger entry 1", "- x (line 1 of the ledger)",
+                     "- x (edits ledger, line 1)", "- x (`ledger`: 1)", "- x ledger no. 1",
+                     "- x (Ledger: 1) (ledger: 2)", "- x\n  - y (Ledger: 1)\n  - z (ledger: 2)",
+                     "- nunca citar o ledger do cliente (ledger: 2)", "- ledger interno no Q4",
+                     "Nota: ledger 1", "- ok\n\n## Regras\n\n- x ledger: 1",
+                     "- ok\n\n## Not me\n\n1. \"ledger\"\n2. \"abs\""):
             with self.subTest(rule=rule):
-                rc, _, text = self.rules_case(edits, rule)
-                self.assertEqual(rc, 0)
+                rc, out, text = self.rules_case(edits, rule)
+                self.assertEqual((rc, out["rules_to_review_in"], out["contact_entries_removed"]),
+                                 (2, ["global.md"], 0))
+                self.assertIn(rule, text)
+                self.assertIn(self.a, (self.state / "edits-ledger.md").read_text(encoding="utf-8"))
+                rc, out, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
+                self.assertEqual((rc, out["contact_entries_removed"]), (0, 1))
                 self.assertIn(rule, text)
 
+    def test_reviewed_flag_does_not_accept_a_missing_edit(self):
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- x (ledger: 9)",
+                                     flags=["--rules-reviewed"])
+        self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+
+    def test_exact_reference_decides_whatever_else_the_rule_says(self):
+        rc, _, text = self.rules_case(f"- 1 {self.a} a\n", "- extra (ledger 2026 edition) (ledger: 1)")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("extra", text)
+
+    def test_template_text_is_not_a_mention(self):
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "## Rules (promoted from the edits ledger)",
+                                     "<!-- max 10 -->", "- {rule} (ledger: {n, n})")
+        self.assertEqual((rc, out["rules_to_review_in"]), (0, []))
+
+    def test_rule_promoted_to_another_contacts_profile_goes_too(self):
+        other = self.cfg / "profiles/contacts/c-0010.md"
+        measured = f"## Provenance\n\n{self.b}\n"
+        other.write_text(f"## Rules\n\n- curto (ledger: 1)\n- dele (ledger: 2)\n\n{measured}",
+                         encoding="utf-8")
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", "- ok")
+        self.assertEqual((rc, out["shared_profiles"]["contacts/c-0010.md"]["rules"]), (0, 1))
+        text = other.read_text(encoding="utf-8")
+        self.assertNotIn("curto", text)
+        self.assertIn("dele (ledger: 2)", text)
+        self.assertIn(measured, text)
+
+    # Sixth independent review, of 87a9be04.
     def test_reference_outside_a_rule_item_is_reported_with_its_file(self):
         edits = f"- 1 {self.a} a\n"
-        for rule in ("nunca Aninha (ledger: 1)", "- typo (ledgers: 1)",
-                     "- r1 (ledger: 1)\n\nnunca Aninha (ledger: 1)", "## Regras\n\n- x (ledger: 1)",
-                     "## Regras\n\n- x ledger: 1", "## Regras\n\n- x (edits ledger, line 1)"):
+        for rule in ("nunca Aninha (ledger: 1)", "- r1 (ledger: 1)\n\nnunca Aninha (ledger: 1)",
+                     "## Regras\n\n- x (ledger: 1)"):
             with self.subTest(rule=rule):
                 rc, out, _ = self.rules_case(edits, rule)
                 self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
