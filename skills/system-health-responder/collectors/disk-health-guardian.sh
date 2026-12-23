@@ -586,9 +586,10 @@ state_integrity || { emit_err -32002 "state dir unsafe: a symlink, not owned by 
 if [ "${_DHG_LOCKED:-}" != 1 ]; then   # run lock: lockf(1) holds it around the worker, so no probe inherits it
   [ -x /usr/bin/lockf ] || { emit_err -32003 "run lock unavailable: /usr/bin/lockf missing"; exit 1; }
   _lk=0; _DHG_LOCKED=1 /usr/bin/lockf -s -k -t 0 "$LOCK_FILE" "${BASH:-/bin/bash}" "$SELF" ${1+"$@"} || _lk=$?
-  case "$_lk" in 75) log "SKIP another run holds the lock"; exit 0 ;; esac   # 75 = EX_TEMPFAIL: held (the worker never exits 75)
+  case "$_lk" in 75) log "SKIP another run holds the lock"; exit 0 ;; esac   # 75 = EX_TEMPFAIL: lock held
   exit "$_lk"
 fi
+trap '_x=$?; [ "$_x" -ne 75 ] || exit 70' EXIT   # the worker never exits 75, so 75 above means only "lock held"
 case "$(bounded 5 /bin/ps -o comm= -p "$PPID" 2>/dev/null || true)" in   # the lock is real only under lockf
   */lockf|lockf) ;; *) emit_err -32003 "run lock not held: the worker must run under lockf"; exit 1 ;;
 esac
