@@ -575,7 +575,8 @@ log "FORECAST $FC_SUMMARY predicted=$PREDICTED level=$LEVEL notify=[$NOTIFY_DEC]
 log "CONTEXT container_avail_b=${CTR_FREE_B:-?} purgeable_est_b=${PURGE_EST_B:-?} swap_used_mb=${SWAP_USED_MB:-?} pressure=$PRESSURE census=${CENSUS_RAN}:${CENSUS_MEASURED:-0}/${CENSUS_TOTAL:-0}"
 RENDERED_MD="$("$JQ" -r '"## Ranked recommendations (monitor-only; nothing was deleted)", (.recommendations[]? | "\(.rank). \(.path) [\(.class)] ~\(((.reclaimable_kb_upper_bound // 0) / 1048576 * 10 | floor) / 10) GiB: \(.action). Decides: \(.who_decides). Evidence: \(.why)")' "$CONTRACT" 2>/dev/null || true)"
 if [ "$LEVEL" != healthy ]; then
-  log "ATTRIB fanout=[$(fanout_top)] top=[$("$JQ" -r '[.recommendations[:3][] | "\(.path):\(.class)"] | join(" ")' "$CONTRACT" 2>/dev/null | sed 's/free=/free_/g' || true)]"
+  _attrib="ATTRIB fanout=[$(fanout_top)] top=[$("$JQ" -r '[.recommendations[:3][] | "\(.path):\(.class)"] | join(" ")' "$CONTRACT" 2>/dev/null || true)]"
+  log "$(printf '%s' "$_attrib" | sed 's/free=/free_/g')"   # keep exactly one free=<N>G line per tick
   printf '0\n' >"$STATE_DIR/.healthy-streak"
 fi
 if [ "$DRY_RUN" -eq 0 ]; then

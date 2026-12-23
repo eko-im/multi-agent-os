@@ -4,6 +4,7 @@
 # /bin/bash 3.2 with stub binaries on PATH (df diskutil sysctl tmutil ps lsof osascript lsappinfo
 # mdfind), a fake HOME and a temp state dir: no real probe, no notification, no write outside $TMP.
 # macOS only (BSD stat/date), like the sibling suites.
+# shellcheck disable=SC2088  # '~/...' strings are the contract's literal path form
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 G="${DG_GUARDIAN:-$DIR/../collectors/disk-health-guardian.sh}"
@@ -125,7 +126,7 @@ ck "purgeable estimate from important-usage" "$(cj .disk.purgeable_est_bytes)" "
 ck "swap + pressure context" "$(cj '"\(.memory.swap_used_mb) \(.memory.pressure)"')" "8740 warn"
 ck "local snapshots counted" "$(cj .disk.local_snapshots)" "2"
 ck "exactly one free=<N>G line" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "1"
-BD="$(DISK_GUARDIAN_LOG="$S/guardian.log" bash "$COLLECTOR" --burndown 2>/dev/null)"
+BD="$(HOME="$TMP/chome" DISK_GUARDIAN_LOG="$S/guardian.log" bash "$COLLECTOR" --burndown 2>/dev/null)"
 ck "sibling compute_burndown parses the v2 log" "$(jq -r .reason <<<"$BD")" "insufficient-samples"
 ck "uv with live holder -> gated-live-holder" "$(ent '~/.cache/uv' .class)" "gated-live-holder"
 ck "holder recorded as pid:comm" "$(ent '~/.cache/uv' '.holders[0]')" "4242:uv"
