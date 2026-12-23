@@ -47,8 +47,8 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
 - If `$CFG` or `$STATE` resolves inside a git work tree, stop and ask the owner to move it.
 - `contact_hmac` = HMAC-SHA256 over `owner-style-drafter/contact/v1:<contact-id>`, all 64 hex
   characters, from `scripts/contacts.py hmac`. It uses the opaque id, never an address, so all
-  addresses of one person share it. Rotating the key orphans stored values: run
-  `kill --erase all` and relearn.
+  addresses of one person share it. After a key rotation, or with records from before 0.3.0,
+  per-contact erase is refused: run `kill --erase all` and relearn.
 - The HMAC key for `contact_hmac` comes from the environment (`OWNER_STYLE_DRAFTER_HMAC_KEY`),
   loaded from the owner's secret store at run time. It is never written to disk or logged.
 - Ledger line: `ts, channel, contact_hmac, category, jurisdiction, mode, disclosure_sent,

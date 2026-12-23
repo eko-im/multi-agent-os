@@ -121,7 +121,9 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    the message if it touches a sensitive topic. **Attribution:** pipe every To, Cc and Bcc
    handle of the message (one per line) to `python3 scripts/contacts.py resolve`. Exit 2 (no
    recipient, or one that is not in `contacts.yaml`) → drop the message: its data could not
-   be erased later. Exit 0 returns the `contact_hmac` values to list in the profile.
+   be erased later. Exit 0 returns the `contact_hmac` values to list in the profile. A
+   message to more than one contact feeds the category and global profiles only, never a
+   contact profile, which has no list of other contributors.
 5. Measure the features in the schema (length, openings, sign-offs, emoji rate and position,
    punctuation, language, formality, recurring phrases) **per source** (one block per
    channel with its `learned_at`), then pool them per contact, per category and globally.
@@ -222,14 +224,17 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
 
 `kill --erase <contact-id|all>` runs `python3 scripts/contacts.py erase --contact-id <id|all>`.
 Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
-with `--apply`. Exit 0 = applied and re-read, nothing left; exit 2 = files listed in
-`remaining` still mention the contact (for example a free-text rule), so fix them by hand;
-exit 1 = nothing was changed. Never erase by hand-editing instead of running it.
+with `--apply`. Exit 0 = applied and re-read, nothing left. Exit 2 = files in `remaining`
+still mention the contact (for example a free-text rule), or edit entries name no contact:
+fix them with the owner and run it again; the `contacts.yaml` entry stays until then. Exit 1 =
+refused, nothing was changed (bad file, symbolic link, or stored hashes that this key does not
+explain). Exit 3 = failed part way: run the same command again. Never replace it with hand edits.
 
 It deletes that contact's profile, outbox entries, ledger lines, edit entries and
 `contacts.yaml` entry, keeping opt-out records
 (they must outlive retention). The `contacts.yaml` entry of a contact who opted out stays,
-because without it the opt-out could not be matched to that person again. In the category and
+because without it the opt-out could not be matched to that person again. Comments in
+`contacts.yaml` are dropped, since they may describe a person. In the category and
 global profiles it also removes every
 exemplar and every per-channel Measured block whose provenance names that contact (HMAC), and
 any Measured block without a contact list, deletes the Provenance rows of those blocks, then

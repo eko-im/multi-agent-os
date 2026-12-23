@@ -85,7 +85,8 @@ class ContactsTests(unittest.TestCase):
             "".join(json.dumps({"ts": "t", "contact_hmac": h}) + "\n"
                     for h in (self.a, self.b, self.a)), encoding="utf-8")
         (self.state / "edits-ledger.md").write_text(
-            f"# Edits\n\n- 1 {self.a} shorter\n  detail about ana\n- 2 c-0010 no emoji\n",
+            f"# Edits\n\n- 1 {self.a} shorter\n  detail one\n- 2 c-0010 no emoji\n"
+            f"\n## {self.a}\n\n- under her heading\n",
             encoding="utf-8")
 
     def test_one_person_with_two_addresses_has_one_identity(self):
@@ -132,7 +133,7 @@ class ContactsTests(unittest.TestCase):
         self.assertNotIn("| gmail | 2026-12-20", g)
         self.assertIn("| slack | 2026-12-20", g)
         everything = "".join(k + v.decode() for k, v in self.snapshot().items())
-        for gone in (self.a, "c-0001", "ana@example.com", "Ana Exemplo", "detail about ana"):
+        for gone in (self.a, "c-0001", "ana@example.com", "Ana Exemplo", "Ana's entry", "detail one", "under her heading"):
             self.assertNotIn(gone, everything)
         for kept in ("c-0010.md", "beto@example.com", f"20261220-{self.b}.md", "no emoji"):
             self.assertIn(kept, everything)
@@ -198,7 +199,129 @@ class ContactsTests(unittest.TestCase):
         p.write_text(p.read_text(encoding="utf-8").replace("sign with 'abs'", "c-0001: use 'abs'"),
                      encoding="utf-8")
         rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001", "--apply")
-        self.assertEqual((rc, out["remaining"]), (2, ["global.md"]))
+        self.assertEqual((rc, out["remaining"]), (2, ["profiles/global.md"]))
+        p.write_text(p.read_text(encoding="utf-8").replace("c-0001: use", "use"), encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001", "--apply")  # can confirm
+        self.assertEqual((rc, out["contact_entries_removed"]), (0, 1))
+
+    # Independent review of aedd14d5: each case below used to exit 0 or lose other data.
+    def erase_ana(self, **kw):
+        return self.run_cli("erase", "--contact-id", "c-0001", "--apply", **kw)
+
+    def test_comment_inside_entry_does_not_move_the_address(self):
+        (self.cfg / "contacts.yaml").write_text(
+            'contacts:\n  c-0010:\n    match: ["beto@example.com"]\n    notes:\n'
+            '      c-0001: formal\n  c-0001:\n    label: "Ana"\n  # work address\n'
+            '    match: ["ana@example.com"]\n', encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        # The nested key that equals the id belongs to Beto: kept, and reported.
+        self.assertEqual((rc, out["remaining"]), (2, ["contacts.yaml"]))
+        (self.cfg / "contacts.yaml").write_text(
+            (self.cfg / "contacts.yaml").read_text(encoding="utf-8").replace(
+                "      c-0001: formal", "      tone: formal"), encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("ana@example.com", text)
+        self.assertNotIn("work address", text)
+        self.assertIn("tone", text)
+        rc, out, _ = self.run_cli("resolve", stdin="beto@example.com\n")
+        self.assertEqual((rc, out["contacts"][0]["contact_id"]), (0, "c-0010"))
+
+    def test_wrong_or_rotated_key_is_refused(self):
+        self.seed()
+        before = self.snapshot()
+        rc, _, err = self.erase_ana(key="z" * 64)
+        self.assertEqual((rc, json.loads(err)["error"]), (1, "bad_input"))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_records_in_the_older_hash_format_are_refused(self):
+        (self.state / "ledger.jsonl").write_text('{"contact_hmac": "0198f7c8"}\n', encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+        (self.state / "ledger.jsonl").unlink()
+        (self.state / "outbox/20261220-0198f7c8.md").write_text("draft\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+
+    def test_drafts_in_subfolders_other_suffixes_and_uppercase_are_erased(self):
+        self.seed()
+        (self.state / "outbox/sent").mkdir()
+        for name in (f"sent/1-{self.a}.md", f"2-{self.a}.txt", f"3-{self.a.upper()}.md"):
+            (self.state / "outbox" / name).write_text("x\n", encoding="utf-8")
+        with open(self.state / "ledger.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"contact_hmac": self.a.upper()}) + "\n")
+        rc, out, err = self.erase_ana()
+        self.assertEqual((rc, out["remaining"], out["ledger_lines"]), (0, [], 3), err)
+        self.assertNotIn(self.a, "".join(k + v.decode() for k, v in self.snapshot().items()).lower())
+
+    def test_trace_in_an_unexpected_file_is_reported_without_naming_the_contact(self):
+        for name, text in (("notes.txt", "ANA@example.com"), ("profiles/old.bak", "Ana Exemplo"),
+                           ("profiles/contacts/old/c-0001.txt", "x")):
+            with self.subTest(name=name):
+                p = self.cfg / name
+                p.parent.mkdir(exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+                rc, out, err = self.erase_ana()
+                self.assertEqual((rc, len(out["remaining"])), (2, 1))
+                self.assertNotIn("c-0001", out["remaining"][0])
+                self.assertNotIn("xample", json.dumps(out["remaining"]) + err)
+                p.unlink()
+
+    def test_draft_to_someone_else_that_names_the_contact_is_reported_not_deleted(self):
+        p = self.state / f"outbox/1-{self.b}.md"
+        p.write_text("Beto, fala com ana@example.com\n", encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        self.assertEqual((rc, out["files_deleted"], len(out["remaining"])), (2, 0, 1))
+        self.assertTrue(p.exists())
+
+    def test_symbolic_links_are_refused(self):
+        outside = Path(self.tmp.name, "outside")
+        outside.mkdir()
+        (outside / "note.md").write_text("precious", encoding="utf-8")
+        for link in (self.cfg / "profiles/linked", self.cfg / "contacts.yaml.tmp"):
+            with self.subTest(link=link.name):
+                link.symlink_to(outside if link.name == "linked" else outside / "note.md")
+                before = self.snapshot()
+                self.assertEqual(self.run_cli("erase", "--contact-id", "all", "--apply")[0], 1)
+                self.assertEqual(self.snapshot(), before)
+                link.unlink()
+
+    def test_failure_part_way_has_its_own_code_and_can_be_repeated(self):
+        self.seed()
+        folder = self.state / "outbox"
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        if os.access(folder, os.W_OK):
+            self.skipTest("running as root")
+        rc, _, err = self.erase_ana()
+        self.assertEqual((rc, json.loads(err)["error"]), (3, "partial"))
+        folder.chmod(0o700)
+        rc, out, _ = self.erase_ana()
+        self.assertEqual((rc, out["remaining"]), (0, []))
+        self.assertEqual([p for p in Path(self.tmp.name).rglob(".erase-*")], [])
+
+    def test_nested_bullets_stay_in_their_exemplar(self):
+        text = profile(block("slack", self.b), f"| length | 9 | {self.b} |\n",
+                       f"1. segue lista:\n   - item um\n   - item dois (contact: {self.b})\n",
+                       f"| slack | 2026-12-20 | 3 | {self.b} |\n")
+        p = self.cfg / "profiles/global.md"
+        p.write_text(text, encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertEqual(p.read_text(encoding="utf-8"), text)
+
+    def test_edit_entry_without_a_contact_is_flagged(self):
+        (self.state / "edits-ledger.md").write_text("- nunca usar apelido\n", encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        self.assertEqual((rc, out["unverifiable_edit_entries"]), (2, 1))
+
+    def test_malformed_contacts_are_refused_without_leaking(self):
+        for body in ('  c-0001:\n    match: ana@example.com\n', "  c-0001:\n    match: 55119\n",
+                     '  c-a:\n    match: ["a@example.com"]\n  C-A:\n    match: ["b@example.com"]\n',
+                     "  c-0001:\n    match:\n# x\n    bad ana@example.com\n"):
+            with self.subTest(body=body):
+                (self.cfg / "contacts.yaml").write_text("contacts:\n" + body, encoding="utf-8")
+                for args in (("resolve",), ("erase", "--contact-id", "c-0001")):
+                    rc, _, err = self.run_cli(*args, stdin="x\n")
+                    self.assertEqual((rc, json.loads(err)["error"]), (1, "bad_input"))
+                    self.assertNotIn("example.com", err)
 
 
 if __name__ == "__main__":
