@@ -144,12 +144,14 @@ _TEMPLATE_TEXT = re.compile(r"\(promoted from the edits ledger\)|\{rule\} \(ledg
 
 
 def _cited(text: str) -> tuple[set[str], bool]:
-    """(line ids in "(ledger: 1, 2)", whether the text mentions the ledger in any other way).
+    """(line ids in the last "(ledger: 1, 2)", whether the ledger is mentioned in any other way).
 
-    Only the exact form is a reference. No pattern can tell "see ledger entry 1" from ordinary
-    text in every case, so any other mention is left for the owner to read."""
-    ids = {n for ref in _REF.findall(text) for n in re.findall(r"\d+", ref)}
-    return ids, "ledger" in _TEMPLATE_TEXT.sub("", _REF.sub("", text)).casefold()
+    Only the exact form is a reference, and the last one is the rule's own. No pattern can tell
+    "see ledger entry 1" from ordinary text in every case, so the owner reads other mentions."""
+    refs = _REF.findall(text)
+    ids = set(re.findall(r"\d+", refs[-1])) if refs else set()
+    rest = _TEMPLATE_TEXT.sub("", _REF.sub("", text)).casefold()
+    return ids, len(refs) > 1 or "ledger" in rest
 
 
 def erase_from_shared(text: str, h: str, edit_ids: set[str],
@@ -247,6 +249,9 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                         drop.add(i)
             n["provenance_rows"] += len(drop)
             sec[:] = [ln for i, ln in enumerate(sec) if i not in drop]
+    for sec in sections:  # a rule added at the end of the file lands in one of these
+        if sec and sec[0].startswith(("## Measured", "## Pooled", "## Exemplars", "## Provenance")):
+            not_a_rule(sec)
     return "\n".join(ln for sec in sections for ln in sec).rstrip("\n") + "\n", n, unverifiable, to_review
 
 
@@ -510,14 +515,20 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             for ln in new.split("\n"):
                 kept_ids |= _line_id(ln, names)
         for p, text in files.items():
-            if p.suffix != ".md" or profiles not in p.parents or p in deletes:
+            if profiles not in p.parents or p in deletes:
                 continue
-            own = p.parent == profiles / "contacts"  # an edit may be promoted to any profile
-            if not own and p.parent not in (profiles, profiles / "categories"):
-                continue
-            new, counts, unknown, mentions = erase_from_shared(text, h, edit_ids, kept_ids, own)
-            rel = str(p.relative_to(profiles))
-            shown = rel if own and p.stem in contacts else names.mask(rel)  # ids are not private
+            rel = p.relative_to(profiles)
+            own = rel.parts[0] == "contacts"  # an edit may be promoted to any profile
+            if p.suffix == ".md" and str(rel.parent) in (".", "categories", "contacts"):
+                new, counts, unknown, mentions = erase_from_shared(text, h, edit_ids, kept_ids, own)
+            else:  # not a documented profile: read it, never edit it
+                ids_there, mentions = _cited(text)
+                new, counts, unknown = text, {}, int(bool(ids_there))
+            if own:  # ids are not private; any other name may be a handle
+                known = len(rel.parts) == 2 and p.suffix == ".md" and p.stem in contacts
+                shown = str(rel) if known else "contacts/<unknown>"
+            else:
+                shown = names.mask(str(rel))
             report["unverifiable_rules"] += unknown
             if unknown:
                 report["rules_to_fix_in"].append(shown)

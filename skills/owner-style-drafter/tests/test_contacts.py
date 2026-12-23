@@ -555,6 +555,48 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("extra", text)
 
+    def test_quoted_reference_does_not_delete_another_contacts_rule(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
+        rule = "- nao escrever '(ledger: 1)' (ledger: 2)"
+        rc, out, text = self.rules_case(edits, rule)
+        self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
+        self.assertIn(rule, text)
+        rc, _, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
+        self.assertEqual(rc, 0)
+        self.assertIn(rule, text)
+
+    def test_rule_in_any_other_section_is_reported(self):
+        edits = f"- 1 {self.a} a\n"
+        other = self.cfg / "profiles/contacts/c-0010.md"
+        for title in ("Measured", "Pooled", "Exemplars", "Provenance"):
+            for rule, field in (("- x (ledger: 1)", "rules_to_fix_in"),
+                                ("### Rules\n\n- x (ledger: 1)", "rules_to_fix_in"),
+                                ("x, ledger entry 1", "rules_to_review_in")):
+                with self.subTest(title=title, rule=rule):
+                    other.write_text(f"## {title}\n\n{rule}\n", encoding="utf-8")
+                    rc, out, _ = self.rules_case(edits, "- ok")
+                    self.assertEqual((rc, out[field]), (2, ["contacts/c-0010.md"]))
+        other.unlink()
+        rc, out, text = self.rules_case(edits, "- ok", "", "## Provenance", "", "- x (ledger: 1)")
+        self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+        self.assertIn("- x (ledger: 1)", text)
+
+    def test_undocumented_profile_files_are_read_and_not_named(self):
+        edits = f"- 1 {self.a} a\n"
+        for name, shown in (("contacts/nova@example.com.md", "contacts/<unknown>"),
+                            ("contacts/sub/x.md", "contacts/<unknown>"),
+                            ("categories/a/b.md", "categories/a/b.md"),
+                            ("global.md.bak", "global.md.bak")):
+            with self.subTest(name=name):
+                f = self.cfg / "profiles" / name
+                f.parent.mkdir(parents=True, exist_ok=True)
+                body = "## Regras\n\n- x (ledger: 1)\n"
+                f.write_text(body, encoding="utf-8")
+                rc, out, _ = self.rules_case(edits, "- ok")
+                self.assertEqual((rc, out["rules_to_fix_in"]), (2, [shown]))
+                self.assertEqual(f.read_text(encoding="utf-8"), body)
+                f.unlink()
+
     def test_template_text_is_not_a_mention(self):
         rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "## Rules (promoted from the edits ledger)",
                                      "<!-- max 10 -->", "- {rule} (ledger: {n, n})")
