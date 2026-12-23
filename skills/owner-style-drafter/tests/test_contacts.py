@@ -529,7 +529,8 @@ class ContactsTests(unittest.TestCase):
     def test_unreadable_rule_reference_is_reported(self):
         edits = f"- 1 {self.b} a\n- 2 {self.a} b\n- 3 {self.b} c\n"
         for ref in ("(ledger: 1-3)", "(Ledger: 2)", "(ledger 2)", "[ledger: 2]",
-                    "(ledger: 1; seen 2x)", "(ledger: 9)"):
+                    "(ledger: 1; seen 2x)", "(ledger: 9)", "see ledger entry 2",
+                    "(edits ledger, line 2)", "(`ledger`: 2)"):
             with self.subTest(ref=ref):
                 rc, out, text = self.rules_case(edits, f"- regra {ref}")
                 self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
@@ -538,7 +539,9 @@ class ContactsTests(unittest.TestCase):
     # Sixth independent review, of 87a9be04.
     def test_the_word_ledger_in_rule_text_is_not_a_reference(self):
         edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
-        for rule in ("- nunca citar o ledger do cliente (ledger: 2)", "- Ledger e cliente, nao marca"):
+        for rule in ("- nunca citar o ledger do cliente (ledger: 2)", "- Ledger e cliente, nao marca",
+                     "- nao mandar o ledger 2026 ao cliente (ledger: 2)", "- {rule} (ledger: {n, n})",
+                     "- ok\n\n## Not me\n\n- \"Ledger: quick update\", \"ledger 2026\""):
             with self.subTest(rule=rule):
                 rc, _, text = self.rules_case(edits, rule)
                 self.assertEqual(rc, 0)
@@ -546,7 +549,8 @@ class ContactsTests(unittest.TestCase):
 
     def test_reference_outside_a_rule_item_is_reported_with_its_file(self):
         edits = f"- 1 {self.a} a\n"
-        for rule in ("nunca Aninha (ledger: 1)", "- typo (ledgers: 1)", "## Regras\n\n- x (ledger: 1)"):
+        for rule in ("nunca Aninha (ledger: 1)", "- typo (ledgers: 1)",
+                     "- r1 (ledger: 1)\n\nnunca Aninha (ledger: 1)", "## Regras\n\n- x (ledger: 1)"):
             with self.subTest(rule=rule):
                 rc, out, _ = self.rules_case(edits, rule)
                 self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
@@ -557,6 +561,16 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("r1", text)
         self.assertIn("Nota do dono", text)
+        _, _, text = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", "- r0 (ledger: 2)",
+                                     "- r1 (ledger: 1)", "", "Nota do dono")
+        self.assertIn("- r0 (ledger: 2)\n\nNota do dono", text)   # still a separate note
+
+    def test_label_with_underscore_is_masked_in_the_report(self):
+        (self.cfg / "profiles/categories/Beto_Exemplo.md").write_text(
+            "## Rules\n\n- q (ledger: 9)\n", encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        self.assertEqual(rc, 2)
+        self.assertNotIn("exemplo", json.dumps(out).lower())
 
     def test_only_a_real_line_id_removes_a_rule(self):
         # "4" is text of her edit, and it is the id of an edit of his.

@@ -137,16 +137,22 @@ def _is_data_row(section: list[str], i: int) -> bool:
     return i in rows[2:]  # header and separator come first
 
 
-# What looks like a reference: "ledger" right after a bracket, or followed by ":" or a number.
-# The word alone ("nunca citar o ledger") is ordinary rule text.
-_REF_LIKE = re.compile(r"[(\[{]\s*ledgers?\b|\bledgers?\s*(?::|#?\d)", re.IGNORECASE)
 _REF = re.compile(r"\(ledger: *(\d+(?: *, *\d+)*) *\)")
+_WORD = re.compile(r"\bledgers?\b", re.IGNORECASE)
+_BRACKETED = re.compile(r"[(\[{]\s*ledgers?\b[^()\[\]{}\n]{0,80}\d", re.IGNORECASE)
 
 
 def _cited(rule: str) -> set[str] | None:
-    """Line ids in "(ledger: 1, 2)"; empty when there is no reference; None when unreadable."""
+    """Line ids in "(ledger: 1, 2)"; empty when there is no reference; None when in doubt.
+
+    A rule that ends with the exact form is readable whatever its text says. Otherwise the word
+    "ledger" plus any number may be a reference in another form ("see ledger entry 1")."""
     ids = {n for ref in _REF.findall(rule) for n in re.findall(r"\d+", ref)}
-    return None if _REF_LIKE.search(_REF.sub("", rule)) else ids
+    rest = _REF.sub("", rule)
+    exact = ids and _REF.fullmatch(rule.rstrip()[rule.rstrip().rfind("("):])
+    if not exact and _WORD.search(rest) and re.search(r"\d", rest):
+        return None
+    return ids
 
 
 def erase_from_shared(text: str, h: str, edit_ids: set[str],
@@ -209,21 +215,20 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                     end = next((k for k in range(1, len(it))
                                 if it[k][:1].strip() and not it[k - 1].strip()), len(it))
                     cited = _cited("\n".join(it[:end]))
+                    unverifiable += _cited("\n".join(it[end:])) != set()  # a note that cites
                     if cited and cited & (edit_ids - kept_ids):
                         n["rules"] += 1
-                        kept_rules += it[end:]
+                        kept_rules += it[end - 1:] if end < len(it) else []  # with its blank line
                         continue
                     unverifiable += cited is None or bool(
                         cited - kept_ids or cited & edit_ids)
-                    kept_rules += it[:end]
-                    unverifiable += bool(_REF_LIKE.search("\n".join(it[end:])))
-                    kept_rules += it[end:]
-                unverifiable += bool(_REF_LIKE.search("\n".join(head)))
+                    kept_rules += it
+                unverifiable += _cited("\n".join(head)) != set()
             sec[:] = kept_rules
             if sec[-1].strip():
                 sec.append("")
         elif not title.startswith(("## Provenance", "## Measured")):
-            unverifiable += bool(_REF_LIKE.search("\n".join(sec)))  # a rule in another section
+            unverifiable += bool(_BRACKETED.search("\n".join(sec)))  # a rule in another section
         elif title.startswith("## Provenance"):
             drop = set()
             for i, ln in enumerate(sec):
@@ -353,8 +358,8 @@ class Names:
     def mask(self, rel: str) -> str:
         rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
         labels = self._label_pattern(set(self.labels))
-        return "/".join(labels.sub("<contact>", _plain(x)) if labels.search(_plain(x)) else x
-                        for x in rel.split("/"))
+        parts = [(x, _plain(x.replace("_", " "))) for x in rel.split("/")]
+        return "/".join(labels.sub("<contact>", y) if labels.search(y) else x for x, y in parts)
 
 
 def _line_id(line: str, names: Names) -> set[str]:
