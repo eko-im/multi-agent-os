@@ -87,11 +87,16 @@ echo "-- argument parsing terminates"
 /bin/bash "$G" --core >/dev/null 2>&1; ck "--core without a name -> exit 2" "$?" "2"
 /bin/bash "$G" --core nope >/dev/null 2>&1; ck "unknown core -> exit 2" "$?" "2"
 ck "--version" "$(/bin/bash "$G" --version)" "2.0.0"
+t0=$SECONDS; /bin/bash "$G" --core bounded 1 /bin/sleep 29.0731; ck "bounded: deadline -> rc 124" "$?" "124"
+ck "bounded: returns by the deadline" "$(( SECONDS - t0 <= 3 ))" "1"
+ck "bounded: exit code passes through" "$(/bin/bash "$G" --core bounded 5 /bin/sh -c 'exit 3'; echo $?)" "3"
+/bin/bash "$G" --core bounded 30 /bin/sleep 29.0732 & BP=$!; sleep 0.6; kill -9 "$BP"; wait "$BP" 2>/dev/null; sleep 1
+ck "bounded: guardian killed -> its probe ends (no orphan)" "$(pgrep -f 'sleep 29[.]0732' | wc -l | tr -d ' ')" "0"
 
 echo "-- contract: real script, /bin/bash 3.2, stubbed probes on PATH, fake HOME"
 SB="$TMP/stubs"; H="$TMP/home"; S="$TMP/state"; NL="$TMP/notify.log"; mkdir -p "$SB" "$H" "$TMP/tmpdir"
 stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SB/$1"; chmod +x "$SB/$1"; }
-stub df 'if [ "${T_DF:-ok}" = ok ]; then printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/d 971350180 1 %s 90%% /x\n" "$T_AVAIL_KB"; else printf "Filesystem\n/dev/d garbage\n"; fi'
+stub df 'case "${T_DF:-ok}" in ok|rcfail) printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/d 971350180 1 %s 90%% /x\n" "$T_AVAIL_KB"; [ "$T_DF" != rcfail ] || exit 1 ;; *) printf "Filesystem\n/dev/d garbage\n" ;; esac'
 stub diskutil 'printf "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>APFSContainerFree</key><integer>%s</integer><key>APFSContainerSize</key><integer>994662584320</integer></dict></plist>\n" "$((T_AVAIL_KB * 1024 + 1048576))"'
 stub sysctl 'case "$2" in vm.swapusage) echo "total = 10240.00M  used = 8740.44M  free = 1499.56M  (encrypted)";; *) echo 2;; esac'
 stub tmutil 'printf "Snapshots:\ncom.apple.os.update-A\ncom.apple.os.update-B\n"'
@@ -150,19 +155,37 @@ DF=bad run --dry-run; ck "unparsable df -> exit 0" "$?" "0"
 ck "unparsable df -> level unknown (never healthy)" "$(cj .alert.level)" "unknown"
 ck "unparsable df -> avail null" "$(cj .disk.avail_gb)" "null"
 ck "unparsable df -> no free= sample logged" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "$NFREE"
+DF=rcfail run --dry-run; ck "df exit != 0 with a valid row -> level unknown" "$(cj .alert.level)" "unknown"
+ck "df exit != 0 -> no free= sample logged" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "$NFREE"
 EXTRA="DHG_CRIT_FREE_GB=30" run --dry-run
 ck "CRIT>=LOW rejected" "$(cj '.config_errors | map(select(startswith("order:"))) | length')" "1"
 ck "invalid order falls back to defaults" "$(cj .config.crit_free_gb)" "8"
 EXTRA="DHG_LOW_FREE_GB=abc" run --dry-run
 ck "non-numeric rejected" "$(cj '.config_errors | index("non-numeric:LOW_FREE_GB") != null')" "true"
-mkdir -p "$S/.guardian.lock"; echo 4242 >"$S/.guardian.lock/pid"; NL0="$(wc -l <"$S/guardian.log")"
-run --dry-run; ck "live lock -> run skipped" "$(tail -n 1 "$S/guardian.log" | grep -c 'SKIP another run holds the lock')" "1"
-ck "live lock -> nothing else logged" "$(( $(wc -l <"$S/guardian.log") - NL0 ))" "1"
-rm -f "$S/.guardian.lock/pid"; NL0="$(wc -l <"$S/guardian.log")"
-run --dry-run; ck "fresh lock without pid -> skipped, not stolen" "$(( $(wc -l <"$S/guardian.log") - NL0 ))" "1"
-echo 999 >"$S/.guardian.lock/pid"; touch -t 202001010000 "$S/.guardian.lock"
-run --dry-run; ck "stale lock is stolen" "$(grep -c 'LOCK-STOLEN' "$S/guardian.log")" "1"
-ck "lock released after run" "$([ -e "$S/.guardian.lock" ] && echo held || echo free)" "free"
+HO="$TMP/holder.out"; : >"$HO"
+/usr/bin/perl -e 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX) or exit 3; $| = 1; print "held\n"; sleep 30' "$S/.guardian.flock" >"$HO" & HP=$!
+for _i in $(seq 1 50); do [ -s "$HO" ] && break; sleep 0.1; done
+NL0="$(wc -l <"$S/guardian.log")"
+run --dry-run; ck "held lock -> exit 0" "$?" "0"
+ck "held lock -> run skipped" "$(tail -n 1 "$S/guardian.log" | grep -c 'SKIP another run holds the lock')" "1"
+ck "held lock -> nothing else logged" "$(( $(wc -l <"$S/guardian.log") - NL0 ))" "1"
+kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
+NL1="$(wc -l <"$S/guardian.log")"; run --dry-run
+ck "holder gone -> next run not skipped (no stale lock)" "$(tail -n +"$((NL1 + 1))" "$S/guardian.log" | grep -c 'SKIP')" "0"
+ck "holder gone -> next run logs its one sample" "$(tail -n +"$((NL1 + 1))" "$S/guardian.log" | grep -c 'free=[0-9]*G')" "1"
+ck "lock free after run" "$(/usr/bin/perl -e 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 75; exit 0' "$S/.guardian.flock"; echo $?)" "0"
+
+echo "-- contract: state dir safety (symlinked names, permissions, forged names)"
+OUT="$TMP/outside.txt"; ln -s "$OUT" "$S/SUGGESTIONS.md.tmp"
+AV=52428800 run; ck "symlinked state name -> refuses (exit 1)" "$?" "1"
+ck "symlink target outside the state dir untouched" "$([ -e "$OUT" ] && echo written || echo absent)" "absent"
+rm -f "$S/SUGGESTIONS.md.tmp"
+chmod 770 "$S"; run --dry-run; ck "group-writable state dir -> refuses (exit 1)" "$?" "1"; chmod 700 "$S"
+FORGED="$S/NEEDS-AGENT-free=99G.md"; : >"$FORGED"
+AV=52428800 run; AV=52428800 run
+ck "forged seed name not treated as a seed" "$([ -f "$FORGED" ] && echo kept || echo moved)" "kept"
+ck "no forged free= sample in the log" "$(grep -c 'free=99G' "$S/guardian.log")" "0"
+rm -f "$FORGED"
 
 echo "-- contract: live notifications, seed dedupe and clearing (non-dry-run, stubbed osascript)"
 AV=7340032 run; ck "crit live run exits 0" "$?" "0"

@@ -305,7 +305,7 @@ bug that `guardian.log` proved firing live (collector **v1.5.0 → v1.6.0**):
 ### Disk guardian v2 (v1.10.0) — the disk owner, versioned here
 
 `collectors/disk-health-guardian.sh` (`2.0.0`) is now the SSOT for the machine-local disk guardian this
-skill delegates disk to. It stays monitor-only (no deletion path, no signals, no network, no sudo) and
+skill delegates disk to. It stays monitor-only (no deletion path, no signals to other processes, no network, no sudo) and
 adds: APFS container, purgeable estimate, local snapshots, swap and memory pressure; an OLS forecast over
 the post-reclaim tail with confidence, ETAs to EARLY/LOW/CRIT/zero and an explicit `inconclusive` state;
 a bounded round-robin census with liveness evidence (bundle-ID app state, `pid:comm` holders, `lsof`
@@ -313,7 +313,7 @@ count, newest-file mtime as epoch) and four safety classes; ranked recommendatio
 level hysteresis, deduped notifications and seeds with TTL; config validation, a run lock, `--self-test`
 and a versioned JSON contract. It keeps one `free=<N>G` line per tick, so `compute_burndown()` reads it
 unchanged. Contract, invariants and install/rollback: `references/disk-health-guardian-contract.md`.
-Tested by `bin/disk-guardian-test.sh` (92 assertions, stubbed `df`/`diskutil`/`sysctl`/`tmutil`/`ps`/
+Tested by `bin/disk-guardian-test.sh` (104 assertions, stubbed `df`/`diskutil`/`sysctl`/`tmutil`/`ps`/
 `lsof`/`osascript`/`lsappinfo`/`mdfind` under `/bin/bash` 3.2).
 
 ## Composition (reuse, not reinvent — Strata)
@@ -332,7 +332,7 @@ Tested by `bin/disk-guardian-test.sh` (92 assertions, stubbed `df`/`diskutil`/`s
 ## Refs
 
 - `references/auto-heal-safety-matrix.md` — the binding disposition table + PROC_DENYLIST + threshold ownership + the offender-containment tiers.
-- `references/disk-health-guardian-contract.md` — disk guardian v2 contract (`disk-health-guardian.v2`), safety classes, alerting, deletion surface, install/rollback · `collectors/disk-health-guardian.sh` (v2.0.0) · `bin/disk-guardian-test.sh` (92 assertions).
+- `references/disk-health-guardian-contract.md` — disk guardian v2 contract (`disk-health-guardian.v2`), safety classes, alerting, deletion surface, install/rollback · `collectors/disk-health-guardian.sh` (v2.0.0) · `bin/disk-guardian-test.sh` (104 assertions).
 - `references/no-source-fix-registry.md` — the ADR evidence gate (vetted no-source-fix offenders + dossiers).
 - `references/offender-containment-33-socratic.md` — round-1 design-reasoning (33 Socratic Q&A; the *why* behind the tiers).
 - `references/offender-containment-round2-33-socratic.md` — round-2 operational-reasoning (33 non-duplicate Q&A; sibling-falsification · transient-vs-persistent producers · attribution · warn/HITL boundary · unknown-offender handling).

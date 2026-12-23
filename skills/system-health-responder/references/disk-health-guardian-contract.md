@@ -3,7 +3,7 @@
 `collectors/disk-health-guardian.sh` (`2.0.0`) is the machine-local disk monitor for the macOS Data
 volume, versioned here as the SSOT. It replaces the v1 script at the same path and keeps the same
 launchd invocation (`/bin/bash <path>`). It is **monitor-only**: it measures, forecasts, ranks and
-notifies. It never deletes outside its state dir, never signals a process, uses no network and no sudo.
+notifies. It never deletes outside its state dir, never signals another process (only its own probe child, at the deadline), uses no network and no sudo.
 
 ## Invocation
 
@@ -14,13 +14,16 @@ notifies. It never deletes outside its state dir, never signals a process, uses 
 | `--census` | force the census on this tick |
 | `--print` | print the contract to stdout after the tick |
 | `--escalate-now` | force the notification and a (deduped) seed on this tick; ignored under `--dry-run` |
-| `--self-test` | tools present, config valid, fail-closed cores; JSON on stdout, exit 0 pass / 1 fail |
+| `--self-test` | tools present, config valid, fail-closed cores, state dir safe; JSON on stdout, exit 0 pass / 1 fail |
 | `--version` | print the version |
-| `--core <name> ARGS` | run one pure decision core (tests): `df-parse forecast alert notify classify` |
+| `--core <name> ARGS` | run one pure decision core (tests): `df-parse forecast alert notify classify bounded` |
 
-Unknown options exit 2 with a JSON-RPC error on stderr. A run that finds another live run's lock logs
-`SKIP` and exits 0; a fresh lock whose pid is not written yet also counts as live. A lock older than
-`LOCK_STALE_S`, or a fresh one held by a dead pid, is stolen.
+Unknown options exit 2 with a JSON-RPC error on stderr. The run lock is `flock(2)` on `.guardian.flock`:
+a run that finds it held logs `SKIP` and exits 0, and the kernel releases it when the holder exits, so no
+stale lock exists to steal. A run refuses (exit 1, JSON-RPC error) when the state dir is not owned by the
+user, is group- or other-writable, or one of its own state names is a symlink. Every probe runs under a
+supervisor that ends it and its descendants at its deadline or when the guardian is gone; it stays in the guardian's process
+group, so launchd's job cleanup also ends it.
 
 ## State (`DHG_STATE_DIR`, default `~/.local/state/disk-health-guardian`)
 
@@ -31,7 +34,8 @@ Unknown options exit 2 with a JSON-RPC error on stderr. A run that finds another
 | `samples.v2` | `epoch avail_kb swap_used_mb`, last 144 samples; seeded once from v1 `free-samples` |
 | `census.tsv`, `offenders.tsv` | census rows (round-robin; unmeasured rows keep their last values) |
 | `alert-state` | `level last_notify_epoch last_notify_gb last_notify_level` |
-| `NEEDS-AGENT-*.md`, `consumed/` | diagnostic seeds (non-dry-run only) |
+| `NEEDS-AGENT-<YYYYMMDDTHHMMSS>.md`, `consumed/` | diagnostic seeds (non-dry-run only); only regular files with that exact name pattern are treated as seeds |
+| `.guardian.flock` | run lock, `flock(2)`; released by the kernel when the holder exits |
 
 v1 files (`census.txt`, `hotdirs`, `last-escalate`, `free-samples`) are no longer written and stay in
 place; only the v1 script reads them.
@@ -108,9 +112,9 @@ as `KEY=N`, never sourced) < `DHG_<KEY>` env. Extra lines: `path CLASS|GLOB|HINT
 | | v1 (`61b2e6d2…`, machine-local) | v2 |
 |---|---|---|
 | Deletes outside the state dir | none | none |
-| Inside the state dir | removes its census tmp/lock, trims its log, moves seeds to `consumed/` (non-dry-run) | removes its own tmp files and lock, trims its log and samples, moves seeds to `consumed/` on clear or TTL expiry (non-dry-run) |
+| Inside the state dir | removes its census tmp/lock, trims its log, moves seeds to `consumed/` (non-dry-run) | removes its own tmp files, trims its log and samples, moves seeds to `consumed/` on clear or TTL expiry (non-dry-run) |
 | Background process | detached `du -d1 $HOME` census (up to 30 min) | none; census is in-line, nice'd/background QoS, ≤ `CENSUS_BUDGET_S` |
-| Signals, network, sudo | none | none (timeouts end only the guardian's own children) |
+| Signals, network, sudo | none | none, except that its supervisor ends its own probe child at the deadline or when the guardian is gone |
 | argv in output | none | none: holders are `pid:comm`; argv is read in memory only to match paths |
 
 v2 adds no deletion path, so the deletion surface is narrowed (no detached scan), not widened.
