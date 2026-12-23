@@ -1,0 +1,132 @@
+# disk-health-guardian v2: contract, safety invariants, install
+
+`collectors/disk-health-guardian.sh` (`2.0.0`) is the machine-local disk monitor for the macOS Data
+volume, versioned here as the SSOT. It replaces the v1 script at the same path and keeps the same
+launchd invocation (`/bin/bash <path>`). It is **monitor-only**: it measures, forecasts, ranks and
+notifies. It never deletes outside its state dir, never signals a process, uses no network and no sudo.
+
+## Invocation
+
+| Flag | Effect |
+|---|---|
+| (none) | one tick: sample, forecast, census every `CENSUS_EVERY` ticks, contract, log, notify/seed when due |
+| `--dry-run` | same tick without notification, seed write/move or `SUGGESTIONS.md` |
+| `--census` | force the census on this tick |
+| `--print` | print the contract to stdout after the tick |
+| `--self-test` | tools present, config valid, fail-closed cores; JSON on stdout, exit 0 pass / 1 fail |
+| `--version` | print the version |
+| `--core <name> ARGS` | run one pure decision core (tests): `df-parse forecast alert notify classify` |
+
+Unknown options exit 2 with a JSON-RPC error on stderr. A run that finds another live run's lock logs
+`SKIP` and exits 0; a lock older than `LOCK_STALE_S` or held by a dead pid is stolen.
+
+## State (`DHG_STATE_DIR`, default `~/.local/state/disk-health-guardian`)
+
+| File | Content |
+|---|---|
+| `guardian.log` | human log with **exactly one `free=<N>G` line per measured tick** (`HEARTBEAT` or `MONITOR`), parsed by `compute_burndown()` in `collectors/system-health-guardian.sh`; trimmed to 2000 lines past `LOG_MAX_BYTES` |
+| `disk-health.json` | the contract below, written tmp+mv |
+| `samples.v2` | `epoch avail_kb swap_used_mb`, last 144 samples; seeded once from v1 `free-samples` |
+| `census.tsv`, `offenders.tsv` | census rows (round-robin; unmeasured rows keep their last values) |
+| `alert-state` | `level last_notify_epoch last_notify_gb last_notify_level` |
+| `NEEDS-AGENT-*.md`, `consumed/` | diagnostic seeds (non-dry-run only) |
+
+v1 files (`census.txt`, `hotdirs`, `last-escalate`, `free-samples`) are no longer written and stay in
+place; only the v1 script reads them.
+
+## Contract `disk-health.json` (`schema: "disk-health-guardian.v2"`)
+
+Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, `dry_run`, `config`,
+`config_errors[]`, `disk`, `memory`, `forecast`, `burn_rate`, `alert`, `census`, `offenders[]`,
+`recommendations[]`, `seeds_unconsumed`, `invariants`. Paths under `$HOME` are printed as `~/...`.
+
+- `disk`: `df_ok`; `avail_kb`, `avail_gb`, `cap_pct`, `total_kb` (null when `df_ok` is false);
+  `apfs_container_free_bytes`, `apfs_container_size_bytes` (`diskutil info -plist`);
+  `important_usage_available_bytes` (Foundation); `purgeable_est_bytes` (important minus available,
+  since `diskutil` exposes no purgeable key on current macOS); `local_snapshots` (`tmutil`).
+- `memory`: `swap_total_mb`, `swap_used_mb` (`sysctl vm.swapusage`), `pressure`
+  (`kern.memorystatus_vm_pressure_level`: normal | warn | critical | unknown).
+- `forecast`: `method` (`ols-post-reclaim`), `window`, `samples`, `state`
+  (`draining` | `stable` | `inconclusive`), `reason` when inconclusive (`no-samples`,
+  `insufficient-samples`, `post-reclaim-tail-short`, `degenerate-time`, `low-fit`, `forecast-failed`),
+  `confidence` (R² × min(1, samples / (2 × `FORECAST_MIN_SAMPLES`))), `slope_gb_per_h`, `r2`, `rmse_gb`,
+  `swap_slope_mb_per_h`, `eta_h` {`early`, `low`, `crit`, `zero`} or null, `swap_share_pct`.
+  The tail starts after the last reclaim up-jump (> `RECLAIM_JUMP_GB`) or sampling gap (> 1 h),
+  the same reclaim filter as `compute_burndown()`.
+- `burn_rate`: v1's one-interval rule (`active`, `drop_gb`, `interval_s`, `ttz_min`).
+- `alert`: `level` (`healthy` | `early` | `low` | `crit` | `unknown`), `previous_level`,
+  `predicted_breach`, `notification` (decision of the notify core).
+- `census`: `ran`, `measured_this_tick`, `entries_total`, `duration_s`, `anomaly_mb_per_h`, and
+  `entries[]` with `path`, `class`, `hint`, `allocated_kb` (st_blocks; APFS clones count in each
+  path), `files`, `newest_file_mtime_epoch`, `dir_mtime_epoch`, `measured_at_epoch`, `partial`
+  (timed out: size is a lower bound), `holders_count`, `holders[]` (`pid:comm`, comm = executable
+  basename), `lsof_open`, `app_state`, `growth_kb`, `growth_mb_per_h`, `anomaly`.
+- `offenders[]`: `name`, `matches`, `allocated_kb`, `live_producers`, `note`.
+- `recommendations[]` (at most 10, ranked by reclaimable bytes × class weight × anomaly): `rank`,
+  `path`, `class`, `reclaimable_kb_upper_bound`, `partial`, `anomaly`, `action`, `who_decides`, `why`.
+
+## Safety classes (precedence top-down; anything unproven falls to `operator-decision`)
+
+| Class | When | Who decides |
+|---|---|---|
+| `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`) | nobody automatically; listed for visibility, never recommended |
+| `operator-decision` | spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
+| `gated-live-holder` | a live holder: `ps` args under the path (uv/uvx, npx/npm by pattern), an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
+| `regenerable` | spec `regenerable` or `auto` with no holder and a known app state | operator; an agent may propose and run it after explicit confirmation |
+
+App liveness uses the bundle ID only (`lsappinfo` for running apps, `mdfind kMDItemCFBundleIdentifier`
+for installed ones), never a process-name grep. For `~/.cache/uv` the recommendation is to wait until no
+uv/uvx process is alive and run `uv cache prune` under a timeout, never `--force`. Known producer
+patterns (`offenders[]`): the Codex marketplace `.staging/marketplace-*` clone loop and
+`marketplace-backup-*` dirs; `~/.codex` itself stays `operator-decision`.
+
+## Alerting
+
+- Levels: `crit` < `CRIT_FREE_GB` ≤ `low` < `LOW_FREE_GB` ≤ `early` < `EARLY_FREE_GB` ≤ `healthy`.
+  Escalation is immediate; leaving a level needs `avail ≥ threshold + HYSTERESIS_GB`. A failed or
+  unparsable `df` yields `unknown`, never `healthy`, and records no sample.
+- A predicted breach (`draining`, `eta_h.low ≤ PRED_ALERT_H`, confidence ≥ `PRED_MIN_CONF_PCT`) or the v1
+  burn rule (time-to-zero < `BURN_TTZ_MIN`) lifts `healthy` to `early`.
+- Notifications fire for `low`, `crit`, `unknown` and predicted breaches, once per episode; re-notify on
+  escalation, after `NOTIFY_REPEAT_S`, when `crit` worsens by ≥ 2 GiB, or every 30 min near zero.
+- Seeds: written on `crit`, or on `low` with a predicted breach; a seed younger than `SEED_TTL_H` is
+  updated instead of duplicated; older seeds move to `consumed/` marked `EXPIRED`; two healthy runs move
+  the rest to `consumed/` marked `CAPACITY-CONDITION-CLEARED`.
+
+## Configuration
+
+Defaults < `guardian.conf` (`DHG_CONFIG`, default `~/.config/disk-health-guardian/guardian.conf`, parsed
+as `KEY=N`, never sourced) < `DHG_<KEY>` env. Extra lines: `path CLASS|GLOB|HINT`,
+`offender NAME|GLOB|ARGS_ERE|NOTE`, `exclude GLOB`. Every key must be a plain integer; the order
+`CRIT < LOW < EARLY` and `PATH_TIMEOUT ≤ CENSUS_BUDGET ≤ 60` are enforced. Invalid values are listed in
+`config_errors` and fall back to defaults.
+
+## Safety invariants and deletion surface
+
+| | v1 (`61b2e6d2…`, machine-local) | v2 |
+|---|---|---|
+| Deletes outside the state dir | none | none |
+| Inside the state dir | removes its census tmp/lock, trims its log, moves seeds to `consumed/` (non-dry-run) | removes its own tmp files and lock, trims its log and samples, moves seeds to `consumed/` on clear or TTL expiry (non-dry-run) |
+| Background process | detached `du -d1 $HOME` census (up to 30 min) | none; census is in-line, nice'd/background QoS, ≤ `CENSUS_BUDGET_S` |
+| Signals, network, sudo | none | none (timeouts end only the guardian's own children) |
+| argv in output | none | none: holders are `pid:comm`; argv is read in memory only to match paths |
+
+v2 adds no deletion path, so the deletion surface is narrowed (no detached scan), not widened.
+
+## Install (operator) and rollback
+
+```bash
+G=~/.local/bin/disk-health-guardian.sh; B="$G.bak-v1-$(date +%Y%m%dT%H%M%S)"
+shasum -a 256 "$G"                       # expect 61b2e6d2… (v1); stop if it differs
+cp -p "$G" "$B"
+cp skills/system-health-responder/collectors/disk-health-guardian.sh "$G"; chmod 755 "$G"
+/bin/bash "$G" --self-test               # must print "self_test":"pass"
+/bin/bash "$G" --dry-run --census --print | jq '.alert, .forecast.state, .census.measured_this_tick'
+# wait for the next launchd tick (:00/:10/…), then:
+tail -n 3 ~/.local/state/disk-health-guardian/guardian.log
+# rollback:
+cp -p "$B" "$G"; shasum -a 256 "$G"      # back to 61b2e6d2…
+```
+
+The plist does not change. The first run seeds `samples.v2` from v1 `free-samples`; the forecast stays
+`inconclusive` until `FORECAST_MIN_SAMPLES` post-reclaim samples exist.
