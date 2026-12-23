@@ -28,7 +28,8 @@ writes go through a fresh `mktemp` file and an atomic `mv -fh`; appends (log, se
 single-link regular files. Threat boundary: only the same user can create entries in the state dir.
 Every probe runs in its own process group under a supervisor, which signals only that group (never a
 bare pid) while its leader is unreaped. The group ends when the probe exits, at the deadline, on
-TERM/INT/HUP, or when the guardian is gone; a backup alarm ends it 2 s after the deadline even when the
+TERM/INT/HUP, or when the supervisor sees the guardian gone (its parent changed or the guardian pid no longer
+exists, checked every 0.2 s); a backup alarm ends it 2 s after the deadline even when the
 guardian and the supervisor were killed. A descendant that leaves the probe's process group on purpose (`setsid`,
 `setpgid`) is outside this guarantee; none of the probes the guardian runs does that.
 

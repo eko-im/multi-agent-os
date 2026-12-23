@@ -98,7 +98,8 @@ sleep 0.3; ck "bounded: what the probe left behind ends with it" "$(pgrep -f 'sl
 echo "-- contract: real script, /bin/bash 3.2, stubbed probes on PATH, fake HOME"
 SB="$TMP/stubs"; H="$TMP/home"; S="$TMP/state"; NL="$TMP/notify.log"; mkdir -p "$SB" "$H" "$TMP/tmpdir"
 stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SB/$1"; chmod +x "$SB/$1"; }
-stub df 'case "${T_DF:-ok}" in ok|rcfail) printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/d 971350180 1 %s 90%% /x\n" "$T_AVAIL_KB"; [ "$T_DF" != rcfail ] || exit 1 ;; *) printf "Filesystem\n/dev/d garbage\n" ;; esac'
+stub df '[ -z "${T_FDCHK:-}" ] || /usr/sbin/lsof -a -p $$ -Fn 2>/dev/null | grep -c "guardian[.]flock$" >"$T_FDCHK"
+case "${T_DF:-ok}" in ok|rcfail) printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/d 971350180 1 %s 90%% /x\n" "$T_AVAIL_KB"; [ "$T_DF" != rcfail ] || exit 1 ;; *) printf "Filesystem\n/dev/d garbage\n" ;; esac'
 stub diskutil 'printf "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>APFSContainerFree</key><integer>%s</integer><key>APFSContainerSize</key><integer>994662584320</integer></dict></plist>\n" "$((T_AVAIL_KB * 1024 + 1048576))"'
 stub sysctl 'case "$2" in vm.swapusage) echo "total = 10240.00M  used = 8740.44M  free = 1499.56M  (encrypted)";; *) echo 2;; esac'
 stub tmutil 'printf "Snapshots:\ncom.apple.os.update-A\ncom.apple.os.update-B\n"'
@@ -177,6 +178,11 @@ ck "holder gone -> next run not skipped (no stale lock)" "$(tail -n +"$((NL1 + 1
 ck "holder gone -> next run logs its one sample" "$(tail -n +"$((NL1 + 1))" "$S/guardian.log" | grep -c 'free=[0-9]*G')" "1"
 ck "lock free after run" "$(/usr/bin/perl -e 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 75; exit 0' "$S/.guardian.flock"; echo $?)" "0"
 
+EXTRA="T_FDCHK=$TMP/fdchk" run --dry-run
+ck "no probe holds the run-lock descriptor" "$(cat "$TMP/fdchk" 2>/dev/null)" "0"
+/bin/bash -c 'exec 9>>"$1"; T_FDCHK="$2" T_AVAIL_KB=1 T_DF=ok "$3/df"' _ "$S/.guardian.flock" "$TMP/fdchk-ctl" "$SB" >/dev/null 2>&1
+ck "control: an inherited lock descriptor is detected" "$(cat "$TMP/fdchk-ctl" 2>/dev/null)" "1"
+
 echo "-- contract: state dir safety (symlinked names, permissions, forged names)"
 OUT="$TMP/outside.txt"; rm -f "$S/SUGGESTIONS.md"; ln -s "$OUT" "$S/SUGGESTIONS.md"
 AV=52428800 run; ck "symlinked state name -> refuses (exit 1)" "$?" "1"
@@ -186,13 +192,19 @@ HL="$TMP/outside-hl.txt"; printf 'keep\n' >"$HL"; rm -f "$S/.healthy-streak"; ln
 AV=52428800 run; ck "hard-linked state name -> refuses (exit 1)" "$?" "1"
 ck "hard-link target outside the state dir untouched" "$(cat "$HL")" "keep"
 rm -f "$S/.healthy-streak"
-_DHG_LOCKED=1 /bin/bash "$G" --dry-run >/dev/null 2>&1; ck "worker not under lockf -> refuses (exit 1)" "$?" "1"
+EXTRA="_DHG_LOCKED=1" run --dry-run; ck "worker not under lockf -> refuses (exit 1)" "$?" "1"
 chmod 770 "$S"; run --dry-run; ck "group-writable state dir -> refuses (exit 1)" "$?" "1"; chmod 700 "$S"
 FORGED="$S/NEEDS-AGENT-free=99G.md"; : >"$FORGED"
 AV=52428800 run; AV=52428800 run
 ck "forged seed name not treated as a seed" "$([ -f "$FORGED" ] && echo kept || echo moved)" "kept"
 ck "no forged free= sample in the log" "$(grep -c 'free=99G' "$S/guardian.log")" "0"
 rm -f "$FORGED"
+mkdir -p "$TMP/outdir"; SEEDLINK="$S/NEEDS-AGENT-$(date +%Y%m%dT%H%M)"
+for _s in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59; do ln -s "$TMP/outdir" "$SEEDLINK$_s.md"; done
+AV=7340032 run --escalate-now
+ck "seed name that is a symlink to a dir -> nothing written outside" "$(find "$TMP/outdir" -type f | wc -l | tr -d ' ')" "0"
+ck "seed name taken -> seed skipped and logged" "$(grep -c 'AGENT-SEED-SKIPPED' "$S/guardian.log")" "1"
+rm -f "$SEEDLINK"??.md "$S/alert-state"; : >"$NL"   # fresh alert state for the next section
 
 echo "-- contract: live notifications, seed dedupe and clearing (non-dry-run, stubbed osascript)"
 AV=7340032 run; ck "crit live run exits 0" "$?" "0"

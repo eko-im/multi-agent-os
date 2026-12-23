@@ -62,23 +62,24 @@ tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s
 # bounded SECONDS CMD...: process-group supervisor (rc 124 = timed out). A perl reaper leads a new
 # process group and runs the probe in it. Signals go to that group only, never to a pid, so a reused
 # pid is never hit. When the probe exits, the reaper ends whatever it left in the group; at the
-# deadline, on TERM/INT/HUP, or when the guardian is gone, the supervisor ends the group; the
+# deadline, on TERM/INT/HUP, or when the guardian is gone (parent changed or guardian pid gone,
+# checked every 0.2 s), the supervisor ends the group; the
 # reaper's own alarm (deadline + 2 s) ends it even if the guardian and the supervisor were killed.
 bounded() { /usr/bin/perl -e '
   use Time::HiRes ();
-  my $s = shift; $s = 1 unless $s >= 1; my $pp = getppid();
+  my $gp = shift; my $s = shift; $s = 1 unless $s >= 1; my $pp = getppid();
   pipe(my $r, my $w) or exit 126;
   my $c = fork; exit 126 unless defined $c;
   if (!$c) {   # reaper: group leader; its group holds the probe and everything the probe starts
-    close $r; setpgrp(0, 0);
+    close $r; setpgrp(0, 0); $SIG{PIPE} = "IGNORE";   # a dead supervisor must not stop the group cleanup below
     my $sweep = sub { $SIG{TERM} = "IGNORE"; kill "TERM", -$$; Time::HiRes::sleep(0.2); kill "KILL", -$$ };
     $SIG{ALRM} = sub { syswrite $w, "124\n"; $sweep->() };
     $SIG{$_} = $sweep for qw(TERM INT HUP);
     alarm($s + 2);
     my $g = fork; if (!defined $g) { syswrite $w, "126\n"; exit 0 }
-    if (!$g) { close $w; $SIG{$_} = "DEFAULT" for qw(ALRM TERM INT HUP); exec { $ARGV[0] } @ARGV; exit 127 }
-    waitpid($g, 0); my $st = $?; alarm 0;
-    syswrite $w, ((($st & 127) ? 128 + ($st & 127) : $st >> 8) . "\n");
+    if (!$g) { close $w; $SIG{$_} = "DEFAULT" for qw(ALRM TERM INT HUP PIPE); exec { $ARGV[0] } @ARGV; exit 127 }
+    waitpid($g, 0); my $st = $?;
+    syswrite $w, ((($st & 127) ? 128 + ($st & 127) : $st >> 8) . "\n"); alarm 0;
     kill "KILL", -$$;   # last act: what the probe left in the group ends with the reaper
     exit 0;
   }
@@ -91,14 +92,14 @@ bounded() { /usr/bin/perl -e '
   $SIG{$_} = sub { $end->(); exit 143 } for qw(TERM INT HUP);
   $SIG{CHLD} = sub { }; my $t0 = Time::HiRes::time();
   while ($live->()) {
-    if (getppid() != $pp) { $end->(); exit 143 }
+    if (getppid() != $pp || !kill(0, $gp)) { $end->(); exit 143 }   # guardian gone (direct parent or via a subshell)
     if (Time::HiRes::time() - $t0 >= $s) { $to = 1; $end->(); last }
     select(undef, undef, undef, 0.2);
   }
   exit 124 if $to;
   my $line = ""; sysread($r, $line, 64);
   exit($1 + 0) if $line =~ /^(\d+)/;
-  exit(($cs & 127) ? 128 + ($cs & 127) : $cs >> 8)' "$@"; }
+  exit(($cs & 127) ? 128 + ($cs & 127) : $cs >> 8)' "$$" "$@"; }
 is_timeout() { [ "$1" -eq 124 ] || [ "$1" -eq 142 ]; }
 LOWPRIO=()   # background QoS throttles I/O as well as CPU; nice is the fallback
 if [ -x /usr/sbin/taskpolicy ]; then LOWPRIO=(/usr/sbin/taskpolicy -b); elif [ -x /usr/bin/nice ]; then LOWPRIO=(/usr/bin/nice -n 19); fi
@@ -430,7 +431,7 @@ SEED_GLOB='NEEDS-AGENT-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][
 seed_created() { date -j -f '%Y%m%dT%H%M%S' "$(basename "$1" .md | sed 's/^NEEDS-AGENT-//')" +%s 2>/dev/null || echo 0; }
 write_seed() {
   local seed t; seed="$STATE_DIR/NEEDS-AGENT-$(date +%Y%m%dT%H%M%S).md"
-  t="$(mktemp "$STATE_DIR/.seed.XXXXXX")" || return 0   # fresh file, then link(2): never follows or replaces a name
+  t="$(mktemp "$STATE_DIR/.seed.XXXXXX")" || return 0   # fresh file, then link(2): EEXIST on any existing name, never follows
   { printf -- '---\nkind: disk-cleanup-agent-delegation-seed\ncreated: %s\nfree_gb: %s\ncap_pct: %s\nlevel: %s\nguardian_version: %s\n---\n\n' \
       "$(ts)" "$AVAIL_GB" "$CAP_PCT" "$LEVEL" "$DHG_VERSION"
     printf '# Disk reserve %s: diagnose with a macOS specialist\n\n' "$LEVEL"
@@ -439,7 +440,7 @@ write_seed() {
     printf 'Each operation needs explicit operator selection and confirmation; preserve sessions, models, databases, credentials and VM/swap.\n\n'
     printf '%s\n' "$RENDERED_MD"
   } >"$t" 2>/dev/null || true
-  if ln "$t" "$seed" 2>/dev/null; then log "AGENT-SEED written $(basename "$seed") (diagnostic handoff; no cleanup authorization)"
+  if /usr/bin/perl -e 'link($ARGV[0], $ARGV[1]) or exit 1' "$t" "$seed" 2>/dev/null; then log "AGENT-SEED written $(basename "$seed") (diagnostic handoff; no cleanup authorization)"
   else log "AGENT-SEED-SKIPPED name exists: $(basename "$seed")"; fi
   rm -f "$t"
 }
@@ -451,7 +452,7 @@ handle_seed() {  # dedupe: refresh the newest seed younger than SEED_TTL_H; expi
     if [ "$age" -lt $(( SEED_TTL_H * 3600 )) ]; then keep="$f"; continue; fi
     printf '\n---\nEXPIRED %s: older than %sh; superseded by a fresh seed while the condition persists.\n' "$(ts)" "$SEED_TTL_H" >>"$f"
     mv -fh "$f" "$STATE_DIR/consumed/" && log "SEED-EXPIRED $(basename "$f")"
-  done < <(find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
+  done < <(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
   if [ -n "$keep" ]; then
     printf -- '\n- UPDATE %s level=%s free_gb=%s (deduped, no new seed)\n' "$(ts)" "$LEVEL" "$AVAIL_GB" >>"$keep"
     log "SEED-DEDUPED $(basename "$keep")"; return 0
@@ -468,7 +469,7 @@ resolve_seeds() {  # capacity healthy for 2 consecutive runs → seeds to consum
     [ -n "$f" ] || continue
     printf '\n---\nCAPACITY-CONDITION-CLEARED %s: healthy for %s runs; root cause not verified.\n' "$(ts)" "$n" >>"$f"
     mv -fh "$f" "$STATE_DIR/consumed/" && log "SEED-CAPACITY-CLEARED $(basename "$f")"
-  done < <(find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
+  done < <(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
 }
 fanout_top() {  # top-3 parents by child count → "ppid:children:comm" list (comm basename, never argv)
   bounded 5 ps -Ao pid=,ppid=,comm= 2>/dev/null | awk '{ c[$2]++; n = $3; for (i = 4; i <= NF; i++) n = n " " $i; k = split(n, x, "/"); nm[$1] = x[k] }
@@ -513,7 +514,7 @@ build_contract() {
     --argjson burn "{\"active\":$BURN,\"drop_gb\":$DROP_GB,\"interval_s\":$DT,\"ttz_min\":$TTZ_MIN}" \
     --arg level "$LEVEL" --arg prev "$PREV_LEVEL" --argjson pred "$PREDICTED" --arg ndec "$NOTIFY_DEC" \
     --argjson cran "$CENSUS_RAN" --argjson cmeas "${CENSUS_MEASURED:-0}" --argjson ctot "${CENSUS_TOTAL:-0}" --argjson cdur "${CENSUS_DURATION_S:-0}" \
-    --argjson anom "$ANOMALY_MB_PER_H" --argjson seeds "$(find "$STATE_DIR" -maxdepth 1 -name 'NEEDS-AGENT-*.md' 2>/dev/null | wc -l | tr -d ' ')" \
+    --argjson anom "$ANOMALY_MB_PER_H" --argjson seeds "$(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | wc -l | tr -d ' ')" \
     --rawfile census "$CENSUS_TSV" --rawfile off "$OFFENDER_TSV" "$CONTRACT_JQ"
 }
 IFS= read -r -d '' CONTRACT_JQ <<'JQEOF' || true  # read, not $(cat): bash 3.2 mis-parses heredocs in \$( )
@@ -573,7 +574,7 @@ if [ -n "$CORE" ]; then   # pure decision cores, no state (driven by bin/disk-gu
   case "$CORE" in
     df-parse) core_df_parse ;; forecast) core_forecast "$@" ;; alert) core_alert "$@" ;;
     notify) core_notify "$@" ;; classify) core_classify "$@" ;;
-    bounded) _rc=0; bounded "$@" || _rc=$?; exit "$_rc" ;;
+    bounded) _rc=0; _out="$(bounded "$@")" || _rc=$?; [ -z "$_out" ] || printf '%s\n' "$_out"; exit "$_rc" ;;   # in a subshell, as in the census
     *) emit_err -32601 "unknown core: $CORE"; exit 2 ;;
   esac
   exit 0
@@ -589,7 +590,8 @@ if [ "${_DHG_LOCKED:-}" != 1 ]; then   # run lock: lockf(1) holds it around the 
   case "$_lk" in 75) log "SKIP another run holds the lock"; exit 0 ;; esac   # 75 = EX_TEMPFAIL: lock held
   exit "$_lk"
 fi
-trap '_x=$?; [ "$_x" -ne 75 ] || exit 70' EXIT   # the worker never exits 75, so 75 above means only "lock held"
+worker_exit() { local x=$?; [ "$x" -ne 75 ] || exit 70; }   # the worker never exits 75: from lockf, 75 means only "lock held"
+trap worker_exit EXIT
 case "$(bounded 5 /bin/ps -o comm= -p "$PPID" 2>/dev/null || true)" in   # the lock is real only under lockf
   */lockf|lockf) ;; *) emit_err -32003 "run lock not held: the worker must run under lockf"; exit 1 ;;
 esac
