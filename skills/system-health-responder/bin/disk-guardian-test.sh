@@ -92,6 +92,8 @@ ck "bounded: returns by the deadline" "$(( SECONDS - t0 <= 3 ))" "1"
 ck "bounded: exit code passes through" "$(/bin/bash "$G" --core bounded 5 /bin/sh -c 'exit 3'; echo $?)" "3"
 /bin/bash "$G" --core bounded 30 /bin/sleep 29.0732 & BP=$!; sleep 0.6; kill -9 "$BP"; wait "$BP" 2>/dev/null; sleep 1
 ck "bounded: guardian killed -> its probe ends (no orphan)" "$(pgrep -f 'sleep 29[.]0732' | wc -l | tr -d ' ')" "0"
+/bin/bash "$G" --core bounded 5 /bin/sh -c '/bin/sleep 29.0734 & exit 0'; ck "bounded: probe exit code 0 passes" "$?" "0"
+sleep 0.3; ck "bounded: what the probe left behind ends with it" "$(pgrep -f 'sleep 29[.]0734' | wc -l | tr -d ' ')" "0"
 
 echo "-- contract: real script, /bin/bash 3.2, stubbed probes on PATH, fake HOME"
 SB="$TMP/stubs"; H="$TMP/home"; S="$TMP/state"; NL="$TMP/notify.log"; mkdir -p "$SB" "$H" "$TMP/tmpdir"
@@ -176,10 +178,15 @@ ck "holder gone -> next run logs its one sample" "$(tail -n +"$((NL1 + 1))" "$S/
 ck "lock free after run" "$(/usr/bin/perl -e 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 75; exit 0' "$S/.guardian.flock"; echo $?)" "0"
 
 echo "-- contract: state dir safety (symlinked names, permissions, forged names)"
-OUT="$TMP/outside.txt"; ln -s "$OUT" "$S/SUGGESTIONS.md.tmp"
+OUT="$TMP/outside.txt"; rm -f "$S/SUGGESTIONS.md"; ln -s "$OUT" "$S/SUGGESTIONS.md"
 AV=52428800 run; ck "symlinked state name -> refuses (exit 1)" "$?" "1"
 ck "symlink target outside the state dir untouched" "$([ -e "$OUT" ] && echo written || echo absent)" "absent"
-rm -f "$S/SUGGESTIONS.md.tmp"
+rm -f "$S/SUGGESTIONS.md"
+HL="$TMP/outside-hl.txt"; printf 'keep\n' >"$HL"; rm -f "$S/.healthy-streak"; ln "$HL" "$S/.healthy-streak"
+AV=52428800 run; ck "hard-linked state name -> refuses (exit 1)" "$?" "1"
+ck "hard-link target outside the state dir untouched" "$(cat "$HL")" "keep"
+rm -f "$S/.healthy-streak"
+_DHG_LOCKED=1 /bin/bash "$G" --dry-run >/dev/null 2>&1; ck "worker not under lockf -> refuses (exit 1)" "$?" "1"
 chmod 770 "$S"; run --dry-run; ck "group-writable state dir -> refuses (exit 1)" "$?" "1"; chmod 700 "$S"
 FORGED="$S/NEEDS-AGENT-free=99G.md"; : >"$FORGED"
 AV=52428800 run; AV=52428800 run
