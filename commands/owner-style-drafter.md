@@ -22,7 +22,7 @@ Drafts by default. Nothing is sent unless the owner opted the category and chann
 | Param | Default | Effect |
 |-------|---------|--------|
 | mode word | `draft` | `setup` consent + config · `learn` build profiles from sent messages · `draft` write a reply · `feedback` record edits/rejections · `policy` explain the verdict · `status` show state · `kill` stop all sending |
-| `--contact` | auto from the thread | local contact id from `contacts.yaml`; unknown sender = `unknown-first-contact` |
+| `--contact` | auto from the thread | local contact id from `contacts.yaml`; an unknown sender gets a new entry with category `unknown-first-contact` |
 | `--channel` | auto from the thread | `gmail`, `whatsapp_personal`, `whatsapp_business`, `discord_user`, `discord_bot`, `slack_user`, `slack_internal_app`, `telegram_user_api`, `telegram_bot_api` |
 | `--mode` | `draft` | requested send mode; the policy may downgrade it |
 | `--topics` | detected | sensitive or commitment topics to pass to the policy |

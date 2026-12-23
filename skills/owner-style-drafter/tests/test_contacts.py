@@ -389,9 +389,12 @@ class ContactsTests(unittest.TestCase):
             f"- {self.a} sent:\n#promo segredo\n- c-0010 ok\n": (0, "segredo", "c-0010 ok"),
             "1. sem dono\n": (2, None, "sem dono"),
             "texto solto\n": (2, None, "texto solto"),
-            "# Edits\n\nCorrections and silent edits.\n": (0, None, "Corrections"),
+            "# Edits\n\nnunca chamar de Aninha\n": (2, None, "Aninha"),
             f"## {self.a}\n\n- nunca A\n- {self.b} regra B\n": (0, "nunca A", "regra B"),
             f"## {self.a}\n\n### igual ao c-0010\n\n- de quem\n": (2, None, "de quem"),
+            f"## {self.a}\n\n- nunca Aninha, igual ao c-0010\n": (2, None, "nunca Aninha"),
+            f"## {self.a}\n\n- beto@example.com: sem emoji\n": (2, None, "sem emoji"),
+            f"## {self.a}\n\n{self.b} nunca abs\n": (0, None, "nunca abs"),
             f"- {self.b} never abs, same as c-0001\n": (2, None, "never abs"),
         }
         for text, (code, gone, stays) in cases.items():
@@ -399,6 +402,8 @@ class ContactsTests(unittest.TestCase):
                 (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
                 edits.write_text(text, encoding="utf-8")
                 self.assertEqual(self.erase_ana()[0], code)
+                if code == 2:                    # still in doubt until the owner fixes it
+                    self.assertEqual(self.erase_ana()[0], 2)
                 now = edits.read_text(encoding="utf-8")
                 self.assertIn(stays, now)
                 if gone:
@@ -483,6 +488,29 @@ class ContactsTests(unittest.TestCase):
             with self.subTest(text=text):
                 (self.cfg / "profiles/global.md").write_text(text, encoding="utf-8")
                 self.assertEqual(self.left(), (2, ["profiles/global.md"]))
+
+    # Fourth independent review, of b5acb4f4.
+    def test_rule_promoted_from_an_erased_edit_goes_with_it(self):
+        self.seed()                                       # edit 1 is hers, edit 2 is not
+        p = self.cfg / "profiles/global.md"
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "- sign with 'abs' (ledger: 4)",
+            "- regra dela (ledger: 1, 7)\n- regra do beto (ledger: 2)\n- sem origem"), "utf-8")
+        rc, out, err = self.erase_ana()
+        self.assertEqual((rc, out["shared_profiles"]["global.md"]["rules"]), (0, 1), err)
+        text = p.read_text(encoding="utf-8")
+        self.assertNotIn("regra dela", text)
+        self.assertIn("regra do beto", text)
+        self.assertIn("sem origem", text)
+
+    def test_indented_entry_does_not_join_another_contact(self):
+        edits = self.state / "edits-ledger.md"
+        edits.write_text(f"## {self.b}\n\n- x\n\n## {self.a}\n\n- y\n  - c-0010 z\n"
+                         f"\n## fim\n\n- c-0010 w\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 2)          # one entry, two owners
+        edits.write_text(f"## {self.b}\n\n- x\n\n## {self.a}\n\n  - {self.b} z\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertIn("## (erased contact)\n\n  - ", edits.read_text(encoding="utf-8"))
 
     def test_truncated_contacts_row_is_not_trusted(self):
         p = self.cfg / "profiles/global.md"

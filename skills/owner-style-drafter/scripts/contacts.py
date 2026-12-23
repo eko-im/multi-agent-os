@@ -70,6 +70,8 @@ def load_contacts(cfg: Path) -> dict:
         raise InputError("contacts.yaml: two contact ids differ only by case")
     if any(not isinstance(c.get("match") or [], list) for c in contacts.values()):
         raise InputError("contacts.yaml: 'match' must be a list")
+    if any(not isinstance(c.get("label") or "", str) for c in contacts.values()):
+        raise InputError("contacts.yaml: quote every 'label' value")
     if any(not isinstance(m, str) for c in contacts.values() for m in c.get("match") or []):
         raise InputError("contacts.yaml: quote every 'match' value (a bare number loses zeros)")
     return contacts
@@ -135,13 +137,19 @@ def _is_data_row(section: list[str], i: int) -> bool:
     return i in rows[2:]  # header and separator come first
 
 
-def erase_from_shared(text: str, h: str) -> tuple[str, dict]:
+def _ledger_ids(rule: str) -> set[str]:
+    return {i for m in re.findall(r"\(ledger:([^)]*)\)", rule) for i in re.findall(r"\d+", m)}
+
+
+def erase_from_shared(text: str, h: str, edit_ids: set[str]) -> tuple[str, dict]:
     """Remove one contact from a global or category profile.
 
     A block whose contributors cannot be checked is removed too. Any removed block makes every
-    pooled field stale: a median cannot be un-pooled.
+    pooled field stale: a median cannot be un-pooled. A rule promoted from an erased edit
+    (`edit_ids`) goes too.
     """
-    n = {"blocks": 0, "exemplars": 0, "provenance_rows": 0, "stale_fields": 0}
+    n = {"blocks": 0, "exemplars": 0, "provenance_rows": 0, "stale_fields": 0,
+         "rules": 0}
     sections = _chunks(text.split("\n"), re.compile(r"## "))
     gone: set[tuple[str, str]] = set()
     for sec in sections:
@@ -177,6 +185,13 @@ def erase_from_shared(text: str, h: str) -> tuple[str, dict]:
             keep = [it for it in items
                     if h not in (found := _hashes("\n".join(it))) and found]
             n["exemplars"] += len(items) - len(keep) + len(loose)
+            sec[:] = head + [ln for it in keep for ln in it]
+            if sec[-1].strip():
+                sec.append("")
+        elif title.startswith("## Rules"):
+            head, *items = _items(sec)
+            keep = [it for it in items if not edit_ids & _ledger_ids("\n".join(it))]
+            n["rules"] += len(items) - len(keep)
             sec[:] = head + [ln for it in keep for ln in it]
             if sec[-1].strip():
                 sec.append("")
@@ -313,33 +328,44 @@ class Names:
                         for x in rel.split("/"))
 
 
-def _erase_edits(text: str, names: Names, target: str) -> tuple[str, int, int]:
-    """(new text, removed, unverifiable). An item belongs to the contacts it names. One that
-    names nobody belongs to the headings above it, by heading level."""
-    out, removed, unverifiable = [], 0, 0
+def _erase_edits(text: str, names: Names, target: str,
+                 others: set[str]) -> tuple[str, int, int, set[str]]:
+    """(new text, removed, unverifiable, line ids removed). An entry belongs to the contact it
+    names; one that names nobody belongs to the headings above it, by level. When the owner of
+    any entry is in doubt the text is returned unchanged, so a second run finds the same doubt."""
+    out, removed, unverifiable, ids = [], 0, 0, set()
     above: list[tuple[int, set[str]]] = []
     for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
         m = re.match(r"(#{1,6})\s", sec[0]) if sec else None
-        level = len(m.group(1)) if m else 0
         if m:
+            level = len(m.group(1))
             above = [a for a in above if a[0] < level] + [(level, names.record_owners(sec[0]))]
         inherited = {c for _, owners in above for c in owners}
         head, *items = _items(sec[1:] if m else sec)
-        if inherited == {target}:
-            removed += 1  # the heading and its loose text
-        else:
-            out += (sec[:1] if m else []) + head
-            # An introduction under the file's title is not an edit.
-            loose = level != 1 and "".join(head).strip()
-            unverifiable += bool(loose and (not inherited or target in inherited))
-        for it in items:
-            own = names.record_owners("\n".join(it))
-            if (own or inherited) == {target}:
-                removed += 1
+        kept: list[str] = []
+        for i, entry in enumerate([head, *items]):
+            body = "\n".join(entry)
+            if not body.strip():
+                kept += entry
                 continue
-            unverifiable += not own and (not inherited or target in inherited)
-            out += it  # an item that names two contacts is kept and shows up in `remaining`
-    return "\n".join(out).rstrip("\n") + "\n", removed, unverifiable
+            own = names.record_owners(body)
+            named = own or inherited
+            if named == {target} and not (inherited and not own and names.mentions(body, others)):
+                removed += 1
+                ids |= set(re.findall(r"^\s*(?:[-*+]|\d+[.)])\s+(\d+)\b", entry[0]))
+                continue
+            # In doubt: nobody named, or both the target and someone else are involved.
+            keyed = own and names.record_owners(" ".join(body.split()[:3])) == own
+            unverifiable += not named or (target in inherited | own and not keyed)
+            kept += entry
+        if m and names.record_owners(sec[0]) == {target}:
+            if any(ln.strip() for ln in kept):  # still separates what follows from what precedes
+                out += [f"{m.group(1)} (erased contact)"] + kept
+        else:
+            out += (sec[:1] if m else []) + kept
+    if unverifiable:
+        return text, 0, unverifiable, set()
+    return "\n".join(out).rstrip("\n") + "\n", removed, 0, ids
 
 
 def _replace_all(writes: dict[Path, str]) -> None:
@@ -420,9 +446,15 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
         deletes = finder + [p for p in drafts if h in _hashes(p.name)]
         deletes += [p for p in files
                     if profiles / "contacts" in p.parents and p.name == f"{target}.md"]
+        new_edits, edit_ids = None, set()
+        if edits in files:
+            new, gone, unknown, edit_ids = _erase_edits(files[edits], names, target,
+                                                        set(contacts) - ids)
+            report["edit_entries"], report["unverifiable_edit_entries"] = gone, unknown
+            new_edits = new if new != files[edits] else None
         for p, text in files.items():
             if p.suffix == ".md" and p.parent in (profiles, profiles / "categories"):
-                new, counts = erase_from_shared(text, h)
+                new, counts = erase_from_shared(text, h, edit_ids)
                 if any(counts.values()):
                     writes[p] = new
                     report["shared_profiles"][names.mask(str(p.relative_to(profiles)))] = counts
@@ -430,11 +462,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> 
         report["ledger_lines"] = len(rows) - len(kept)
         if len(kept) != len(rows):
             writes[ledger] = "".join(r + "\n" for r in kept)
-        if edits in files:
-            new, gone, unknown = _erase_edits(files[edits], names, target)
-            report["edit_entries"], report["unverifiable_edit_entries"] = gone, unknown
-            if gone:
-                writes[edits] = new
+        if new_edits is not None:  # after the profiles: they need its line ids on a rerun
+            writes[edits] = new_edits
 
     new_book = _without_contacts(files[book], ids - keep)
     if tree.not_utf8 & {book, optout, *writes}:

@@ -190,8 +190,9 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
 ### `feedback` (edits ledger)
 
 Compare what the owner sent against the draft (or record a rejection). Append to
-`$STATE/edits-ledger.md`, one `- ` item per edit that carries the `contact_hmac` (so erase can
-find it), and apply:
+`$STATE/edits-ledger.md`, one `- <n> <contact_hmac> <edit>` item per edit and no other text
+but headings (`<n>` is the line id, never reused; erase uses both to find the edit and the rules
+promoted from it), and apply:
 
 - A stated correction ("never sign with 'abs' to clients") → rule, immediately, at the scope
   the owner named (contact, category or global).
@@ -234,7 +235,8 @@ them, fixes the real mentions, then repeats with `--labels-reviewed`. Exit 1 =
 refused, nothing was changed (bad file, symbolic link, or stored hashes that this key does not
 explain). Exit 3 = failed part way: run the same command again. Never replace it with hand edits.
 
-It deletes that contact's profile, outbox entries, ledger lines, edit entries and
+It deletes that contact's profile, outbox entries, ledger lines, edit entries, the shared
+rules promoted from those edits (`ledger: <n>`) and the
 `contacts.yaml` entry, keeping opt-out records
 (they must outlive retention). The `contacts.yaml` entry of a contact who opted out stays,
 because without it the opt-out could not be matched to that person again. Comments in

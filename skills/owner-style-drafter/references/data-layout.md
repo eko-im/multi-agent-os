@@ -49,6 +49,8 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
   characters, from `scripts/contacts.py hmac`. It uses the opaque id, never an address, so all
   addresses of one person share it. After a key rotation, or with records from before 0.3.0,
   per-contact erase is refused: run `kill --erase all` and relearn.
+- Known limit: an older WhatsApp group id (`<phone>-<number>@g.us`) contains its creator's
+  phone. Erasing that person does not report a group entry; remove it by hand if needed.
 - The HMAC key for `contact_hmac` comes from the environment (`OWNER_STYLE_DRAFTER_HMAC_KEY`),
   loaded from the owner's secret store at run time. It is never written to disk or logged.
 - Ledger line: `ts, channel, contact_hmac, category, jurisdiction, mode, disclosure_sent,
