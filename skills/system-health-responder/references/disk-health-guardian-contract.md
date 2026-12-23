@@ -35,8 +35,11 @@ parent changed or the guardian pid no longer exists, checked every 0.2 s); a bac
 the deadline even when the guardian and the supervisor were killed. Short local helpers whose input is
 bounded (`stat` or `getconf` on one path, `jq` on the guardian's own contract, `awk`/`sed`/`sort`/`tr` on
 in-memory text, `mktemp`/`mv`/`rm` on state files) run without a supervisor: if the guardian is killed
-while one runs, that helper finishes its bounded input on its own. A descendant that leaves a probe's
-process group on purpose (`setsid`, `setpgid`) is outside this guarantee; none of the probes does that.
+while one runs, that helper finishes its bounded input on its own. The one-time v1 `free-samples`
+migration reads that file only when it is a single-link regular file of at most 1 MiB. Census globs
+(`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell, one directory
+level each, and start no process. A descendant that leaves a probe's process group on purpose
+(`setsid`, `setpgid`) is outside this guarantee; none of the probes does that.
 
 ## State (`DHG_STATE_DIR`, default `~/.local/state/disk-health-guardian`)
 

@@ -610,8 +610,10 @@ fi
 [ -z "$CONFIG_ERRORS" ] || log "CONFIG-INVALID${CONFIG_ERRORS} (invalid keys use defaults)"
 NOW=$(date +%s)
 sample_disk; sample_vm
-# warm start: migrate v1 free-samples ("epoch gb") once, swap unknown
-if [ ! -s "$SAMPLES_V2" ] && [ -s "$STATE_DIR/free-samples" ]; then
+# warm start: migrate v1 free-samples ("epoch gb") once, swap unknown. Only a single-link regular
+# file of at most 1 MiB is read (v1 keeps ~2000 short lines), so a FIFO or a huge file is skipped.
+if [ ! -s "$SAMPLES_V2" ] && regular_single "$STATE_DIR/free-samples" \
+   && [ "$(stat -f %z "$STATE_DIR/free-samples" 2>/dev/null || echo 0)" -le 1048576 ] && [ -s "$STATE_DIR/free-samples" ]; then
   awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { printf "%s %d -\n", $1, $2 * 1048576 }' "$STATE_DIR/free-samples" | put "$SAMPLES_V2" || true
 fi
 PREV_LINE="$(tail -n 1 "$SAMPLES_V2" 2>/dev/null || true)"
