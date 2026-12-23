@@ -70,6 +70,8 @@ def load_contacts(cfg: Path) -> dict:
         raise InputError("contacts.yaml: two contact ids differ only by case")
     if any(not isinstance(c.get("match") or [], list) for c in contacts.values()):
         raise InputError("contacts.yaml: 'match' must be a list")
+    if any(not isinstance(m, str) for c in contacts.values() for m in c.get("match") or []):
+        raise InputError("contacts.yaml: quote every 'match' value (a bare number loses zeros)")
     return contacts
 
 
@@ -148,7 +150,7 @@ def erase_from_shared(text: str, h: str) -> tuple[str, dict]:
             kept = head
             for b in blocks:
                 row = next((r for r in b if re.match(r"\s*\|\s*contacts\b", r)), "")
-                listed = _listed(_cells(row)[-1]) if row else None
+                listed = _listed((_cells(row) or [""])[-1])
                 if listed is None or h in listed:
                     n["blocks"] += 1
                     m = re.match(r"### source:\s*(.*?)\s*·\s*learned_at:\s*(\S+)", b[0])
@@ -211,7 +213,8 @@ def _without_contacts(text: str, ids: set[str]) -> str:
             out.append(ln)
     new = "\n".join(out) + "\n"
     data = _parse_contacts(text)
-    data["contacts"] = {k: v for k, v in data["contacts"].items() if k not in ids} or None
+    if data.get("contacts"):
+        data["contacts"] = {k: v for k, v in data["contacts"].items() if k not in ids} or None
     if len(set(seen)) != len(seen) or _parse_contacts(new) != data:
         raise InputError("contacts.yaml has a repeated key or a layout that is not supported")
     return new
@@ -257,74 +260,85 @@ def _norm(text: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
 
 
+def _plain(text: str) -> str:
+    """For labels: no accents, no case, any run of spaces or line breaks as one space."""
+    nfkd = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join("".join(c for c in nfkd if not unicodedata.combining(c)).split())
+
+
+def _any_of(words) -> re.Pattern:
+    # "_" is not part of a word here: "_Ana_" is emphasis.
+    alts = "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) or "(?!)"
+    return re.compile(rf"(?<![^\W_])(?:{alts})(?![^\W_])")
+
+
 class Names:
-    """Finds which contacts a text names. All contacts are matched together, longest name
-    first, so "c-1" is not found in "c-1-x" nor "Ana" in another contact's "Ana Paula"."""
+    """Finds which contacts a text names. Ids, hashes and handles are certain and are matched
+    together, longest first, so "c-1" is not found in "c-1-x". Labels are searched apart: they
+    may be common words, and one label may contain another contact's name."""
 
     def __init__(self, contacts: dict, hashes: dict[str, str]):
         self.owner = {h: {cid} for h, cid in hashes.items()}
+        for cid in contacts:
+            self.owner.setdefault(_norm(cid), set()).add(cid)
         self.records = set(self.owner)  # ids and hashes say whose record it is
-        self.labels: set[str] = set()
         for cid, contact in contacts.items():
-            self._add(cid, cid)
-            self.records.add(_norm(cid))
             for handle in _handles(contact):
-                self._add(handle, cid)
-        for cid, contact in contacts.items():
-            label = _norm(str(contact.get("label") or "").strip())
-            if label and "{" not in label:
-                if label not in self.owner:
-                    self.labels.add(label)
-                self._add(label, cid)
-        # "_" is not part of a word here: "_Ana_" is emphasis.
-        words = "|".join(re.escape(w) for w in sorted(self.owner, key=len, reverse=True))
-        self.pattern = re.compile(rf"(?<![^\W_])(?:{words or '(?!)'})(?![^\W_])")
-
-    def _add(self, word: str, cid: str) -> None:
-        self.owner.setdefault(_norm(word), set()).add(cid)
-
-    def _found(self, text: str) -> set[str]:
-        return set(self.pattern.findall(_norm(text)))
+                self.owner.setdefault(_norm(handle), set()).add(cid)
+        labels = {cid: _plain(str(c.get("label") or "")) for cid, c in contacts.items()}
+        self.labels = {cid: v for cid, v in labels.items() if v and "{" not in v}
+        self.certain = _any_of(self.owner)
+        self.by_ids: dict[frozenset, re.Pattern] = {}
 
     def record_owners(self, text: str) -> set[str]:
-        return {c for w in self._found(text) & self.records for c in self.owner[w]}
+        found = set(self.certain.findall(_norm(text))) & self.records
+        return {c for w in found for c in self.owner[w]}
+
+    def _label_pattern(self, ids: set[str]) -> re.Pattern:
+        key = frozenset(ids)
+        if key not in self.by_ids:
+            self.by_ids[key] = _any_of({v for cid, v in self.labels.items() if cid in ids})
+        return self.by_ids[key]
 
     def mentions(self, text: str, ids: set[str]) -> str:
         """'' when the text names none of `ids`, 'label' when only a label matched."""
-        found = {w for w in self._found(text) if self.owner[w] & ids}
-        return "" if not found else "label" if found <= self.labels else "sure"
+        if any(self.owner[w] & ids for w in set(self.certain.findall(_norm(text)))):
+            return "sure"
+        return "label" if self._label_pattern(ids).search(_plain(text)) else ""
 
     def mask(self, rel: str) -> str:
-        return HMAC_RE.sub("<contact>", self.pattern.sub("<contact>", _norm(rel)))
+        rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
+        labels = self._label_pattern(set(self.labels))
+        return "/".join(labels.sub("<contact>", _plain(x)) if labels.search(_plain(x)) else x
+                        for x in rel.split("/"))
 
 
 def _erase_edits(text: str, names: Names, target: str) -> tuple[str, int, int]:
-    """(new text, removed, unverifiable). A heading that names a contact owns what is below it,
-    down to the next heading of the same or a higher level."""
+    """(new text, removed, unverifiable). An item belongs to the contacts it names. One that
+    names nobody belongs to the headings above it, by heading level."""
     out, removed, unverifiable = [], 0, 0
     above: list[tuple[int, set[str]]] = []
     for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
         m = re.match(r"(#{1,6})\s", sec[0]) if sec else None
-        body = sec
+        level = len(m.group(1)) if m else 0
         if m:
-            above = [a for a in above if a[0] < len(m.group(1))]
-            above.append((len(m.group(1)), names.record_owners(sec[0])))
-            body = sec[1:]
+            above = [a for a in above if a[0] < level] + [(level, names.record_owners(sec[0]))]
         inherited = {c for _, owners in above for c in owners}
+        head, *items = _items(sec[1:] if m else sec)
         if inherited == {target}:
-            removed += 1
-            continue
-        out += sec[:1] if m else []
-        head, *items = _items(body)
-        out += head
-        unverifiable += bool("".join(head).strip()) and not inherited
+            removed += 1  # the heading and its loose text
+        else:
+            out += (sec[:1] if m else []) + head
+            # An introduction under the file's title is not an edit.
+            loose = level != 1 and "".join(head).strip()
+            unverifiable += bool(loose and (not inherited or target in inherited))
         for it in items:
-            owners = names.record_owners("\n".join(it)) or inherited
-            if owners == {target}:
+            own = names.record_owners("\n".join(it))
+            if (own or inherited) == {target}:
                 removed += 1
                 continue
-            unverifiable += not owners  # an entry with two owners is kept and reported
-            out += it
+            unverifiable += not own and (not inherited or target in inherited)
+            out += it  # an item that names two contacts is kept and shows up in `remaining`
     return "\n".join(out).rstrip("\n") + "\n", removed, unverifiable
 
 
@@ -348,33 +362,26 @@ def _replace_all(writes: dict[Path, str]) -> None:
 def _check_records(tree: Tree, profiles: Path, drafts: list[Path], owners: list, known: set[str]):
     """Refuse when a stored record cannot be tied to a contact: guessing would report success
     and leave that data behind. A rotated or wrong key, or the format before 0.3.0, ends here."""
-    stored = {o for o in owners if o is not None}
+    stored = set(owners)
     for p, text in tree.text.items():
         if profiles in p.parents:
             stored |= _hashes(text)
     for p in drafts:
         found = _hashes(p.name)
-        if not found and not p.stem.endswith("-unknown"):
+        if not found:
             raise InputError("an outbox file name has no contact hash; rename it "
-                             "'<ts>-<contact_hmac>.md' or '<ts>-unknown.md'")
+                             "'<ts>-<contact_hmac>.md' or delete it")
         stored |= found
     if stored - known:
         raise InputError("stored contact hashes do not match contacts.yaml under this key; "
                          "load the right key, or use 'all'")
 
 
-def _ledger_owners(rows: list[str]) -> list[str | None]:
-    out = []
-    for r in rows:
-        try:
-            rec = json.loads(r)
-            h, unknown = rec["contact_hmac"], rec.get("category") == "unknown-first-contact"
-        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
-            raise InputError("ledger.jsonl has a line without a readable contact_hmac") from None
-        if h is None and not unknown:
-            raise InputError("ledger.jsonl: contact_hmac is null for a known category")
-        out.append(None if h is None else str(h).lower())
-    return out
+def _ledger_owners(rows: list[str]) -> list[str]:
+    try:
+        return [json.loads(r)["contact_hmac"].lower() for r in rows]
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+        raise InputError("ledger.jsonl has a line without a readable contact_hmac") from None
 
 
 def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> tuple[int, dict]:

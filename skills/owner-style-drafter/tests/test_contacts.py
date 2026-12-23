@@ -352,8 +352,9 @@ class ContactsTests(unittest.TestCase):
             CONTACTS.replace("Ana Exemplo", "Max").replace("Beto Exemplo", "Max Paulo"),
             encoding="utf-8")
         (self.cfg / "config.yaml").write_text("modes:\n  max: draft\n", encoding="utf-8")
-        self.assertEqual(self.left(), (2, ["config.yaml"]))
-        self.assertEqual(self.left("c-0001", "--labels-reviewed"), (0, ["config.yaml"]))
+        both = ["config.yaml", "contacts.yaml"]              # "Max" is also in "Max Paulo"
+        self.assertEqual(self.left(), (2, both))
+        self.assertEqual(self.left("c-0001", "--labels-reviewed"), (0, both))
         text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
         self.assertNotIn("ana@example.com", text)
         self.assertIn("Max Paulo", text)
@@ -388,6 +389,9 @@ class ContactsTests(unittest.TestCase):
             f"- {self.a} sent:\n#promo segredo\n- c-0010 ok\n": (0, "segredo", "c-0010 ok"),
             "1. sem dono\n": (2, None, "sem dono"),
             "texto solto\n": (2, None, "texto solto"),
+            "# Edits\n\nCorrections and silent edits.\n": (0, None, "Corrections"),
+            f"## {self.a}\n\n- nunca A\n- {self.b} regra B\n": (0, "nunca A", "regra B"),
+            f"## {self.a}\n\n### igual ao c-0010\n\n- de quem\n": (2, None, "de quem"),
             f"- {self.b} never abs, same as c-0001\n": (2, None, "never abs"),
         }
         for text, (code, gone, stays) in cases.items():
@@ -413,7 +417,7 @@ class ContactsTests(unittest.TestCase):
             self.assertNotIn(gone, text)
 
     def test_other_contacts_keep_their_source_text(self):
-        beto = ('  c-0010:\n    match: [011987654321, beto@example.com]\n    jurisdiction: NO\n'
+        beto = ('  c-0010:\n    match: ["011987654321", beto@example.com]\n    jurisdiction: NO\n'
                 '    since: 007\n    label: "Beto \\ud83d\\ude00"\n')
         (self.cfg / "contacts.yaml").write_text(
             'contacts:\n  c-0001:\n    match: ["ana@example.com"]\n' + beto, encoding="utf-8")
@@ -436,15 +440,56 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.erase_ana()[0], 1)
         self.assertEqual(self.snapshot(), before)
 
-    def test_finder_cache_and_unknown_senders_do_not_block(self):
+    def test_finder_cache_does_not_block_and_is_removed(self):
         self.seed()
-        (self.state / "outbox/.DS_Store").write_bytes(b"\0\0Bud1" + self.a.encode("utf-16-be"))
-        (self.state / "outbox/2-unknown.md").write_text("oi", encoding="utf-8")
-        with open(self.state / "ledger.jsonl", "a", encoding="utf-8") as fh:
-            fh.write('{"contact_hmac": null, "category": "unknown-first-contact"}\n')
+        cache = self.state / "outbox/.DS_Store"
+        cache.write_bytes(b"\0\0Bud1" + self.a.encode("utf-16-be"))
         self.assertEqual(self.left(), (0, []))
-        self.assertFalse((self.state / "outbox/.DS_Store").exists())
-        self.assertTrue((self.state / "outbox/2-unknown.md").exists())
+        self.assertFalse(cache.exists())
+
+    def test_records_without_a_contact_are_refused_but_all_removes_them(self):
+        draft, ledger = self.state / "outbox/2-unknown.md", self.state / "ledger.jsonl"
+        draft.write_text("oi", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+        draft.unlink()
+        ledger.write_text('{"contact_hmac": null}\n', encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+        self.assertEqual(self.left("all"), (0, []))
+        self.assertFalse(ledger.exists())
+        draft.write_text("oi", encoding="utf-8")          # the address book is empty by now
+        self.assertEqual(self.left("all"), (0, []))
+        self.assertFalse(draft.exists())
+
+    # Third independent review, of 48adb40d.
+    def test_name_or_address_inside_another_label_is_reported(self):
+        book = self.cfg / "contacts.yaml"
+        for label, flags, code in (("Beto, marido da ana@example.com", ["--labels-reviewed"], 2),
+                                   ("Beto (marido da Ana Exemplo)", [], 2)):
+            with self.subTest(label=label):
+                book.write_text(CONTACTS.replace("Beto Exemplo", label), encoding="utf-8")
+                self.assertEqual(self.left("c-0001", *flags), (code, ["contacts.yaml"]))
+                self.assertIn("c-0001", book.read_text(encoding="utf-8"))
+
+    def test_reviewed_labels_never_cover_an_address_inside_the_label(self):
+        (self.cfg / "contacts.yaml").write_text(
+            CONTACTS.replace("Ana Exemplo", "Ana <ana@example.com>"), encoding="utf-8")
+        (self.cfg / "notes.txt").write_text("falar com Ana <ana@example.com>", encoding="utf-8")
+        self.assertEqual(self.left("c-0001", "--labels-reviewed"), (2, ["notes.txt"]))
+
+    def test_label_wrapped_or_without_accents_is_found(self):
+        (self.cfg / "contacts.yaml").write_text(
+            CONTACTS.replace("Ana Exemplo", "José Ánimo"), encoding="utf-8")
+        for text in ("- abs para José\n  Ánimo sempre\n", "- para jose animo: abs\n"):
+            with self.subTest(text=text):
+                (self.cfg / "profiles/global.md").write_text(text, encoding="utf-8")
+                self.assertEqual(self.left(), (2, ["profiles/global.md"]))
+
+    def test_truncated_contacts_row_is_not_trusted(self):
+        p = self.cfg / "profiles/global.md"
+        p.write_text("## Measured per source\n\n### source: gmail · learned_at: 2026-12-20\n"
+                     "| contacts\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertNotIn("### source", p.read_text(encoding="utf-8"))
 
     def test_comments_go_even_when_the_contact_opted_out(self):
         (self.state / "optout.jsonl").write_text(
@@ -456,6 +501,7 @@ class ContactsTests(unittest.TestCase):
 
     def test_malformed_contacts_are_refused_without_leaking(self):
         for body in ('  c-0001:\n    match: ana@example.com\n', "  c-0001:\n    match: 55119\n",
+                     "  c-0001:\n    match: [011987654321]\n",
                      '  c-a:\n    match: ["a@example.com"]\n  C-A:\n    match: ["b@example.com"]\n',
                      "  c-0001:\n    match:\n# x\n    bad ana@example.com\n"):
             with self.subTest(body=body):
