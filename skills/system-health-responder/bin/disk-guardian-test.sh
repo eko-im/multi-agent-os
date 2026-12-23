@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# disk-guardian-test.sh — unit + contract tests for collectors/disk-health-guardian.sh (v2).
+# Pure decision cores run through `--core`. The end-to-end contract runs the real script under
+# /bin/bash 3.2 with stub binaries on PATH (df diskutil sysctl tmutil ps lsof osascript lsappinfo
+# mdfind), a fake HOME and a temp state dir: no real probe, no notification, no write outside $TMP.
+# macOS only (BSD stat/date), like the sibling suites.
+set -uo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+G="${DG_GUARDIAN:-$DIR/../collectors/disk-health-guardian.sh}"
+COLLECTOR="$DIR/../collectors/system-health-guardian.sh"
+[ -f "$G" ] || { echo "FATAL: guardian not found: $G" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "FATAL: jq required" >&2; exit 2; }
+PASS=0; FAIL=0
+ck() { if [ "$2" = "$3" ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $1 -> got '$2' want '$3'"; fi; }
+core() { /bin/bash "$G" --core "$@" 2>/dev/null; }
+TMP="$(mktemp -d -t dg-test.XXXXXX)"; trap 'rm -rf "$TMP"' EXIT
+series() { # series STEPS START_GB DELTA_GB_PER_STEP [ALT_GB] -> "epoch avail_kb swap_mb", one per 10 min
+  awk -v n="$1" -v s="$2" -v d="$3" -v a="${4:-0}" 'BEGIN { for (i = 0; i < n; i++) {
+    g = s + i * d + ((i % 2) ? -a : a); printf "%d %d %d\n", 1700000000 + i * 600, g * 1048576, 9000 + i * 50 } }'; }
+fc() { core forecast 20 15 8 6 5 30 36; }
+shift_t() { awk -v d="$1" '{ $1 += d; print }'; }
+
+echo "-- df-parse (fails closed to unknown)"
+H='Filesystem 1024-blocks Used Available Capacity Mounted on'
+ck "valid df line" "$(printf '%s\n/dev/d 1000 400 600 40%% /x\n' "$H" | core df-parse)" "600 40 1000"
+ck "garbage -> unknown" "$(printf '%s\n/dev/d a b c d%% /x\n' "$H" | core df-parse)" "unknown"
+ck "empty -> unknown" "$(printf '' | core df-parse)" "unknown"
+ck "avail > total -> unknown" "$(printf '%s\n/dev/d 10 0 99 0%% /x\n' "$H" | core df-parse)" "unknown"
+
+echo "-- forecast (OLS after the last reclaim jump, explicit inconclusive)"
+J="$(series 8 40 -0.8333333 | fc)"
+ck "steady drain -> draining" "$(jq -r .state <<<"$J")" "draining"
+ck "eta to LOW ~3.8 h" "$(jq -r '.eta_h.low | floor' <<<"$J")" "3"
+ck "eta to zero ~6.8 h" "$(jq -r '.eta_h.zero | floor' <<<"$J")" "6"
+ck "confidence in (0,1]" "$(jq -r '.confidence > 0 and .confidence <= 1' <<<"$J")" "true"
+ck "swap co-predictor slope" "$(jq -r '.swap_slope_mb_per_h | floor' <<<"$J")" "300"
+ck "method + samples reported" "$(jq -r '"\(.method) \(.samples)"' <<<"$J")" "ols-post-reclaim 8"
+J="$({ series 4 30 -1; series 2 60 -1 | shift_t 2400; } | fc)"
+ck "short post-reclaim tail -> inconclusive" "$(jq -r '"\(.state) \(.reason)"' <<<"$J")" "inconclusive post-reclaim-tail-short"
+ck "inconclusive has no eta" "$(jq -r '.eta_h' <<<"$J")" "null"
+J="$({ series 4 30 -1; series 7 60 -1 | shift_t 2400; } | fc)"
+ck "reclaim jump is not read as recovery" "$(jq -r .state <<<"$J")" "draining"
+ck "slope uses the post-jump tail only" "$(jq -r .samples <<<"$J")" "7"
+ck "flat -> stable, eta null" "$(series 8 40 0 | fc | jq -r '"\(.state) \(.eta_h)"')" "stable null"
+ck "noisy -> inconclusive low-fit" "$(series 8 40 -0.1 2 | fc | jq -r '"\(.state) \(.reason)"')" "inconclusive low-fit"
+ck "too few samples -> inconclusive" "$(series 3 40 -1 | fc | jq -r .reason)" "insufficient-samples"
+ck "sampling gap > 1 h restarts the tail" "$({ series 6 40 -1; series 3 34 -1 | shift_t 7200; } | fc | jq -r .reason)" "post-reclaim-tail-short"
+
+echo "-- alert level (hysteresis; unknown is never healthy)"
+al() { core alert "$1" "$2" "$3" 20 15 8 2 "${4:-0}"; }
+ck "df failed -> unknown" "$(al healthy 0 99)" "unknown"
+ck "escalation is immediate" "$(al healthy 1 7)" "crit"
+ck "crit holds inside the band (9 < 8+2)" "$(al crit 1 9)" "crit"
+ck "crit leaves at 10 to low" "$(al crit 1 10)" "low"
+ck "low holds at 16 (< 15+2)" "$(al low 1 16)" "low"
+ck "low steps down at 17" "$(al low 1 17)" "early"
+ck "recovery to healthy above 22" "$(al crit 1 40)" "healthy"
+ck "predicted breach lifts healthy to early" "$(al healthy 1 40 1)" "early"
+
+echo "-- notification dedupe and rate limit"
+nt() { core notify "$@" 21600 "${P:-0}"; }   # level last_level last_epoch last_gb now avail_gb
+ck "first crit notifies" "$(nt crit healthy 0 - 1000 7 | cut -d' ' -f1)" "notify"
+ck "same crit is deduped" "$(nt crit crit 900 7 1000 6)" "quiet deduped"
+ck "crit worse by 2 GiB re-notifies" "$(nt crit crit 900 7 1000 5)" "notify worsened"
+ck "repeat after 6 h" "$(nt low low 0 12 30000 12)" "notify repeat"
+ck "near zero every 30 min" "$(nt crit crit 0 2 1900 2)" "notify near-zero"
+ck "early alone is quiet" "$(nt early healthy 0 - 1000 18)" "quiet below-notify-level"
+ck "early with predicted breach notifies" "$(P=1 nt early healthy 0 - 1000 18)" "notify escalated"
+ck "measurement failure notifies once" "$(nt unknown healthy 0 - 1000 0)" "notify measure-failed"
+ck "measurement failure then deduped" "$(nt unknown unknown 900 - 1000 0)" "quiet deduped"
+
+echo "-- classification (precedence and fail-closed)"
+cl() { core classify "$@"; }
+ck "model cache -> operator-decision" "$(cl auto huggingface 0 n/a)" "operator-decision"
+ck "model cache lm-studio -> operator-decision" "$(cl auto lm-studio 0 n/a)" "operator-decision"
+ck "live holder -> gated-live-holder" "$(cl auto uv 3 n/a)" "gated-live-holder"
+ck "running app by bundle id -> gated" "$(cl auto com.meta.endo 0 running)" "gated-live-holder"
+ck "installed, not running -> regenerable" "$(cl auto com.example.app 0 installed)" "regenerable"
+ck "bundle lookup failed -> operator-decision" "$(cl auto com.example.app 0 unknown)" "operator-decision"
+ck "sensitive app -> protected" "$(cl regenerable com.1password.x 0 absent)" "protected"
+ck "operator-decision beats live holder" "$(cl operator-decision tmp 4 n/a)" "operator-decision"
+ck "unknown spec class -> operator-decision" "$(cl weird x 0 n/a)" "operator-decision"
+
+echo "-- argument parsing terminates"
+/bin/bash "$G" --bogus >/dev/null 2>&1; ck "unknown option -> exit 2" "$?" "2"
+/bin/bash "$G" --core >/dev/null 2>&1; ck "--core without a name -> exit 2" "$?" "2"
+/bin/bash "$G" --core nope >/dev/null 2>&1; ck "unknown core -> exit 2" "$?" "2"
+ck "--version" "$(/bin/bash "$G" --version)" "2.0.0"
+
+echo "-- contract: real script, /bin/bash 3.2, stubbed probes on PATH, fake HOME"
+SB="$TMP/stubs"; H="$TMP/home"; S="$TMP/state"; NL="$TMP/notify.log"; mkdir -p "$SB" "$H" "$TMP/tmpdir"
+stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SB/$1"; chmod +x "$SB/$1"; }
+stub df 'if [ "${T_DF:-ok}" = ok ]; then printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/d 971350180 1 %s 90%% /x\n" "$T_AVAIL_KB"; else printf "Filesystem\n/dev/d garbage\n"; fi'
+stub diskutil 'printf "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>APFSContainerFree</key><integer>%s</integer><key>APFSContainerSize</key><integer>994662584320</integer></dict></plist>\n" "$((T_AVAIL_KB * 1024 + 1048576))"'
+stub sysctl 'case "$2" in vm.swapusage) echo "total = 10240.00M  used = 8740.44M  free = 1499.56M  (encrypted)";; *) echo 2;; esac'
+stub tmutil 'printf "Snapshots:\ncom.apple.os.update-A\ncom.apple.os.update-B\n"'
+stub osascript 'if [ "$1" = "-l" ]; then echo $((T_AVAIL_KB * 1024 + 2097152)); else echo "$*" >>"$T_NOTIFY"; fi'
+stub lsappinfo 'printf "  bundleID=\"com.example.running\"\n"'
+stub mdfind 'case "$1" in *com.example.installed*) echo /Applications/Example.app;; *com.example.broken*) exit 1;; esac'
+stub lsof 'printf "p4242\nn%s/.cache/uv/lockfile\n" "$HOME"'
+stub ps 'case "$*" in
+  "-Ao pid=,args=") printf "4242 /usr/local/bin/uv tool uvx demo-mcp --token=SECRETVALUE\n 777 git clone https://example.invalid/r %s/.codex/.tmp/marketplaces/.staging/marketplace-upgrade-1\n" "$HOME";;
+  "-Ao pid=,comm=") printf "4242 /usr/local/bin/uv\n 777 /usr/bin/git\n";;
+  "-Ao pid=,ppid=,comm=") printf "4242 1 /usr/local/bin/uv\n 777 1 /usr/bin/git\n";;
+  -p*) [ "$2" = 4242 ];;
+esac'
+mkdir -p "$H/.cache/uv" "$H/.cache/huggingface" "$H/.npm/_npx/abc" "$H/.codex/.tmp/marketplaces/.staging/marketplace-upgrade-1" \
+  "$H/Library/Caches/com.example.running" "$H/Library/Caches/com.example.installed" "$H/Library/Caches/com.example.broken"
+for d in .cache/uv .cache/huggingface .codex/.tmp/marketplaces/.staging/marketplace-upgrade-1 Library/Caches/com.example.running \
+  Library/Caches/com.example.installed Library/Caches/com.example.broken; do dd if=/dev/zero of="$H/$d/blob" bs=1024 count=64 2>/dev/null; done
+printf '{}' >"$H/.npm/_npx/abc/package.json"; touch -t 202001020304.05 "$H/.npm/_npx/abc/package.json"
+NPX_EPOCH="$(date -j -f '%Y%m%d%H%M.%S' 202001020304.05 +%s)"
+tree_sum() { find "$H" -type f -exec stat -f '%N %z %m' {} + | sort | shasum | cut -c1-40; }
+BEFORE="$(tree_sum)"
+run() { env -i PATH="$SB:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" HOME="$H" TMPDIR="$TMP/tmpdir" \
+  DHG_STATE_DIR="$S" T_NOTIFY="$NL" T_AVAIL_KB="${AV:-52428800}" T_DF="${DF:-ok}" ${EXTRA:-} /bin/bash "$G" "$@" >/dev/null 2>&1; }
+cj() { jq -r "$1" "$S/disk-health.json"; }
+ent() { jq -r --arg p "$1" ".census.entries[] | select(.path == \$p) | $2" "$S/disk-health.json"; }
+
+run --dry-run --census; ck "healthy dry-run exits 0" "$?" "0"
+ck "contract schema" "$(cj .schema)" "disk-health-guardian.v2"
+ck "script sha256 is the file sha" "$(cj .script_sha256)" "$(shasum -a 256 "$G" | awk '{print $1}')"
+ck "level healthy at 50 GiB" "$(cj .alert.level)" "healthy"
+ck "purgeable estimate from important-usage" "$(cj .disk.purgeable_est_bytes)" "2097152"
+ck "swap + pressure context" "$(cj '"\(.memory.swap_used_mb) \(.memory.pressure)"')" "8740 warn"
+ck "local snapshots counted" "$(cj .disk.local_snapshots)" "2"
+ck "exactly one free=<N>G line" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "1"
+BD="$(DISK_GUARDIAN_LOG="$S/guardian.log" bash "$COLLECTOR" --burndown 2>/dev/null)"
+ck "sibling compute_burndown parses the v2 log" "$(jq -r .reason <<<"$BD")" "insufficient-samples"
+ck "uv with live holder -> gated-live-holder" "$(ent '~/.cache/uv' .class)" "gated-live-holder"
+ck "holder recorded as pid:comm" "$(ent '~/.cache/uv' '.holders[0]')" "4242:uv"
+ck "lsof open count recorded" "$(ent '~/.cache/uv' .lsof_open)" "1"
+ck "model cache -> operator-decision" "$(ent '~/.cache/huggingface' .class)" "operator-decision"
+ck "_npx -> regenerable" "$(ent '~/.npm/_npx' .class)" "regenerable"
+ck "newest file mtime stored as epoch" "$(ent '~/.npm/_npx' .newest_file_mtime_epoch)" "$NPX_EPOCH"
+ck "running app by bundle id -> gated" "$(ent '~/Library/Caches/com.example.running' .class)" "gated-live-holder"
+ck "installed app cache -> regenerable" "$(ent '~/Library/Caches/com.example.installed' .class)" "regenerable"
+ck "failed bundle lookup -> operator-decision" "$(ent '~/Library/Caches/com.example.broken' .class)" "operator-decision"
+ck "staging clone loop detected" "$(cj '.offenders[] | select(.name == "codex-marketplace-staging") | "\(.matches) \(.live_producers)"')" "1 1"
+ck "every recommendation names who decides" "$(cj '[.recommendations[] | select((.who_decides // "") == "")] | length')" "0"
+ck "no argv or secret in contract/log" "$(cat "$S/disk-health.json" "$S/guardian.log" | grep -cE 'SECRETVALUE|demo-mcp|example[.]invalid')" "0"
+ck "dry-run: no notification" "$([ -s "$NL" ] && echo sent || echo none)" "none"
+ck "dry-run: no seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*' | wc -l | tr -d ' ')" "0"
+ck "fake HOME unchanged (nothing deleted or written)" "$(tree_sum)" "$BEFORE"
+
+echo "-- contract: fail-closed measurement, config validation, lock"
+NFREE="$(grep -c 'free=[0-9]*G' "$S/guardian.log")"
+DF=bad run --dry-run; ck "unparsable df -> exit 0" "$?" "0"
+ck "unparsable df -> level unknown (never healthy)" "$(cj .alert.level)" "unknown"
+ck "unparsable df -> avail null" "$(cj .disk.avail_gb)" "null"
+ck "unparsable df -> no free= sample logged" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "$NFREE"
+EXTRA="DHG_CRIT_FREE_GB=30" run --dry-run
+ck "CRIT>=LOW rejected" "$(cj '.config_errors | map(select(startswith("order:"))) | length')" "1"
+ck "invalid order falls back to defaults" "$(cj .config.crit_free_gb)" "8"
+EXTRA="DHG_LOW_FREE_GB=abc" run --dry-run
+ck "non-numeric rejected" "$(cj '.config_errors | index("non-numeric:LOW_FREE_GB") != null')" "true"
+mkdir -p "$S/.guardian.lock"; echo 4242 >"$S/.guardian.lock/pid"; NL0="$(wc -l <"$S/guardian.log")"
+run --dry-run; ck "live lock -> run skipped" "$(tail -n 1 "$S/guardian.log" | grep -c 'SKIP another run holds the lock')" "1"
+ck "live lock -> nothing else logged" "$(( $(wc -l <"$S/guardian.log") - NL0 ))" "1"
+echo 999 >"$S/.guardian.lock/pid"; touch -t 202001010000 "$S/.guardian.lock"
+run --dry-run; ck "stale lock is stolen" "$(grep -c 'LOCK-STOLEN' "$S/guardian.log")" "1"
+ck "lock released after run" "$([ -e "$S/.guardian.lock" ] && echo held || echo free)" "free"
+
+echo "-- contract: live notifications, seed dedupe and clearing (non-dry-run, stubbed osascript)"
+AV=7340032 run; ck "crit live run exits 0" "$?" "0"
+ck "crit -> one notification" "$(wc -l <"$NL" | tr -d ' ')" "1"
+ck "crit -> one seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*.md' | wc -l | tr -d ' ')" "1"
+ck "seed carries no argv" "$(cat "$S"/NEEDS-AGENT-*.md | grep -cE 'SECRETVALUE|demo-mcp')" "0"
+AV=7340032 run
+ck "same crit -> deduped, no 2nd notification" "$(wc -l <"$NL" | tr -d ' ')" "1"
+ck "same crit -> no 2nd seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*.md' | wc -l | tr -d ' ')" "1"
+AV=52428800 run; AV=52428800 run
+ck "2 healthy runs -> seed moved to consumed/" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*.md' | wc -l | tr -d ' ') $(find "$S/consumed" -name 'NEEDS-AGENT-*.md' | wc -l | tr -d ' ')" "0 1"
+ck "fake HOME still unchanged after live runs" "$(tree_sum)" "$BEFORE"
+
+echo
+echo "disk-guardian-test: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
