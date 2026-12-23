@@ -230,9 +230,9 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                     cited, mention = _cited("\n".join(it[:end]))
                     not_a_rule(it[end:])
                     erased = edit_ids - kept_ids
-                    every = {i for r in _REF.findall("\n".join(it[:end]))
-                             for i in re.findall(r"\d+", r)}
-                    if cited & erased and not every <= erased | cited:
+                    hits = [bool(erased & set(re.findall(r"\d+", r)))
+                            for r in _REF.findall("\n".join(it[:end]))]
+                    if any(hits) and not all(hits):
                         unverifiable += 1  # grouped rules of several edits: the owner splits them
                         kept_rules += it
                         continue
@@ -382,7 +382,9 @@ class Names:
 
     def mask(self, rel: str) -> str:
         rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
-        rel = re.sub(r"[^\s/<>]+@[^\s/<>]+|\+?\d{10,}", "<unknown>", rel)  # not in contacts.yaml
+        rel = re.sub(r"[^\s/<>]+@[^\s/<>]+", "<unknown>", rel)  # not in contacts.yaml
+        if not rel.startswith("outbox/"):  # there a long number is the draft's timestamp
+            rel = re.sub(r"\+?\(?\d(?:[ ().-]*\d){9,}", "<unknown>", rel)
         parts = [(x, _plain(x)) for x in rel.split("/")]
         return "/".join(self.in_paths.sub("<contact>", y) if self.in_paths.search(y) else x
                         for x, y in parts)
@@ -531,7 +533,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
                 new, counts, unknown, mentions = erase_from_shared(text, h, edit_ids, kept_ids, own)
             else:  # not a documented profile: read it, never edit it
                 ids_there, mentions = _cited(text)
-                new, counts, unknown = text, {}, 0
+                cites = {i for r in _REF.findall(text) for i in re.findall(r"\d+", r)}
+                new, counts, unknown = text, {}, int(bool(cites & edit_ids))
                 mentions = mentions or bool(ids_there)
             if own:  # ids are not private; any other name may be a handle
                 known = len(rel.parts) == 2 and p.suffix == ".md" and p.stem in contacts

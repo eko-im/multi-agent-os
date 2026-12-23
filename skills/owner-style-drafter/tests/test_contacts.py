@@ -555,16 +555,6 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("extra", text)
 
-    def test_quoted_reference_does_not_delete_another_contacts_rule(self):
-        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
-        rule = "- nao escrever '(ledger: 1)' (ledger: 2)"
-        rc, out, text = self.rules_case(edits, rule)
-        self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
-        self.assertIn(rule, text)
-        rc, _, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
-        self.assertEqual(rc, 0)
-        self.assertIn(rule, text)
-
     def test_rule_in_any_other_section_is_reported(self):
         edits = f"- 1 {self.a} a\n"
         other = self.cfg / "profiles/contacts/c-0010.md"
@@ -594,19 +584,39 @@ class ContactsTests(unittest.TestCase):
                 body = "## Regras\n\n- x (ledger: 1)\n"
                 f.write_text(body, encoding="utf-8")
                 rc, out, _ = self.rules_case(edits, "- ok")
-                self.assertEqual((rc, out["rules_to_review_in"]), (2, [shown]))
+                # A .md directly in a profile folder is handled as a profile; the rest is only read.
+                edited = name.count("/") == 1 and name.endswith(".md")
+                field = "rules_to_review_in" if edited else "rules_to_fix_in"
+                self.assertEqual((rc, out[field]), (2, [shown]))
                 self.assertEqual(f.read_text(encoding="utf-8"), body)
                 f.unlink()
 
     def test_item_that_groups_rules_of_two_contacts_is_kept(self):
         edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
         for rule in ("- Saudacao\n  - com oi\n  - sem emoji (ledger: 2)\n  - nunca x (ledger: 1)",
-                     "- curto (ledger: 2), nao escrever '(ledger: 1)'"):
+                     "- curto (ledger: 2), nao escrever '(ledger: 1)'",
+                     "- nao escrever '(ledger: 1)' (ledger: 2)",
+                     "- Saudacao\n  - nunca x (ledger: 1)\n  - sem emoji (ledger: 2)",
+                     "- Saudacao\n  - sem emoji (ledger: 2)\n  - curto (ledger: 1, 2)",
+                     "- curto (ledger: 1, 2); sem emoji (ledger: 2)"):
             for flags in ((), ("--rules-reviewed",)):
                 with self.subTest(rule=rule, flags=flags):
                     rc, out, text = self.rules_case(edits, rule, flags=flags)
                     self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
                     self.assertIn(rule, text)
+
+    def test_joint_or_repeated_references_to_the_erased_edit_go(self):
+        for rule in ("- regra (ledger: 1, 2)", "- regra\n  - a (ledger: 1)\n  - b (ledger: 1, 2)"):
+            with self.subTest(rule=rule):
+                rc, _, text = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", rule)
+                self.assertEqual(rc, 0)
+                self.assertNotIn("regra", text)
+
+    def test_no_flag_accepts_an_erased_edit_cited_in_an_undocumented_file(self):
+        bak = self.cfg / "profiles/global.md.bak"
+        bak.write_text("## Rules\n\n- x (ledger: 1)\n", encoding="utf-8")
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- ok", flags=["--rules-reviewed"])
+        self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md.bak"]))
 
     def test_literal_reference_in_an_exemplar_can_be_reviewed(self):
         ex = f"1. texto (ledger: 1) (source: g; contact: {self.b})"
@@ -681,10 +691,13 @@ class ContactsTests(unittest.TestCase):
         for label, name, shown in (("Beto_Exemplo", "Beto_Exemplo.md", "<contact>.md"),
                                    ("Beto_Exemplo", "Beto Exemplo.md", "<contact>.md"),
                                    ("Close", "close_friends.md", "<contact>_friends.md"),
-                                   ("_", "a_b.md", "a_b.md")):
+                                   ("_", "a_b.md", "a_b.md"),
+                                   ("Beto", "+55 11 90000-0000.md", "<unknown>.md"),
+                                   ("Beto", "11-90000-0000.md", "<unknown>.md")):
             with self.subTest(label=label, name=name):
                 names = Names({"c-0001": {"label": label}}, {})
                 self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
+        self.assertEqual(names.mask("outbox/20261222101112-x.md"), "outbox/20261222101112-x.md")
 
     def test_only_a_real_line_id_removes_a_rule(self):
         # "4" is text of her edit, and it is the id of an edit of his.
