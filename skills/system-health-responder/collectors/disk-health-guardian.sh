@@ -65,13 +65,13 @@ LOWPRIO=()   # background QoS throttles I/O as well as CPU; nice is the fallback
 if [ -x /usr/sbin/taskpolicy ]; then LOWPRIO=(/usr/sbin/taskpolicy -b); elif [ -x /usr/bin/nice ]; then LOWPRIO=(/usr/bin/nice -n 19); fi
 
 # ── config: defaults < config file (key=value, never sourced) < DHG_<KEY> env ────
-NUM_KEYS="EARLY_FREE_GB LOW_FREE_GB CRIT_FREE_GB BURN_DROP_GB BURN_TTZ_MIN HYSTERESIS_GB FORECAST_MIN_SAMPLES FORECAST_WINDOW RECLAIM_JUMP_GB R2_MIN_PCT CENSUS_EVERY CENSUS_BUDGET_S CENSUS_PATH_TIMEOUT_S ANOMALY_MB_PER_H NOTIFY_REPEAT_S SEED_TTL_H LOCK_STALE_S LOG_MAX_BYTES"
+NUM_KEYS="PRED_ALERT_H PRED_MIN_CONF_PCT EARLY_FREE_GB LOW_FREE_GB CRIT_FREE_GB BURN_DROP_GB BURN_TTZ_MIN HYSTERESIS_GB FORECAST_MIN_SAMPLES FORECAST_WINDOW RECLAIM_JUMP_GB R2_MIN_PCT CENSUS_EVERY CENSUS_BUDGET_S CENSUS_PATH_TIMEOUT_S ANOMALY_MB_PER_H NOTIFY_REPEAT_S SEED_TTL_H LOCK_STALE_S LOG_MAX_BYTES"
 DEF_EARLY_FREE_GB=20 DEF_LOW_FREE_GB=15 DEF_CRIT_FREE_GB=8 DEF_BURN_DROP_GB=3 DEF_BURN_TTZ_MIN=30
 DEF_HYSTERESIS_GB=2 DEF_FORECAST_MIN_SAMPLES=6 DEF_FORECAST_WINDOW=36 DEF_RECLAIM_JUMP_GB=5 DEF_R2_MIN_PCT=30
 DEF_CENSUS_EVERY=3 DEF_CENSUS_BUDGET_S=50 DEF_CENSUS_PATH_TIMEOUT_S=15 DEF_ANOMALY_MB_PER_H=1024
-DEF_NOTIFY_REPEAT_S=21600 DEF_SEED_TTL_H=24 DEF_LOCK_STALE_S=900 DEF_LOG_MAX_BYTES=4194304
-CFG_PATHS=(); CFG_OFFENDERS=(); CONFIG_ERRORS=""
-load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB|ARGS_ERE|NOTE"
+DEF_PRED_ALERT_H=3 DEF_PRED_MIN_CONF_PCT=50 DEF_NOTIFY_REPEAT_S=21600 DEF_SEED_TTL_H=24 DEF_LOCK_STALE_S=900 DEF_LOG_MAX_BYTES=4194304
+CFG_PATHS=(); CFG_OFFENDERS=(); CFG_EXCLUDES=(); CONFIG_ERRORS=""
+load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB|ARGS_ERE|NOTE" · "exclude GLOB"
   local line k v
   [ -f "$CONFIG_FILE" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -79,6 +79,7 @@ load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB
       ''|'#'*) continue ;;
       'path '*) CFG_PATHS+=("${line#path }"); continue ;;
       'offender '*) CFG_OFFENDERS+=("${line#offender }"); continue ;;
+      'exclude '*) CFG_EXCLUDES+=("${line#exclude }"); continue ;;
       *=*) ;;
       *) CONFIG_ERRORS="$CONFIG_ERRORS bad-line"; continue ;;
     esac
@@ -103,6 +104,8 @@ resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors 
   { [ "$CENSUS_BUDGET_S" -le 60 ] && [ "$CENSUS_PATH_TIMEOUT_S" -ge 1 ] && [ "$CENSUS_PATH_TIMEOUT_S" -le "$CENSUS_BUDGET_S" ]; } \
     || CONFIG_ERRORS="$CONFIG_ERRORS bound:1<=PATH_TIMEOUT<=BUDGET<=60"
   [ "$R2_MIN_PCT" -le 100 ] || CONFIG_ERRORS="$CONFIG_ERRORS bound:R2_MIN_PCT<=100"
+  [ "$PRED_MIN_CONF_PCT" -le 100 ] || CONFIG_ERRORS="$CONFIG_ERRORS bound:PRED_MIN_CONF_PCT<=100"
+  case "$CONFIG_ERRORS" in *order:CRIT*) EARLY_FREE_GB=$DEF_EARLY_FREE_GB LOW_FREE_GB=$DEF_LOW_FREE_GB CRIT_FREE_GB=$DEF_CRIT_FREE_GB ;; esac
   return 0
 }
 
@@ -194,4 +197,136 @@ core_forecast() {  # args: early low crit min_samples reclaim_jump_gb r2_min_pct
     share = "null"; if (sw != "null" && sw > 0) { share = (sw / 1024) / drain * 100; if (share > 100) share = 100; share = sprintf("%.0f", share) }
     printf "%s,\"state\":\"draining\",\"confidence\":%.2f%s,\"eta_h\":{\"early\":%.2f,\"low\":%.2f,\"crit\":%.2f,\"zero\":%.2f},\"swap_share_pct\":%s}", head, r2 * sf, body, eta(E), eta(L), eta(C), eta(0), share
   }'
+}
+
+# ── census: producer paths, liveness evidence, safety class ─────────────────────
+# spec "CLASS|GLOB|HINT" (CLASS auto = classify per entry). Measured, never acted on.
+_T="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo /tmp)}"; _T="${_T%/}"
+DEFAULT_PATHS=(
+  "auto|$HOME/.cache/*|cache"
+  "auto|$HOME/Library/Caches/*|app-cache"
+  "regenerable|$HOME/.npm/_npx|npx"
+  "regenerable|$HOME/.npm/_cacache|npm"
+  "operator-decision|$HOME/.codex/.tmp|codex"
+  "operator-decision|$_T|tmpdir"
+  "regenerable|$HOME/Library/Developer/Xcode/DerivedData|xcode"
+  "operator-decision|$HOME/Library/Group Containers/*.dev.orbstack/data/data.img*|orbstack"
+  "protected|$HOME/.omp/wt|omp-worktrees"
+)
+# spec "NAME|GLOB|ARGS_ERE|NOTE": known producer patterns (counted, sized, live-producer count)
+DEFAULT_OFFENDERS=(
+  "codex-marketplace-staging|$HOME/.codex/.tmp/marketplaces/.staging/marketplace-*|git.*clone.*marketplaces/[.]staging|Codex marketplace upgrade clone loop re-clones into .staging"
+  "codex-marketplace-backup|$HOME/.codex/.tmp/marketplaces/marketplace-backup-*||Codex marketplace backup dirs accumulate"
+)
+# pure core. precedence: protected > operator-decision > gated-live-holder > regenerable;
+# an app whose bundle-ID lookup failed (unknown) or an unknown spec class fails closed to operator-decision.
+core_classify() {  # $1=spec-class $2=name $3=holders $4=app_state(running|installed|absent|unknown|n/a)
+  local n h="${3:-0}"; n="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+  case "$h" in ''|*[!0-9]*) h=0 ;; esac
+  case "$n" in *1password*|*openclaw*|*omniroute*|*keychain*|*gnupg*|*op-service*) echo protected; return 0 ;; esac
+  case "$1" in protected) echo protected; return 0 ;; operator-decision) echo operator-decision; return 0 ;; esac
+  case "$n" in lm-studio|whisper|qmd|huggingface|codex-runtimes|claude*) echo operator-decision; return 0 ;; esac
+  if [ "$h" -gt 0 ] || [ "$4" = running ]; then echo gated-live-holder; return 0; fi
+  case "$1:$4" in auto:unknown) echo operator-decision ;; auto:*|regenerable:*) echo regenerable ;; *) echo operator-decision ;; esac
+}
+PS_ARGS=""; PS_COMM=""; APPS_RUNNING=""   # per-census snapshots, memory only (argv never written)
+holders() {  # $1=path $2=extra ERE → "count|pid:comm,..." (comm = executable basename, never argv)
+  local pids p out="" n=0 c
+  pids="$(printf '%s\n' "$PS_ARGS" | awk -v pre="$1" -v re="$2" -v me="$$" '$1 != me { a = $0; sub(/^ *[0-9]+ /, "", a)
+           if (index(a, pre) || (re != "" && a ~ re)) print $1 }')"
+  for p in $pids; do
+    n=$((n + 1)); [ "$n" -le 3 ] || continue
+    c="$(printf '%s\n' "$PS_COMM" | awk -v p="$p" '$1 == p { sub(/^ *[0-9]+ /, ""); k = split($0, x, "/"); print x[k]; exit }')"
+    out="${out:+$out,}$p:${c:-?}"
+  done
+  printf '%s|%s' "$n" "$out"
+}
+app_state() {  # $1=cache dir name → running|installed|absent|unknown|n/a, by bundle ID only
+  local id="$1" hits rc
+  printf '%s' "$id" | grep -Eq '^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$' || { echo n/a; return 0; }
+  printf '%s\n' "$APPS_RUNNING" | grep -Fxiq -- "$id" && { echo running; return 0; }
+  hits="$(bounded 5 mdfind "kMDItemCFBundleIdentifier == '$id'" 2>/dev/null)" && rc=0 || rc=$?
+  [ "$rc" -eq 0 ] || { echo unknown; return 0; }
+  if [ -n "$hits" ]; then echo installed; else echo absent; fi
+}
+measure() {  # $1=path [$2=timeout] → "kb newest_mtime files rc"; allocated = st_blocks; rc 124/142 = partial
+  local rc=0
+  if bounded "${2:-$CENSUS_PATH_TIMEOUT_S}" ${LOWPRIO[@]+"${LOWPRIO[@]}"} find "$1" -xdev -type f -exec stat -f '%m %b' {} + 2>/dev/null \
+    | awk '{ b += $2; if ($1 > m) m = $1; n++ } END { printf "%d %d %d", b / 2, m, n }'; then rc=0; else rc=$?; fi
+  printf ' %s' "$rc"
+}
+lsof_count() {  # $1=path → open files under it (from the census lsof snapshot) or "" when unknown
+  [ -s "$STATE_DIR/.lsof.tmp" ] || { printf ''; return 0; }
+  awk -v pre="$1/" -v f="$1" 'substr($0,1,1) == "n" { p = substr($0, 2); if (p == f || index(p, pre) == 1) c++ } END { print c + 0 }' "$STATE_DIR/.lsof.tmp"
+}
+holder_re() { case "$1" in uv) echo '(^|/)uvx?( |$)' ;; _npx|_cacache) echo '(^|/)(npx|npm)( |$)' ;; *) echo '' ;; esac; }
+excluded() { local x; for x in ${CFG_EXCLUDES[@]+"${CFG_EXCLUDES[@]}"}; do case "$1" in $x) return 0 ;; esac; done; return 1; }
+census_expand() {  # → E_P E_C E_H, deterministic glob order; paths with a tab are skipped
+  local spec cls rest glob hint p IFS
+  E_P=(); E_C=(); E_H=()
+  for spec in "${DEFAULT_PATHS[@]}" ${CFG_PATHS[@]+"${CFG_PATHS[@]}"}; do
+    cls="${spec%%|*}"; rest="${spec#*|}"; glob="${rest%%|*}"; hint="${rest#*|}"
+    IFS=$'\n'
+    for p in $glob; do
+      [ -e "$p" ] || continue
+      case "$p" in *$'\t'*) continue ;; esac
+      excluded "$p" && continue
+      E_P+=("$p"); E_C+=("$cls"); E_H+=("$hint")
+    done
+    unset IFS
+  done
+}
+census_offenders() {  # known producer patterns: match count, allocated KB, live producer processes
+  local spec name rest glob re note p cnt kb live rem IFS
+  local -a hits
+  : >"$OFFENDER_TSV.tmp"
+  for spec in "${DEFAULT_OFFENDERS[@]}" ${CFG_OFFENDERS[@]+"${CFG_OFFENDERS[@]}"}; do
+    name="${spec%%|*}"; rest="${spec#*|}"; glob="${rest%%|*}"; rest="${rest#*|}"; re="${rest%%|*}"; note="${rest#*|}"
+    hits=(); IFS=$'\n'; for p in $glob; do [ -e "$p" ] && hits+=("$p"); done; unset IFS
+    cnt=${#hits[@]}; kb=0; live=0
+    rem=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); [ "$rem" -le 10 ] || rem=10
+    if [ "$cnt" -gt 0 ] && [ "$rem" -ge 1 ]; then
+      kb="$(bounded "$rem" ${LOWPRIO[@]+"${LOWPRIO[@]}"} find "${hits[@]}" -xdev -type f -exec stat -f '%b' {} + 2>/dev/null | awk '{ b += $1 } END { printf "%d", b / 2 }' || true)"
+    fi
+    [ -z "$re" ] || live="$(printf '%s\n' "$PS_ARGS" | awk -v re="$re" '{ a = $0; sub(/^ *[0-9]+ /, "", a); if (a ~ re) c++ } END { print c + 0 }')"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$cnt" "${kb:-0}" "$live" "$note" >>"$OFFENDER_TSV.tmp"
+  done
+  mv -f "$OFFENDER_TSV.tmp" "$OFFENDER_TSV"
+}
+run_census() {  # round-robin, budget-bounded; unmeasured entries keep their previous row
+  local n i j cur rem pt p m kb nm files rc dm hold hn hl lo app cls pa gk gr done_n=0 now base
+  CENSUS_T0=$SECONDS; now=$(date +%s); census_expand; n=${#E_P[@]}; [ -f "$CENSUS_TSV" ] || : >"$CENSUS_TSV"
+  PS_ARGS="$(ps -Ao pid=,args= 2>/dev/null || true)"; PS_COMM="$(ps -Ao pid=,comm= 2>/dev/null || true)"
+  APPS_RUNNING="$(bounded 5 lsappinfo list 2>/dev/null | sed -n 's/.*bundleID="\([^"]*\)".*/\1/p' || true)"
+  { bounded 10 lsof -nP -w -F n -u "$(id -u)" 2>/dev/null || true; } | awk -v h="$HOME/" -v t="$_T/" \
+    'substr($0,1,1) == "n" && (index($0, "n" h) == 1 || index($0, "n" t) == 1)' >"$STATE_DIR/.lsof.tmp" 2>/dev/null || true
+  census_offenders
+  cur="$(cat "$STATE_DIR/.census-cursor" 2>/dev/null || echo 0)"; case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
+  [ "$n" -gt 0 ] && cur=$(( cur % n ))
+  : >"$STATE_DIR/.census-new.tmp"
+  for (( i = 0; i < n; i++ )); do
+    rem=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); [ "$rem" -ge 2 ] || break
+    j=$(( (cur + i) % n )); p="${E_P[$j]}"; base="$(basename "$p")"
+    pt=$CENSUS_PATH_TIMEOUT_S; [ "$pt" -le "$rem" ] || pt=$rem
+    m="$(measure "$p" "$pt")"; read -r kb nm files rc <<<"$m"
+    dm="$(stat -f %m "$p" 2>/dev/null || echo 0)"
+    hold="$(holders "$p" "$(holder_re "$base")")"; hn="${hold%%|*}"; hl="${hold#*|}"
+    lo="$(lsof_count "$p")"; app="$(app_state "$base")"
+    cls="$(core_classify "${E_C[$j]}" "$base" "$(( hn + ${lo:-0} ))" "$app")"
+    pa=0; ! is_timeout "${rc:-0}" || pa=1
+    gk=-; gr=-
+    read -r gk gr <<<"$(awk -F'\t' -v p="$p" -v kb="$kb" -v now="$now" -v pa="$pa" '$1 == p && $9 == "0" && pa == "0" && $8 + 0 < now + 0 {
+        d = kb - $4; printf "%d %.1f", d, (d / 1024) / ((now - $8) / 3600); f = 1; exit } END { if (!f) print "- -" }' "$CENSUS_TSV" 2>/dev/null || echo '- -')"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$cls" "${E_H[$j]}" "${kb:-0}" "${files:-0}" \
+      "${nm:-0}" "$dm" "$now" "$pa" "$hn" "${hl:--}" "${lo:--}" "$app" "${gk:--}" "${gr:--}" >>"$STATE_DIR/.census-new.tmp"
+    done_n=$(( done_n + 1 ))
+  done
+  [ "$n" -gt 0 ] && printf '%s\n' $(( (cur + done_n) % n )) >"$STATE_DIR/.census-cursor"
+  { [ "$n" -gt 0 ] && printf '%s\n' "${E_P[@]}"; } >"$STATE_DIR/.census-order.tmp" || true
+  awk -F'\t' 'FILENAME == ARGV[1] { nw[$1] = $0; next } FILENAME == ARGV[2] { od[$1] = $0; next }
+              { if ($0 in nw) print nw[$0]; else if ($0 in od) print od[$0] }' \
+    "$STATE_DIR/.census-new.tmp" "$CENSUS_TSV" "$STATE_DIR/.census-order.tmp" >"$CENSUS_TSV.tmp" 2>/dev/null || true
+  mv -f "$CENSUS_TSV.tmp" "$CENSUS_TSV"
+  rm -f "$STATE_DIR/.census-new.tmp" "$STATE_DIR/.census-order.tmp" "$STATE_DIR/.lsof.tmp"
+  CENSUS_MEASURED=$done_n; CENSUS_TOTAL=$n; CENSUS_DURATION_S=$(( SECONDS - CENSUS_T0 ))
 }
