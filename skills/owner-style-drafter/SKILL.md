@@ -180,7 +180,8 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
    partners whenever terms, prices or payments come up, in every mode). Use
    `conditional_text_keys` (`when_asked`) **only** when the contact asks whether they are
    talking to the owner or an AI; then answer with that text, truthfully, in any mode.
-9. Save to `$STATE/outbox/<ts>-<hmac>.md` with state `draft`. Sending is the owner's act, or
+9. Save to `$STATE/outbox/<ts>-<hmac>.md` with state `draft` (unknown sender:
+   `<ts>-unknown.md`, and `contact_hmac: null` in the ledger). Sending is the owner's act, or
    the transport skill's act in `assisted_send`/`autonomous` after the policy allowed it.
    Append one metadata line to `$STATE/ledger.jsonl` per state change
    (`draft → approved → sent | rejected`).
@@ -226,7 +227,9 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
 Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
 with `--apply`. Exit 0 = applied and re-read, nothing left. Exit 2 = files in `remaining`
 still mention the contact (for example a free-text rule), or edit entries name no contact:
-fix them with the owner and run it again; the `contacts.yaml` entry stays until then. Exit 1 =
+fix them with the owner and run it again; the `contacts.yaml` entry stays until then. Files in
+`label_only` contain just the contact's label, which may be a common word: the owner reads
+them, fixes the real mentions, then repeats with `--labels-reviewed`. Exit 1 =
 refused, nothing was changed (bad file, symbolic link, or stored hashes that this key does not
 explain). Exit 3 = failed part way: run the same command again. Never replace it with hand edits.
 
@@ -239,7 +242,7 @@ global profiles it also removes every
 exemplar and every per-channel Measured block whose provenance names that contact (HMAC), and
 any Measured block without a contact list, deletes the Provenance rows of those blocks, then
 marks the pooled fields built from them `stale: relearn`; drafts never use a stale field. It
-does not reach backups, session transcripts or the messages in the mail account itself: say so
+does not reach backups outside `$CFG` and `$STATE`, session transcripts or the messages in the mail account itself: say so
 to the owner.
 
 ## Channels and transport

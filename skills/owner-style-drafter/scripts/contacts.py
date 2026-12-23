@@ -7,10 +7,12 @@ one value. The key comes only from OWNER_STYLE_DRAFTER_HMAC_KEY.
 
   hmac    --contact-id ID   print the contact_hmac of a known contact
   resolve                   stdin: every To/Cc/Bcc handle of ONE message, one per line
-  erase   --contact-id ID|all [--apply]   plan by default; --apply changes files
+  erase   --contact-id ID|all [--apply] [--labels-reviewed]
+                            plan by default; --apply changes files; --labels-reviewed says the
+                            owner checked the files where only a label (a common word) matched
 
-Exit codes: 0 = done, nothing left; 2 = resolve: not attributable, erase: `remaining` or
-`unverifiable_edit_entries` need the owner; 1 = refused, nothing was changed; 3 = failed part
+Exit codes: 0 = done, nothing left; 2 = resolve: not attributable, erase: `remaining`,
+`label_only` or `unverifiable_edit_entries` need the owner; 1 = refused, nothing was changed; 3 = failed part
 way, run the same command again. Output never contains a handle, a label or message text.
 """
 from __future__ import annotations
@@ -23,11 +25,12 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from disclosure_policy import (  # noqa: E402
-    InputError, _read_text, load_optout, parse_yaml_subset,
+    InputError, _read_text, _strip_comment, load_optout, parse_yaml_subset,
 )
 
 KEY_ENV = "OWNER_STYLE_DRAFTER_HMAC_KEY"
@@ -111,6 +114,20 @@ def _chunks(lines: list[str], start: re.Pattern) -> list[list[str]]:
     return out
 
 
+def _items(lines: list[str]) -> list[list[str]]:
+    """Split into list items; the first chunk is whatever precedes them. As in Markdown, a
+    marker indented up to the item's text is nested, and one to its left is a sibling."""
+    out: list[list[str]] = [[]]
+    text_at = 4
+    for ln in lines:
+        m = re.match(r"( *)(?:\d+[.)]|[-*+])\s+", ln)
+        if m and len(m.group(1)) < text_at:
+            out.append([])
+            text_at = m.end()
+        out[-1].append(ln)
+    return out
+
+
 def _is_data_row(section: list[str], i: int) -> bool:
     rows = [k for k, ln in enumerate(section) if ln.lstrip().startswith("|")]
     return i in rows[2:]  # header and separator come first
@@ -123,7 +140,7 @@ def erase_from_shared(text: str, h: str) -> tuple[str, dict]:
     pooled field stale: a median cannot be un-pooled.
     """
     n = {"blocks": 0, "exemplars": 0, "provenance_rows": 0, "stale_fields": 0}
-    sections = _chunks(text.splitlines(), re.compile(r"## "))
+    sections = _chunks(text.split("\n"), re.compile(r"## "))
     gone: set[tuple[str, str]] = set()
     for sec in sections:
         if sec and sec[0].startswith("## Measured"):
@@ -152,10 +169,12 @@ def erase_from_shared(text: str, h: str) -> tuple[str, dict]:
                     n["stale_fields"] += 1
                     sec[i] = f"| {c[0] if c else ''} | {STALE} | {rest} |"
         elif title.startswith("## Exemplars"):
-            head, *items = _chunks(sec, re.compile(r"(?:\d+\.|[-*])\s"))
+            head, *items = _items(sec)
+            loose = [ln for ln in head[1:] if ln.strip() and ln.strip().casefold() != "none"]
+            head = [ln for ln in head if ln not in loose]
             keep = [it for it in items
                     if h not in (found := _hashes("\n".join(it))) and found]
-            n["exemplars"] += len(items) - len(keep)
+            n["exemplars"] += len(items) - len(keep) + len(loose)
             sec[:] = head + [ln for it in keep for ln in it]
             if sec[-1].strip():
                 sec.append("")
@@ -172,87 +191,141 @@ def erase_from_shared(text: str, h: str) -> tuple[str, dict]:
     return "\n".join(ln for sec in sections for ln in sec).rstrip("\n") + "\n", n
 
 
-def _yaml(value, indent: int = 0) -> list[str]:
-    """Render the subset that parse_yaml_subset reads. The caller checks the round trip."""
-    pad, out = " " * indent, []
-    for k, v in value.items():
-        if isinstance(v, dict) and v:
-            out += [f"{pad}{k}:"] + _yaml(v, indent + 2)
-        elif isinstance(v, list):
-            out.append(f"{pad}{k}: [{', '.join(json.dumps(x, ensure_ascii=False) for x in v)}]")
-        elif v is None or v == {}:
-            out.append(f"{pad}{k}:")
-        else:
-            out.append(f"{pad}{k}: {json.dumps(v, ensure_ascii=False)}")
-    return out
-
-
 def _without_contacts(text: str, ids: set[str]) -> str:
-    """contacts.yaml minus `ids`, rendered from the data: comments may describe a person, so
-    none is carried over."""
+    """contacts.yaml minus `ids` and minus every comment, since a comment may describe a person.
+    The other lines keep their source text."""
+    lines = [c for c in map(_strip_comment, text.splitlines()) if c.strip()]
+    depth = [len(ln) - len(ln.lstrip(" ")) for ln in lines]
+    out, inside, child, skipping, seen = [], False, None, False, []
+    for ln, d in zip(lines, depth):
+        key = ln.strip().split(":", 1)[0].strip('"')
+        if d == depth[0]:
+            inside, child, skipping = key == "contacts", None, False
+            seen.append(("", key))
+        elif inside:
+            child = d if child is None else child
+            if d == child:
+                skipping = key in ids
+                seen.append(("contacts", key))
+        if not skipping:
+            out.append(ln)
+    new = "\n".join(out) + "\n"
     data = _parse_contacts(text)
     data["contacts"] = {k: v for k, v in data["contacts"].items() if k not in ids} or None
-    new = "# Comments are dropped when a contact is erased.\n" + "\n".join(_yaml(data)) + "\n"
-    if _parse_contacts(new) != data:
-        raise InputError("contacts.yaml layout is not supported; nothing was changed")
+    if len(set(seen)) != len(seen) or _parse_contacts(new) != data:
+        raise InputError("contacts.yaml has a repeated key or a layout that is not supported")
     return new
 
 
-def _tree(root: Path) -> dict[Path, str]:
-    """Every file under root. Links are refused: an erase would miss or leave the real file."""
-    out = {}
-    for folder, dirs, files in os.walk(root):
-        for name in dirs + files:
-            p = Path(folder, name)
-            if p.is_symlink():
-                raise InputError("a symbolic link was found under the config or state folder")
-            if name in files:
-                out[p] = p.read_bytes().decode("utf-8", "replace")
-    return out
+class Tree:
+    """Every file and folder under the roots. Anything that cannot be read stops the run."""
+
+    def __init__(self, *roots: Path):
+        self.text: dict[Path, str] = {}
+        self.folders: list[Path] = []
+        self.not_utf8: set[Path] = set()
+        self.roots = roots
+        for root in roots:
+            for folder, dirs, files in os.walk(root, onerror=self._stop):
+                for name in dirs + files:
+                    p = Path(folder, name)
+                    if p.is_symlink():
+                        raise InputError("a symbolic link was found under the config or state folder")
+                    if name in dirs:
+                        self.folders.append(p)
+                    else:
+                        self._read(p)
+
+    @staticmethod
+    def _stop(exc: OSError):
+        raise InputError("a folder under the config or state folder cannot be read") from exc
+
+    def _read(self, p: Path) -> None:
+        raw = p.read_bytes()
+        try:
+            self.text[p] = raw.decode("utf-8")
+        except UnicodeDecodeError:  # searchable text only; such a file is never rewritten
+            self.not_utf8.add(p)
+            self.text[p] = raw.decode("utf-8", "replace") + "\n" + \
+                raw.replace(b"\0", b"").decode("latin-1")
+
+    def rel(self, p: Path) -> str:
+        return str(next(p.relative_to(r) for r in self.roots if r in p.parents))
 
 
-def _owned_by(ids: set[str], hashes: set[str]) -> re.Pattern:
-    """Matches the ids and hashes that say whose record it is."""
-    return _words(set(ids), hashes)
+def _norm(text: str) -> str:
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
 
 
-def _mentions(contacts: dict, ids: set[str], hashes: set[str]) -> re.Pattern:
-    """Also matches handles and labels. Used to report, never to delete: a draft to someone
-    else may name this contact."""
-    words = set(ids)
-    for cid in ids:
-        label = str(contacts[cid].get("label") or "").strip()
-        words |= _handles(contacts[cid])
-        if len(label) >= 3 and "{" not in label:
-            words.add(label)
-    return _words(words, hashes)
+class Names:
+    """Finds which contacts a text names. All contacts are matched together, longest name
+    first, so "c-1" is not found in "c-1-x" nor "Ana" in another contact's "Ana Paula"."""
+
+    def __init__(self, contacts: dict, hashes: dict[str, str]):
+        self.owner = {h: {cid} for h, cid in hashes.items()}
+        self.records = set(self.owner)  # ids and hashes say whose record it is
+        self.labels: set[str] = set()
+        for cid, contact in contacts.items():
+            self._add(cid, cid)
+            self.records.add(_norm(cid))
+            for handle in _handles(contact):
+                self._add(handle, cid)
+        for cid, contact in contacts.items():
+            label = _norm(str(contact.get("label") or "").strip())
+            if label and "{" not in label:
+                if label not in self.owner:
+                    self.labels.add(label)
+                self._add(label, cid)
+        # "_" is not part of a word here: "_Ana_" is emphasis.
+        words = "|".join(re.escape(w) for w in sorted(self.owner, key=len, reverse=True))
+        self.pattern = re.compile(rf"(?<![^\W_])(?:{words or '(?!)'})(?![^\W_])")
+
+    def _add(self, word: str, cid: str) -> None:
+        self.owner.setdefault(_norm(word), set()).add(cid)
+
+    def _found(self, text: str) -> set[str]:
+        return set(self.pattern.findall(_norm(text)))
+
+    def record_owners(self, text: str) -> set[str]:
+        return {c for w in self._found(text) & self.records for c in self.owner[w]}
+
+    def mentions(self, text: str, ids: set[str]) -> str:
+        """'' when the text names none of `ids`, 'label' when only a label matched."""
+        found = {w for w in self._found(text) if self.owner[w] & ids}
+        return "" if not found else "label" if found <= self.labels else "sure"
+
+    def mask(self, rel: str) -> str:
+        return HMAC_RE.sub("<contact>", self.pattern.sub("<contact>", _norm(rel)))
 
 
-def _words(words: set[str], hashes: set[str]) -> re.Pattern:
-    # Draft names are "<ts>-<hash>.md", so only another hex digit may hide a hash. An id keeps
-    # the hyphen in its boundary: c-1 is neither c-10 nor abc-1.
-    alts = [rf"(?<![0-9a-f]){h}(?![0-9a-f])" for h in sorted(hashes)]
-    alts += [rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in sorted(words, key=len, reverse=True)]
-    return re.compile("|".join(alts) or r"(?!)", re.IGNORECASE)
-
-
-def _erase_edits(text: str, owned: re.Pattern, known: re.Pattern) -> tuple[str, int, int]:
-    """(new text, removed, unverifiable). A heading that names the contact owns its items."""
+def _erase_edits(text: str, names: Names, target: str) -> tuple[str, int, int]:
+    """(new text, removed, unverifiable). A heading that names a contact owns what is below it,
+    down to the next heading of the same or a higher level."""
     out, removed, unverifiable = [], 0, 0
-    for sec in _chunks(text.splitlines(), re.compile(r"#")):
-        if sec and sec[0].startswith("#") and owned.search(sec[0]):
+    above: list[tuple[int, set[str]]] = []
+    for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
+        m = re.match(r"(#{1,6})\s", sec[0]) if sec else None
+        body = sec
+        if m:
+            above = [a for a in above if a[0] < len(m.group(1))]
+            above.append((len(m.group(1)), names.record_owners(sec[0])))
+            body = sec[1:]
+        inherited = {c for _, owners in above for c in owners}
+        if inherited == {target}:
             removed += 1
             continue
-        head, *items = _chunks(sec, re.compile(r"[-*] "))
+        out += sec[:1] if m else []
+        head, *items = _items(body)
         out += head
+        unverifiable += bool("".join(head).strip()) and not inherited
         for it in items:
-            body = "\n".join(it)
-            if owned.search(body):
+            owners = names.record_owners("\n".join(it)) or inherited
+            if owners == {target}:
                 removed += 1
                 continue
-            unverifiable += not known.search(body)
+            unverifiable += not owners  # an entry with two owners is kept and reported
             out += it
-    return "\n".join(out) + "\n", removed, unverifiable
+    return "\n".join(out).rstrip("\n") + "\n", removed, unverifiable
 
 
 def _replace_all(writes: dict[Path, str]) -> None:
@@ -272,7 +345,39 @@ def _replace_all(writes: dict[Path, str]) -> None:
             os.unlink(tmp)
 
 
-def erase(cfg: Path, state: Path, target: str, apply: bool) -> tuple[int, dict]:
+def _check_records(tree: Tree, profiles: Path, drafts: list[Path], owners: list, known: set[str]):
+    """Refuse when a stored record cannot be tied to a contact: guessing would report success
+    and leave that data behind. A rotated or wrong key, or the format before 0.3.0, ends here."""
+    stored = {o for o in owners if o is not None}
+    for p, text in tree.text.items():
+        if profiles in p.parents:
+            stored |= _hashes(text)
+    for p in drafts:
+        found = _hashes(p.name)
+        if not found and not p.stem.endswith("-unknown"):
+            raise InputError("an outbox file name has no contact hash; rename it "
+                             "'<ts>-<contact_hmac>.md' or '<ts>-unknown.md'")
+        stored |= found
+    if stored - known:
+        raise InputError("stored contact hashes do not match contacts.yaml under this key; "
+                         "load the right key, or use 'all'")
+
+
+def _ledger_owners(rows: list[str]) -> list[str | None]:
+    out = []
+    for r in rows:
+        try:
+            rec = json.loads(r)
+            h, unknown = rec["contact_hmac"], rec.get("category") == "unknown-first-contact"
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+            raise InputError("ledger.jsonl has a line without a readable contact_hmac") from None
+        if h is None and not unknown:
+            raise InputError("ledger.jsonl: contact_hmac is null for a known category")
+        out.append(None if h is None else str(h).lower())
+    return out
+
+
+def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool) -> tuple[int, dict]:
     contacts = load_contacts(cfg)
     everyone = target == "all"
     if not everyone and target not in contacts:
@@ -284,39 +389,28 @@ def erase(cfg: Path, state: Path, target: str, apply: bool) -> tuple[int, dict]:
     # Someone who opted out must still be recognized later, so their contact entry stays.
     keep = {cid for cid in ids if load_optout(str(optout), cid)}
 
-    files = {**_tree(cfg), **_tree(state)}
+    tree = Tree(cfg, state)
+    files = tree.text
     profiles, outbox = cfg / "profiles", state / "outbox"
     ledger, edits = state / "ledger.jsonl", state / "edits-ledger.md"
-    drafts = [p for p in files if outbox in p.parents]
+    finder = [p for p in files if p.name == ".DS_Store"]  # a cache that may hold file names
+    drafts = [p for p in files if outbox in p.parents and p not in finder]
+    by_hash = {} if everyone else {contact_hmac(cid): cid for cid in contacts}
+    names = Names(contacts, by_hash)
     writes: dict[Path, str] = {}
     report: dict = {"target": target, "applied": apply, "shared_profiles": {},
                     "unverifiable_edit_entries": 0,
                     "contact_entries_kept_for_optout": sorted(keep)}
 
     if everyone:
-        trace = _mentions(contacts, ids, set())
-        deletes = [p for p in files if profiles in p.parents or p in drafts or p in (ledger, edits)]
+        deletes = [p for p in files if profiles in p.parents or outbox in p.parents
+                   or p in (ledger, edits) or p in finder]
     else:
-        by_hash = {contact_hmac(cid): cid for cid in contacts}
         h = contact_hmac(target)
-        trace, owned = _mentions(contacts, ids, {h}), _owned_by(ids, {h})
-        rows = [r for r in files.get(ledger, "").splitlines() if r.strip()]
-        try:
-            owners = [str(json.loads(r)["contact_hmac"]).lower() for r in rows]
-        except (json.JSONDecodeError, KeyError, TypeError):
-            raise InputError("ledger.jsonl has a line without a readable contact_hmac") from None
-        # A hash of nobody means a rotated or wrong key, or the format used before 0.3.0.
-        # Guessing would report success and leave that data behind.
-        stored = set(owners)
-        for p, text in files.items():
-            if profiles in p.parents:
-                stored |= _hashes(text)
-        for p in drafts:
-            stored |= _hashes(p.name) or {"unnamed"}
-        if stored - set(by_hash):
-            raise InputError("stored contact hashes do not match contacts.yaml under this key; "
-                             "load the right key, or use 'all'")
-        deletes = [p for p in drafts if h in _hashes(p.name)]
+        rows = [r for r in files.get(ledger, "").split("\n") if r.strip()]
+        owners = _ledger_owners(rows)
+        _check_records(tree, profiles, drafts, owners, set(by_hash))
+        deletes = finder + [p for p in drafts if h in _hashes(p.name)]
         deletes += [p for p in files
                     if profiles / "contacts" in p.parents and p.name == f"{target}.md"]
         for p, text in files.items():
@@ -324,49 +418,62 @@ def erase(cfg: Path, state: Path, target: str, apply: bool) -> tuple[int, dict]:
                 new, counts = erase_from_shared(text, h)
                 if any(counts.values()):
                     writes[p] = new
-                    report["shared_profiles"][str(p.relative_to(profiles))] = counts
+                    report["shared_profiles"][names.mask(str(p.relative_to(profiles)))] = counts
         kept = [r for r, o in zip(rows, owners) if o != h]
         report["ledger_lines"] = len(rows) - len(kept)
         if len(kept) != len(rows):
             writes[ledger] = "".join(r + "\n" for r in kept)
         if edits in files:
-            known = _owned_by(set(contacts), set(by_hash))
-            new, gone, unknown = _erase_edits(files[edits], owned, known)
+            new, gone, unknown = _erase_edits(files[edits], names, target)
             report["edit_entries"], report["unverifiable_edit_entries"] = gone, unknown
             if gone:
                 writes[edits] = new
 
-    new_book = _without_contacts(files[book], ids - keep) if ids - keep else files[book]
+    new_book = _without_contacts(files[book], ids - keep)
+    if tree.not_utf8 & {book, optout, *writes}:
+        raise InputError("a file that must be rewritten is not UTF-8")
 
-    def remaining(tree: dict[Path, str]) -> list[str]:
-        """Files that still name an erased contact, in the name or the text."""
-        out = []
-        for p, text in tree.items():
-            rel = str(p.relative_to(cfg if cfg in p.parents else state))
-            if p == book:  # judged by its final content; a kept entry is allowed there
-                hit = not (ids & keep) and trace.search(new_book)
-            else:
-                hit = p != optout and (trace.search(rel) or trace.search(text))
-            if hit:
-                out.append(trace.sub("<erased>", rel))
-        return sorted(out)
+    def remaining(paths: dict[Path, str], folders: list[Path]) -> tuple[list[str], list[str]]:
+        """(certain, label only): what still names an erased contact, in its name or text."""
+        found: dict[str, list[str]] = {"sure": [], "label": []}
+        for p, text in [*paths.items(), *((f, "") for f in folders)]:
+            rel = tree.rel(p)
+            who = ids
+            if p == book:  # judged by its final content, where a kept entry is allowed
+                text, who = new_book, ids - keep
+            elif p == optout:
+                continue
+            kinds = {names.mentions(rel, who), names.mentions(text, who)}
+            if everyone and (_hashes(rel) or _hashes(text)):  # no key needed to see a hash
+                kinds.add("sure")
+            kind = "sure" if "sure" in kinds else "label" if "label" in kinds else ""
+            if kind:
+                found[kind].append(names.mask(rel))
+        return sorted(found["sure"]), sorted(found["label"])
 
-    after = {p: writes.get(p, t) for p, t in files.items() if p not in deletes}
+    def judge(paths: dict[Path, str], folders: list[Path]) -> bool:
+        sure, label = remaining(paths, folders)
+        report["remaining"], report["label_only"] = sure, label
+        return not (sure or report["unverifiable_edit_entries"] or (label and not labels_ok))
+
+    deletes = list(dict.fromkeys(deletes))
     report["files_deleted"] = len(deletes)
-    report["remaining"] = remaining(after)
+    clean = judge({p: writes.get(p, t) for p, t in files.items() if p not in deletes},
+                  tree.folders)
     if apply:
         try:
             _replace_all(writes)
             for p in deletes:
                 p.unlink()
-            report["remaining"] = remaining({**_tree(cfg), **_tree(state)})
+            now = Tree(cfg, state)
+            clean = judge(now.text, now.folders)
             # The entry goes last, and only when nothing else is left, so a run can be repeated.
-            if ids - keep and not report["remaining"]:
+            if clean and new_book != files[book]:
                 _replace_all({book: new_book})
         except (OSError, InputError) as exc:
             raise Partial(exc.__class__.__name__) from exc
-    report["contact_entries_removed"] = 0 if report["remaining"] else len(ids - keep)
-    return (2 if report["remaining"] or report["unverifiable_edit_entries"] else 0), report
+    report["contact_entries_removed"] = len(ids - keep) if clean else 0
+    return (0 if clean else 2), report
 
 
 def _roots(args) -> tuple[Path, Path]:
@@ -388,6 +495,7 @@ def main(argv=None) -> int:
     p.add_argument("command", choices=["hmac", "resolve", "erase"])
     p.add_argument("--contact-id", dest="contact_id")
     p.add_argument("--apply", action="store_true")
+    p.add_argument("--labels-reviewed", dest="labels_reviewed", action="store_true")
     p.add_argument("--config-dir")
     p.add_argument("--state-dir")
     try:
@@ -397,7 +505,7 @@ def main(argv=None) -> int:
         if args.command != "resolve" and not (cid and ID_RE.fullmatch(cid)):
             raise InputError("--contact-id is missing or invalid")
         if args.command == "erase":
-            code, out = erase(cfg, state, cid, args.apply)
+            code, out = erase(cfg, state, cid, args.apply, args.labels_reviewed)
         elif args.command == "hmac":
             if cid not in load_contacts(cfg):
                 raise InputError("unknown contact id")
@@ -410,8 +518,8 @@ def main(argv=None) -> int:
                    "contacts": [{"contact_id": i, "contact_hmac": contact_hmac(i)}
                                 for i in ids or []]}
     except Partial as exc:
-        sys.stderr.write(json.dumps({"error": "partial", "message": f"{exc}: some files were "
-                                     "already changed; run the same command again"}) + "\n")
+        sys.stderr.write(json.dumps({"error": "partial", "message": f"{exc}: some files may "
+                                     "have changed; run the same command again"}) + "\n")
         return 3
     except (InputError, OSError, UnicodeDecodeError) as exc:
         msg = str(exc) if isinstance(exc, InputError) else exc.__class__.__name__
