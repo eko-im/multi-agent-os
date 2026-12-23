@@ -27,12 +27,16 @@ trailing slashes are collapsed. A run refuses (exit 1, JSON-RPC error) when the 
 or other-writable, or one of its persistent state names is not a single-link regular file. Whole-file
 writes go through a fresh `mktemp` file and an atomic `mv -fh`; appends (log, seeds) reach only
 single-link regular files. Threat boundary: only the same user can create entries in the state dir.
-Every probe runs in its own process group under a supervisor, which signals only that group (never a
-bare pid) while its leader is unreaped. The group ends when the probe exits, at the deadline, on
-TERM/INT/HUP, or when the supervisor sees the guardian gone (its parent changed or the guardian pid no longer
-exists, checked every 0.2 s); a backup alarm ends it 2 s after the deadline even when the
-guardian and the supervisor were killed. A descendant that leaves the probe's process group on purpose (`setsid`,
-`setpgid`) is outside this guarantee; none of the probes the guardian runs does that.
+Every probe that reads the system or walks the filesystem (`df`, `diskutil`, `plutil`, `sysctl`, `tmutil`,
+`ps`, `lsof`, `lsappinfo`, `mdfind`, `osascript`, `find`, `shasum`) runs in its own process group under a
+supervisor, which signals only that group (never a bare pid) while its leader is unreaped. The group ends
+when the probe exits, at the deadline, on TERM/INT/HUP, or when the supervisor sees the guardian gone (its
+parent changed or the guardian pid no longer exists, checked every 0.2 s); a backup alarm ends it 2 s after
+the deadline even when the guardian and the supervisor were killed. Short local helpers whose input is
+bounded (`stat` or `getconf` on one path, `jq` on the guardian's own contract, `awk`/`sed`/`sort`/`tr` on
+in-memory text, `mktemp`/`mv`/`rm` on state files) run without a supervisor: if the guardian is killed
+while one runs, that helper finishes its bounded input on its own. A descendant that leaves a probe's
+process group on purpose (`setsid`, `setpgid`) is outside this guarantee; none of the probes does that.
 
 ## State (`DHG_STATE_DIR`, default `~/.local/state/disk-health-guardian`)
 
