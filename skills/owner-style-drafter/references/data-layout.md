@@ -9,7 +9,7 @@ skills/owner-style-drafter/
   SKILL.md                     rules and modes
   references/                  schema, taxonomy, policy, channels, layout, credits
   templates/                   config.default.yaml, profile.template.md, contacts.example.yaml
-  scripts/                     disclosure_policy.py, redact.py, authorship.py
+  scripts/                     disclosure_policy.py, redact.py, authorship.py, contacts.py
   tests/                       behavioral tests
 commands/owner-style-drafter.md
 ```
@@ -45,12 +45,20 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
 
 - Create both roots with `umask 077`: directories `700`, files `600`.
 - If `$CFG` or `$STATE` resolves inside a git work tree, stop and ask the owner to move it.
+- `contact_hmac` = HMAC-SHA256 over `owner-style-drafter/contact/v1:<contact-id>`, all 64 hex
+  characters, from `scripts/contacts.py hmac`. It uses the opaque id, never an address, so all
+  addresses of one person share it. After a key rotation, or with records from before 0.3.0,
+  per-contact erase is refused: run `kill --erase all` and relearn.
+- Known limit: an older WhatsApp group id (`<phone>-<number>@g.us`) contains its creator's
+  phone. Erasing that person does not report a group entry; remove it by hand if needed.
 - The HMAC key for `contact_hmac` comes from the environment (`OWNER_STYLE_DRAFTER_HMAC_KEY`),
   loaded from the owner's secret store at run time. It is never written to disk or logged.
 - Ledger line: `ts, channel, contact_hmac, category, jurisdiction, mode, disclosure_sent,
   approver, sent_text_hash, rule_id`. Sent-text retention 90 days by default.
 - Outbox drafts contain text the owner will send; delete them once sent or rejected.
-- `kill --erase` removes a contact's profile, outbox items and ledger lines. In the category
+- `kill --erase` (`scripts/contacts.py erase`) removes a contact's profile, outbox items,
+  ledger lines, edit entries, the rules promoted from those edits and the
+  `contacts.yaml` entry (kept if they opted out). In the category
   and global profiles it deletes that contact's exemplars and every per-channel Measured block
   that lists the contact (or lists no contacts) together with its Provenance row, and marks
   the pooled fields built from them `stale: relearn`; opt-out records stay.

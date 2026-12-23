@@ -1,0 +1,793 @@
+"""Behavioral tests for contact identity and per-contact erase (fake data only)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "contacts.py"
+KEY = "k" * 64
+
+CONTACTS = """contacts:
+  # Ana's entry
+  c-0001:
+    label: "Ana Exemplo"
+    category: friends
+    match: ["ana@example.com", "ana.work@example.com"]
+  c-0010:
+    label: "Beto Exemplo"
+    category: friends
+    match: ["beto@example.com"]
+"""
+
+
+def profile(blocks: str, pooled: str, exemplars: str, provenance: str) -> str:
+    return (f"# Profile: global / all\n\n- level: global\n\n## Measured per source\n\n{blocks}\n"
+            "## Pooled\n\n| Field | Value | contacts |\n|---|---|---|\n"
+            f"{pooled}\n## Exemplars\n\n{exemplars}\n## Rules\n\n- sign with 'abs'\n\n"
+            "## Provenance\n\n| source | learned_at | messages | contacts |\n|---|---|---|---|\n"
+            f"{provenance}")
+
+
+def block(src: str, contacts: str | None) -> str:
+    row = f"| contacts (HMAC) | {contacts} |\n" if contacts is not None else ""
+    return (f"### source: {src} · learned_at: 2026-12-20\n\n| Field | Value |\n|---|---|\n"
+            f"| length_words | 9 / 20 |\n{row}\n")
+
+
+class ContactsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg, self.state = Path(self.tmp.name, "cfg"), Path(self.tmp.name, "state")
+        for d in ("profiles/categories", "profiles/contacts"):
+            (self.cfg / d).mkdir(parents=True)
+        (self.state / "outbox").mkdir(parents=True)
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "optout.jsonl").write_text("", encoding="utf-8")
+        self.a, self.b = self.hmac("c-0001"), self.hmac("c-0010")
+
+    def run_cli(self, *args, stdin="", key=KEY):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("OWNER_STYLE_DRAFTER")}
+        if key:
+            env["OWNER_STYLE_DRAFTER_HMAC_KEY"] = key
+        p = subprocess.run([sys.executable, str(SCRIPT), *args, "--config-dir", str(self.cfg),
+                            "--state-dir", str(self.state)], input=stdin, env=env,
+                           capture_output=True, text=True, check=False)
+        return p.returncode, json.loads(p.stdout) if p.stdout else None, p.stderr
+
+    def hmac(self, cid):
+        rc, out, err = self.run_cli("hmac", "--contact-id", cid)
+        self.assertEqual(rc, 0, err)
+        return out["contact_hmac"]
+
+    def snapshot(self):
+        return {str(p): p.read_bytes() for p in Path(self.tmp.name).rglob("*") if p.is_file()}
+
+    def seed(self):
+        g = profile(block("gmail", f"{self.a}, {self.b}") + block("slack", self.b)
+                    + block("discord", None),
+                    f"| length | 9 / 20 | {self.a}, {self.b} |\n",
+                    f"1. oi, fechado (source: gmail; contact: {self.a})\n   segunda linha da ana\n"
+                    f"2. bora (source: slack; contact: {self.b})\n3. sem dono (source: gmail)\n",
+                    f"| gmail | 2026-12-20 | 5 | {self.a}, {self.b} |\n"
+                    f"| slack | 2026-12-20 | 3 | {self.b} |\n| discord | 2026-12-20 | 2 |  |\n")
+        (self.cfg / "profiles/global.md").write_text(g, encoding="utf-8")
+        for cid in ("c-0001", "c-0010"):
+            (self.cfg / f"profiles/contacts/{cid}.md").write_text("x\n", encoding="utf-8")
+        for h in (self.a, self.b):
+            (self.state / f"outbox/20261220-{h}.md").write_text("draft\n", encoding="utf-8")
+        (self.state / "ledger.jsonl").write_text(
+            "".join(json.dumps({"ts": "t", "contact_hmac": h}) + "\n"
+                    for h in (self.a, self.b, self.a)), encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(
+            f"# Edits\n\n- 1 {self.a} shorter\n  detail one\n- 2 c-0010 no emoji\n"
+            f"\n## {self.a}\n\n- under her heading\n",
+            encoding="utf-8")
+
+    def test_one_person_with_two_addresses_has_one_identity(self):
+        rc, one, _ = self.run_cli("resolve", stdin="ANA@example.com\n")
+        rc2, two, _ = self.run_cli("resolve", stdin="ana.work@example.com\n")
+        self.assertEqual((rc, rc2), (0, 0))
+        self.assertEqual(one, two)
+        self.assertNotEqual(self.a, self.b)
+
+    def test_message_without_fully_known_recipients_is_not_attributable(self):
+        for stdin in ("", "\n", "stranger@example.com\n", "ana@example.com\nstranger@example.com\n"):
+            with self.subTest(stdin=stdin):
+                rc, out, err = self.run_cli("resolve", stdin=stdin)
+                self.assertEqual((rc, out["attributable"], out["contacts"]), (2, False, []))
+                self.assertNotIn("example.com", json.dumps(out) + err)
+
+    def test_missing_or_short_key_is_an_error(self):
+        for key in (None, "short"):
+            rc, _, err = self.run_cli("hmac", "--contact-id", "c-0001", key=key)
+            self.assertEqual(rc, 1)
+            self.assertEqual(json.loads(err)["error"], "bad_input")
+
+    def test_plan_changes_nothing(self):
+        self.seed()
+        before = self.snapshot()
+        rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001")
+        self.assertEqual((rc, out["applied"]), (0, False))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_erase_removes_one_contact_everywhere_and_keeps_the_other(self):
+        self.seed()
+        rc, out, err = self.run_cli("erase", "--contact-id", "c-0001", "--apply")
+        self.assertEqual((rc, out["remaining"]), (0, []), err)
+        g = (self.cfg / "profiles/global.md").read_text(encoding="utf-8")
+        self.assertNotIn(self.a, g)
+        self.assertNotIn("segunda linha da ana", g)
+        self.assertNotIn("sem dono", g)                       # unverifiable exemplar
+        self.assertNotIn("### source: gmail", g)
+        self.assertNotIn("### source: discord", g)            # no contact list
+        self.assertIn("### source: slack", g)
+        self.assertIn("bora", g)
+        self.assertIn("sign with 'abs'", g)
+        self.assertIn(f"| length | stale: relearn | {self.b} |", g)
+        self.assertNotIn("| gmail | 2026-12-20", g)
+        self.assertIn("| slack | 2026-12-20", g)
+        everything = "".join(k + v.decode() for k, v in self.snapshot().items())
+        for gone in (self.a, "c-0001", "ana@example.com", "Ana Exemplo", "Ana's entry", "detail one", "under her heading"):
+            self.assertNotIn(gone, everything)
+        for kept in ("c-0010.md", "beto@example.com", f"20261220-{self.b}.md", "no emoji"):
+            self.assertIn(kept, everything)
+        self.assertEqual((self.cfg / "contacts.yaml").stat().st_mode & 0o777, 0o600)
+
+    def test_contact_that_opted_out_stays_recognizable(self):
+        self.seed()
+        line = json.dumps({"contact_id": "c-0001", "ai_disabled": True, "ts": "t"}) + "\n"
+        (self.state / "optout.jsonl").write_text(line, encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001", "--apply")
+        self.assertEqual((rc, out["contact_entries_kept_for_optout"]), (0, ["c-0001"]))
+        self.assertEqual((self.state / "optout.jsonl").read_text(encoding="utf-8"), line)
+        rc, out, _ = self.run_cli("resolve", stdin="ana@example.com\n")
+        self.assertEqual((rc, out["contacts"][0]["contact_id"]), (0, "c-0001"))
+        self.assertFalse((self.cfg / "profiles/contacts/c-0001.md").exists())
+
+    def test_contact_list_in_another_format_is_not_trusted(self):
+        text = profile(block("gmail", "0198f7c869f8358b"), "| length | 9 | 0198f7c869f8358b |\n",
+                       "none\n", "| gmail | 2026-12-20 | 5 | 0198f7c869f8358b |\n")
+        (self.cfg / "profiles/global.md").write_text(text, encoding="utf-8")
+        rc, _, _ = self.run_cli("erase", "--contact-id", "c-0001", "--apply")
+        g = (self.cfg / "profiles/global.md").read_text(encoding="utf-8")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("0198f7c869f8358b", g)
+        self.assertIn("| length | stale: relearn |", g)
+
+    def test_erase_all_keeps_only_optouts(self):
+        self.seed()
+        line = json.dumps({"contact_id": "c-0010", "ai_disabled": True, "ts": "t"}) + "\n"
+        (self.state / "optout.jsonl").write_text(line, encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "all", "--apply", key=None)
+        self.assertEqual((rc, out["remaining"]), (0, []))
+        self.assertEqual(sorted(Path(k).name for k in self.snapshot()),
+                         ["contacts.yaml", "optout.jsonl"])
+        text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
+        self.assertIn("beto@example.com", text)
+        self.assertNotIn("ana@example.com", text)
+
+    def test_bad_state_aborts_before_any_change(self):
+        cases = {"ledger.jsonl": "not json\n", "optout.jsonl": "not json\n"}
+        for name, bad in cases.items():
+            with self.subTest(name=name):
+                self.seed()
+                (self.state / "optout.jsonl").write_text("", encoding="utf-8")
+                (self.state / name).write_text(bad, encoding="utf-8")
+                before = self.snapshot()
+                rc, _, _ = self.run_cli("erase", "--contact-id", "c-0001", "--apply")
+                self.assertEqual(rc, 1)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_unknown_or_unsafe_id_changes_nothing(self):
+        self.seed()
+        before = self.snapshot()
+        for cid in ("c-9999", "../global", ""):
+            with self.subTest(cid=cid):
+                rc, _, _ = self.run_cli("erase", "--contact-id", cid, "--apply")
+                self.assertEqual(rc, 1)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_leftover_mention_is_reported(self):
+        self.seed()
+        p = self.cfg / "profiles/global.md"
+        p.write_text(p.read_text(encoding="utf-8").replace("sign with 'abs'", "c-0001: use 'abs'"),
+                     encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001", "--apply")
+        self.assertEqual((rc, out["remaining"]), (2, ["profiles/global.md"]))
+        p.write_text(p.read_text(encoding="utf-8").replace("c-0001: use", "use"), encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001", "--apply")  # can confirm
+        self.assertEqual((rc, out["contact_entries_removed"]), (0, 1))
+
+    # Independent review of aedd14d5: each case below used to exit 0 or lose other data.
+    def erase_ana(self, **kw):
+        return self.run_cli("erase", "--contact-id", "c-0001", "--apply", **kw)
+
+    def test_comment_inside_entry_does_not_move_the_address(self):
+        (self.cfg / "contacts.yaml").write_text(
+            'contacts:\n  c-0010:\n    match: ["beto@example.com"]\n    notes:\n'
+            '      c-0001: formal\n  c-0001:\n    label: "Ana"\n  # work address\n'
+            '    match: ["ana@example.com"]\n', encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        # The nested key that equals the id belongs to Beto: kept, and reported.
+        self.assertEqual((rc, out["remaining"]), (2, ["contacts.yaml"]))
+        (self.cfg / "contacts.yaml").write_text(
+            (self.cfg / "contacts.yaml").read_text(encoding="utf-8").replace(
+                "      c-0001: formal", "      tone: formal"), encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("ana@example.com", text)
+        self.assertNotIn("work address", text)
+        self.assertIn("tone", text)
+        rc, out, _ = self.run_cli("resolve", stdin="beto@example.com\n")
+        self.assertEqual((rc, out["contacts"][0]["contact_id"]), (0, "c-0010"))
+
+    def test_wrong_or_rotated_key_is_refused(self):
+        self.seed()
+        before = self.snapshot()
+        rc, _, err = self.erase_ana(key="z" * 64)
+        self.assertEqual((rc, json.loads(err)["error"]), (1, "bad_input"))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_records_in_the_older_hash_format_are_refused(self):
+        (self.state / "ledger.jsonl").write_text('{"contact_hmac": "0198f7c8"}\n', encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+        (self.state / "ledger.jsonl").unlink()
+        (self.state / "outbox/20261220-0198f7c8.md").write_text("draft\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+
+    def test_drafts_in_subfolders_other_suffixes_and_uppercase_are_erased(self):
+        self.seed()
+        (self.state / "outbox/sent").mkdir()
+        for name in (f"sent/1-{self.a}.md", f"2-{self.a}.txt", f"3-{self.a.upper()}.md"):
+            (self.state / "outbox" / name).write_text("x\n", encoding="utf-8")
+        with open(self.state / "ledger.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"contact_hmac": self.a.upper()}) + "\n")
+        rc, out, err = self.erase_ana()
+        self.assertEqual((rc, out["remaining"], out["ledger_lines"]), (0, [], 3), err)
+        self.assertNotIn(self.a, "".join(k + v.decode() for k, v in self.snapshot().items()).lower())
+
+    def test_trace_in_an_unexpected_file_is_reported_without_naming_the_contact(self):
+        for name, text in (("notes.txt", "ANA@example.com"), ("profiles/old.bak", "Ana Exemplo"),
+                           ("profiles/contacts/old/c-0001.txt", "x")):
+            with self.subTest(name=name):
+                p = self.cfg / name
+                p.parent.mkdir(exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+                rc, out, err = self.erase_ana()
+                left = out["remaining"] + out["label_only"]
+                self.assertEqual((rc, len(left)), (2, 1))
+                self.assertNotIn("c-0001", left[0])
+                self.assertNotIn("xample", json.dumps(left) + err)
+                p.unlink()
+
+    def test_draft_to_someone_else_that_names_the_contact_is_reported_not_deleted(self):
+        p = self.state / f"outbox/1-{self.b}.md"
+        p.write_text("Beto, fala com ana@example.com\n", encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        self.assertEqual((rc, out["files_deleted"], len(out["remaining"])), (2, 0, 1))
+        self.assertTrue(p.exists())
+
+    def test_symbolic_links_are_refused(self):
+        outside = Path(self.tmp.name, "outside")
+        outside.mkdir()
+        (outside / "note.md").write_text("precious", encoding="utf-8")
+        for link in (self.cfg / "profiles/linked", self.cfg / "contacts.yaml.tmp"):
+            with self.subTest(link=link.name):
+                link.symlink_to(outside if link.name == "linked" else outside / "note.md")
+                before = self.snapshot()
+                self.assertEqual(self.run_cli("erase", "--contact-id", "all", "--apply")[0], 1)
+                self.assertEqual(self.snapshot(), before)
+                link.unlink()
+
+    def test_failure_part_way_has_its_own_code_and_can_be_repeated(self):
+        self.seed()
+        folder = self.state / "outbox"
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        if os.access(folder, os.W_OK):
+            self.skipTest("running as root")
+        rc, _, err = self.erase_ana()
+        self.assertEqual((rc, json.loads(err)["error"]), (3, "partial"))
+        folder.chmod(0o700)
+        rc, out, _ = self.erase_ana()
+        self.assertEqual((rc, out["remaining"]), (0, []))
+        self.assertEqual([p for p in Path(self.tmp.name).rglob(".erase-*")], [])
+
+    def test_nested_bullets_stay_in_their_exemplar(self):
+        text = profile(block("slack", self.b), f"| length | 9 | {self.b} |\n",
+                       f"1. segue lista:\n   - item um\n   - item dois (contact: {self.b})\n",
+                       f"| slack | 2026-12-20 | 3 | {self.b} |\n")
+        p = self.cfg / "profiles/global.md"
+        p.write_text(text, encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertEqual(p.read_text(encoding="utf-8"), text)
+
+    def test_edit_entry_without_a_contact_is_flagged(self):
+        (self.state / "edits-ledger.md").write_text("- nunca usar apelido\n", encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        self.assertEqual((rc, out["unverifiable_edit_entries"], out["contact_entries_removed"]),
+                         (2, 1, 0))
+        (self.state / "edits-ledger.md").write_text("- c-0010 nunca usar apelido\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)                    # the owner can finish
+
+    # Second independent review, of d2275113.
+    def left(self, target="c-0001", *flags):
+        rc, out, err = self.run_cli("erase", "--contact-id", target, "--apply", *flags)
+        self.assertIsNotNone(out, err)
+        return rc, out["remaining"] + out["label_only"]
+
+    def test_all_reports_traces_in_a_kept_entry_and_stray_hashes(self):
+        (self.state / "optout.jsonl").write_text(
+            json.dumps({"contact_id": "c-0010", "ai_disabled": True}) + "\n", encoding="utf-8")
+        book = CONTACTS + '    notes: "marido da ana@example.com"\n'
+        (self.cfg / "contacts.yaml").write_text(book, encoding="utf-8")
+        self.assertEqual(self.left("all"), (2, ["contacts.yaml"]))
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "ledger.jsonl.1").write_text(json.dumps({"contact_hmac": self.a}), "utf-8")
+        self.assertEqual(self.left("all"), (2, ["ledger.jsonl.1"]))
+
+    def test_emphasis_accents_and_short_names_do_not_hide_a_mention(self):
+        (self.cfg / "contacts.yaml").write_text(
+            CONTACTS.replace("Ana Exemplo", "Jô"), encoding="utf-8")
+        rules = self.cfg / "profiles/global.md"
+        for text in ("_ana@example.com_", "_c-0001_: sign", "oi Jo\u0302!", "x-c-0001"):
+            with self.subTest(text=text):
+                rules.write_text(f"## Rules\n\n- {text}\n", encoding="utf-8")
+                self.assertEqual(self.left(), (2, ["profiles/global.md"]))
+        rules.unlink()
+        (self.cfg / "ana@example.com_old.txt").write_text("", encoding="utf-8")
+        (self.cfg / "beto@example.com.txt").write_text("c-0001", encoding="utf-8")
+        rc, left = self.left()
+        self.assertEqual((rc, len(left)), (2, 2))
+        self.assertNotIn("example.com", json.dumps(left))
+
+    def test_label_that_is_a_common_word_can_be_reviewed(self):
+        (self.cfg / "contacts.yaml").write_text(
+            CONTACTS.replace("Ana Exemplo", "Max").replace("Beto Exemplo", "Max Paulo"),
+            encoding="utf-8")
+        (self.cfg / "config.yaml").write_text("modes:\n  max: draft\n", encoding="utf-8")
+        both = ["config.yaml", "contacts.yaml"]              # "Max" is also in "Max Paulo"
+        self.assertEqual(self.left(), (2, both))
+        self.assertEqual(self.left("c-0001", "--labels-reviewed"), (0, both))
+        text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("ana@example.com", text)
+        self.assertIn("Max Paulo", text)
+
+    def test_reviewed_labels_never_cover_an_address_or_id(self):
+        (self.cfg / "notes.txt").write_text("ana@example.com", encoding="utf-8")
+        self.assertEqual(self.left("c-0001", "--labels-reviewed"), (2, ["notes.txt"]))
+
+    def test_unreadable_folder_is_refused(self):
+        self.seed()
+        folder = self.state / "outbox/sent"
+        folder.mkdir()
+        (folder / f"1-{self.a}.md").write_text("x", encoding="utf-8")
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o700)
+        if os.access(folder, os.R_OK):
+            self.skipTest("running as root")
+        self.assertEqual(self.erase_ana()[0], 1)
+        folder.chmod(0o700)
+        self.assertTrue((self.cfg / "profiles/contacts/c-0001.md").exists())
+
+    def test_folder_named_after_the_contact_is_reported(self):
+        folder = self.state / f"outbox/{self.a}"
+        folder.mkdir()
+        (folder / f"1-{self.a}.md").write_text("x", encoding="utf-8")
+        self.assertEqual(self.left(), (2, ["outbox/<contact>"]))
+
+    def test_edit_layouts_keep_ownership(self):
+        edits = self.state / "edits-ledger.md"
+        cases = {  # text: (exit code, must be gone, must stay)
+            f"## {self.a}\n\n### dia 20\n\nnunca A\n\n## {self.b}\n\nregra B\n": (0, "nunca A", "regra B"),
+            f"- {self.a} sent:\n#promo segredo\n- c-0010 ok\n": (0, "segredo", "c-0010 ok"),
+            "1. sem dono\n": (2, None, "sem dono"),
+            "texto solto\n": (2, None, "texto solto"),
+            "# Edits\n\nnunca chamar de Aninha\n": (2, None, "Aninha"),
+            f"## {self.a}\n\n- nunca A\n- {self.b} regra B\n": (0, "nunca A", "regra B"),
+            f"## {self.a}\n\n### igual ao c-0010\n\n- de quem\n": (2, None, "de quem"),
+            f"## {self.a}\n\n- nunca Aninha, igual ao c-0010\n": (2, None, "nunca Aninha"),
+            f"## {self.a}\n\n- beto@example.com: sem emoji\n": (2, None, "sem emoji"),
+            f"## {self.a}\n\n{self.b} nunca abs\n": (0, None, "nunca abs"),
+            f"- {self.b} never abs, same as c-0001\n": (2, None, "never abs"),
+        }
+        for text, (code, gone, stays) in cases.items():
+            with self.subTest(text=text[:20]):
+                (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+                edits.write_text(text, encoding="utf-8")
+                self.assertEqual(self.erase_ana()[0], code)
+                if code == 2:                    # still in doubt until the owner fixes it
+                    self.assertEqual(self.erase_ana()[0], 2)
+                now = edits.read_text(encoding="utf-8")
+                self.assertIn(stays, now)
+                if gone:
+                    self.assertNotIn(gone, now)
+
+    def test_exemplars_with_other_markers_and_sibling_indent(self):
+        p = self.cfg / "profiles/global.md"
+        p.write_text(profile(block("slack", self.b), f"| length | 9 | {self.b} |\n",
+                             f"texto solto\n0) sem dono\n 1. da ana ({self.a})\n"
+                             f" 2. do beto ({self.b})\n3) outro sem dono\n",
+                             f"| slack | 2026-12-20 | 3 | {self.b} |\n"), encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        text = p.read_text(encoding="utf-8")
+        self.assertIn("do beto", text)
+        for gone in ("sem dono", "da ana", "texto solto"):
+            self.assertNotIn(gone, text)
+
+    def test_other_contacts_keep_their_source_text(self):
+        beto = ('  c-0010:\n    match: ["011987654321", beto@example.com]\n    jurisdiction: NO\n'
+                '    since: 007\n    label: "Beto \\ud83d\\ude00"\n')
+        (self.cfg / "contacts.yaml").write_text(
+            'contacts:\n  c-0001:\n    match: ["ana@example.com"]\n' + beto, encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertEqual((self.cfg / "contacts.yaml").read_text(encoding="utf-8"),
+                         "contacts:\n" + beto)
+
+    def test_repeated_contact_key_is_refused(self):
+        path = self.cfg / "contacts.yaml"
+        path.write_text(CONTACTS + '  c-0010:\n    match: ["other@example.com"]\n', encoding="utf-8")
+        before = path.read_bytes()
+        self.assertEqual(self.erase_ana()[0], 1)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_file_that_is_not_utf8_is_not_damaged(self):
+        self.seed()
+        with open(self.state / "ledger.jsonl", "ab") as fh:
+            fh.write(json.dumps({"contact_hmac": self.b}).encode()[:-1] + b', "c": "n\xe3o"}\n')
+        before = self.snapshot()
+        self.assertEqual(self.erase_ana()[0], 1)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_finder_cache_does_not_block_and_is_removed(self):
+        self.seed()
+        cache = self.state / "outbox/.DS_Store"
+        cache.write_bytes(b"\0\0Bud1" + self.a.encode("utf-16-be"))
+        self.assertEqual(self.left(), (0, []))
+        self.assertFalse(cache.exists())
+
+    def test_records_without_a_contact_are_refused_but_all_removes_them(self):
+        draft, ledger = self.state / "outbox/2-unknown.md", self.state / "ledger.jsonl"
+        draft.write_text("oi", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+        draft.unlink()
+        ledger.write_text('{"contact_hmac": null}\n', encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 1)
+        self.assertEqual(self.left("all"), (0, []))
+        self.assertFalse(ledger.exists())
+        draft.write_text("oi", encoding="utf-8")          # the address book is empty by now
+        self.assertEqual(self.left("all"), (0, []))
+        self.assertFalse(draft.exists())
+
+    # Third independent review, of 48adb40d.
+    def test_name_or_address_inside_another_label_is_reported(self):
+        book = self.cfg / "contacts.yaml"
+        for label, flags, code in (("Beto, marido da ana@example.com", ["--labels-reviewed"], 2),
+                                   ("Beto (marido da Ana Exemplo)", [], 2)):
+            with self.subTest(label=label):
+                book.write_text(CONTACTS.replace("Beto Exemplo", label), encoding="utf-8")
+                self.assertEqual(self.left("c-0001", *flags), (code, ["contacts.yaml"]))
+                self.assertIn("c-0001", book.read_text(encoding="utf-8"))
+
+    def test_reviewed_labels_never_cover_an_address_inside_the_label(self):
+        (self.cfg / "contacts.yaml").write_text(
+            CONTACTS.replace("Ana Exemplo", "Ana <ana@example.com>"), encoding="utf-8")
+        (self.cfg / "notes.txt").write_text("falar com Ana <ana@example.com>", encoding="utf-8")
+        self.assertEqual(self.left("c-0001", "--labels-reviewed"), (2, ["notes.txt"]))
+
+    def test_label_wrapped_or_without_accents_is_found(self):
+        (self.cfg / "contacts.yaml").write_text(
+            CONTACTS.replace("Ana Exemplo", "José Ánimo"), encoding="utf-8")
+        for text in ("- abs para José\n  Ánimo sempre\n", "- para jose animo: abs\n"):
+            with self.subTest(text=text):
+                (self.cfg / "profiles/global.md").write_text(text, encoding="utf-8")
+                self.assertEqual(self.left(), (2, ["profiles/global.md"]))
+
+    # Fourth independent review, of b5acb4f4.
+    def test_rule_promoted_from_an_erased_edit_goes_with_it(self):
+        self.seed()                                       # edit 1 is hers, edit 2 is not
+        p = self.cfg / "profiles/global.md"
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "- sign with 'abs'",
+            "- regra dela (ledger: 1, 7)\n- regra do beto (ledger: 2)\n- sem origem"), "utf-8")
+        rc, out, err = self.erase_ana()
+        self.assertEqual((rc, out["shared_profiles"]["global.md"]["rules"]), (0, 1), err)
+        text = p.read_text(encoding="utf-8")
+        self.assertNotIn("regra dela", text)
+        self.assertIn("regra do beto", text)
+        self.assertIn("sem origem", text)
+
+    # Fifth independent review, of 27e175bb.
+    def rules_case(self, edits, *rules, flags=()):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(edits, encoding="utf-8")
+        p = self.cfg / "profiles/global.md"
+        p.write_text("## Rules\n\n" + "\n".join(rules) + "\n", encoding="utf-8")
+        rc, out, err = self.run_cli("erase", "--contact-id", "c-0001", "--apply", *flags)
+        self.assertIsNotNone(out, err)
+        return rc, out, p.read_text(encoding="utf-8")
+
+    def test_rule_of_a_deleted_edit_is_reported_until_fixed(self):
+        rule = "- nunca Aninha (ledger: 5)"
+        beto = f"- 6 {self.b} b\n"
+        self.assertEqual(self.rules_case("- 5 nunca Aninha\n" + beto, rule)[0], 2)
+        (self.state / "edits-ledger.md").write_text(beto, encoding="utf-8")   # owner deletes it
+        for _ in range(2):
+            rc, out, _ = self.erase_ana()
+            self.assertEqual((rc, out["unverifiable_rules"], out["contact_entries_removed"]),
+                             (2, 1, 0))
+        rc, _, text = self.rules_case(f"- 5 {self.a} nunca Aninha\n" + beto, rule)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Aninha", text)
+
+    def test_any_other_mention_of_the_ledger_waits_for_the_owner(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
+        for rule in ("- x (ledger: 1-2)", "- x (Ledger: 1)", "- x [ledger: 1]", "- x (ledgers: 1)",
+                     "- x (ledger: 1; seen 2x)", "- see ledger entry 1", "- x (line 1 of the ledger)",
+                     "- x (edits ledger, line 1)", "- x (`ledger`: 1)", "- x ledger no. 1",
+                     "- x (Ledger: 1) (ledger: 2)", "- x\n  - y (Ledger: 1)\n  - z (ledger: 2)",
+                     "- nunca citar o ledger do cliente (ledger: 2)", "- ledger interno no Q4",
+                     "Nota: ledger 1", "- ok\n\n## Regras\n\n- x ledger: 1",
+                     "- ok\n\n## Not me\n\n1. \"ledger\"\n2. \"abs\""):
+            with self.subTest(rule=rule):
+                rc, out, text = self.rules_case(edits, rule)
+                self.assertEqual((rc, out["rules_to_review_in"], out["contact_entries_removed"]),
+                                 (2, ["global.md"], 0))
+                self.assertIn(rule, text)
+                self.assertIn(self.a, (self.state / "edits-ledger.md").read_text(encoding="utf-8"))
+                rc, out, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
+                self.assertEqual((rc, out["contact_entries_removed"]), (0, 1))
+                self.assertIn(rule, text)
+
+    def test_reviewed_flag_does_not_accept_a_missing_edit(self):
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- x (ledger: 9)",
+                                     flags=["--rules-reviewed"])
+        self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+
+    def test_exact_reference_decides_whatever_else_the_rule_says(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
+        for rule in ("- extra (ledger 2026 edition) (ledger: 1)",
+                     "- extra\n  - sem emoji (Ledger: 2)\n  - curto (ledger: 1)"):
+            with self.subTest(rule=rule):
+                rc, out, text = self.rules_case(edits, rule)   # shown before it is deleted
+                self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
+                self.assertIn(rule, text)
+                rc, _, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
+                self.assertEqual(rc, 0)
+                self.assertNotIn("extra", text)
+
+    def test_every_reference_is_checked_for_reused_and_missing_ids(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.a} b\n- 2 {self.b} c\n- 3 {self.b} d\n"
+        for rule in ("- r\n  - x (ledger: 1, 2)\n  - y (ledger: 1)", "- x (ledger: 2) (ledger: 3)",
+                     "- x (ledger: 9) (ledger: 3)", "- x (ledger: 9) (ledger: 1)"):
+            with self.subTest(rule=rule):
+                rc, out, text = self.rules_case(edits, rule, flags=["--rules-reviewed"])
+                self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+                self.assertIn(rule, text)
+
+    def test_utf16_file_without_bom_is_searched(self):
+        for enc in ("utf-16-le", "utf-16-be"):
+            with self.subTest(enc=enc):
+                f = self.state / "ledger.jsonl.1"
+                raw = f'{{"contact_hmac": "{self.a}"}}\n'.encode(enc)
+                f.write_bytes(raw)
+                rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- ok")
+                self.assertEqual((rc, out["remaining"]), (2, ["ledger.jsonl.1"]))
+                self.assertEqual(f.read_bytes(), raw)
+
+    def test_rule_in_any_other_section_is_reported(self):
+        edits = f"- 1 {self.a} a\n"
+        other = self.cfg / "profiles/contacts/c-0010.md"
+        for title in ("Measured", "Pooled", "Exemplars", "Provenance"):
+            for rule, field in (("- x (ledger: 1)", "rules_to_review_in"),
+                                ("### Rules\n\n- x (ledger: 1)", "rules_to_review_in"),
+                                ("x, ledger entry 1", "rules_to_review_in")):
+                with self.subTest(title=title, rule=rule):
+                    other.write_text(f"## {title}\n\n{rule}\n", encoding="utf-8")
+                    rc, out, _ = self.rules_case(edits, "- ok")
+                    self.assertEqual((rc, out[field]), (2, ["contacts/c-0010.md"]))
+        other.unlink()
+        rc, out, text = self.rules_case(edits, "- ok", "", "## Provenance", "", "- x (ledger: 1)")
+        self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
+        self.assertIn("- x (ledger: 1)", text)
+
+    def test_undocumented_profile_files_are_read_and_not_named(self):
+        edits = f"- 1 {self.a} a\n"
+        for name, shown in (("contacts/nova@example.com.md", "contacts/<unknown>"),
+                            ("categories/nova@example.com.md", "categories/<unknown>"),
+                            ("contacts/sub/x.md", "contacts/<unknown>"),
+                            ("categories/a/b.md", "categories/a/b.md"),
+                            ("global.md.bak", "global.md.bak")):
+            with self.subTest(name=name):
+                f = self.cfg / "profiles" / name
+                f.parent.mkdir(parents=True, exist_ok=True)
+                body = "## Regras\n\n- x (ledger: 1)\n"
+                f.write_text(body, encoding="utf-8")
+                rc, out, _ = self.rules_case(edits, "- ok")
+                # A .md directly in a profile folder is handled as a profile; the rest is only read.
+                edited = name.count("/") == 1 and name.endswith(".md")
+                field = "rules_to_review_in" if edited else "rules_to_fix_in"
+                self.assertEqual((rc, out[field]), (2, [shown]))
+                self.assertEqual(f.read_text(encoding="utf-8"), body)
+                f.unlink()
+
+    def test_item_that_groups_rules_of_two_contacts_is_kept(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
+        for rule in ("- Saudacao\n  - com oi\n  - sem emoji (ledger: 2)\n  - nunca x (ledger: 1)",
+                     "- curto (ledger: 2), nao escrever '(ledger: 1)'",
+                     "- nao escrever '(ledger: 1)' (ledger: 2)",
+                     "- Saudacao\n  - nunca x (ledger: 1)\n  - sem emoji (ledger: 2)",
+                     "- Saudacao\n  - sem emoji (ledger: 2)\n  - curto (ledger: 1, 2)",
+                     "- curto (ledger: 1, 2); sem emoji (ledger: 2)"):
+            for flags in ((), ("--rules-reviewed",)):
+                with self.subTest(rule=rule, flags=flags):
+                    rc, out, text = self.rules_case(edits, rule, flags=flags)
+                    self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+                    self.assertIn(rule, text)
+
+    def test_joint_or_repeated_references_to_the_erased_edit_go(self):
+        for rule in ("- regra (ledger: 1, 2)", "- regra\n  - a (ledger: 1)\n  - b (ledger: 1, 2)"):
+            with self.subTest(rule=rule):
+                rc, _, text = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", rule)
+                self.assertEqual(rc, 0)
+                self.assertNotIn("regra", text)
+
+    def test_no_flag_accepts_an_erased_edit_cited_in_an_undocumented_file(self):
+        bak = self.cfg / "profiles/global.md.bak"
+        bak.write_text("## Rules\n\n- x (ledger: 1)\n", encoding="utf-8")
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- ok", flags=["--rules-reviewed"])
+        self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md.bak"]))
+
+    def test_literal_reference_in_an_exemplar_can_be_reviewed(self):
+        ex = f"1. texto (ledger: 1) (source: g; contact: {self.b})"
+        for flags, code in (((), 2), (("--rules-reviewed",), 0)):
+            rc, _, text = self.rules_case(f"- 1 {self.a} a\n", "- ok", "", "## Exemplars", "", ex,
+                                          flags=flags)
+            self.assertEqual(rc, code)
+            self.assertIn(ex, text)
+
+    def test_rule_lost_with_an_exemplar_is_announced_in_the_plan(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(f"- 2 {self.b} b\n", encoding="utf-8")
+        (self.cfg / "profiles/global.md").write_text(
+            "## Exemplars\n\n- curto (ledger: 2)\n", encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001")
+        self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
+
+    def test_counts_of_unknown_files_add_up(self):
+        for n in (1, 2):
+            (self.cfg / f"profiles/contacts/n{n}@example.com.md").write_text(
+                "## Rules\n\n" + "- x (ledger: 1)\n" * n, encoding="utf-8")
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- ok")
+        self.assertEqual((rc, out["shared_profiles"]["contacts/<unknown>"]["rules"]), (0, 3))
+
+    def test_template_text_is_not_a_mention(self):
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "## Rules (promoted from the edits ledger)",
+                                     "<!-- max 10 -->", "- {rule} (ledger: {n, n})")
+        self.assertEqual((rc, out["rules_to_review_in"]), (0, []))
+
+    def test_rule_promoted_to_another_contacts_profile_goes_too(self):
+        other = self.cfg / "profiles/contacts/c-0010.md"
+        measured = f"## Provenance\n\n{self.b}\n"
+        other.write_text(f"## Rules\n\n- curto (ledger: 1)\n- dele (ledger: 2)\n\n{measured}",
+                         encoding="utf-8")
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", "- ok")
+        self.assertEqual((rc, out["shared_profiles"]["contacts/c-0010.md"]["rules"]), (0, 1))
+        text = other.read_text(encoding="utf-8")
+        self.assertNotIn("curto", text)
+        self.assertIn("dele (ledger: 2)", text)
+        self.assertIn(measured, text)
+
+    # Sixth independent review, of 87a9be04.
+    def test_reference_outside_a_rule_item_is_reported_with_its_file(self):
+        edits = f"- 1 {self.a} a\n"
+        for rule in ("nunca Aninha (ledger: 1)", "- r1 (ledger: 1)\n\nnunca Aninha (ledger: 1)",
+                     "## Regras\n\n- x (ledger: 1)"):
+            with self.subTest(rule=rule):
+                rc, out, _ = self.rules_case(edits, rule)
+                self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
+
+    def test_note_after_a_removed_rule_stays(self):
+        rc, _, text = self.rules_case(f"- 1 {self.a} a\n", "- r1 (ledger: 1)\n  mais r1",
+                                      "", "Nota do dono")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("r1", text)
+        self.assertIn("Nota do dono", text)
+        _, _, text = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", "- r0 (ledger: 2)",
+                                     "- r1 (ledger: 1)", "", "Nota do dono")
+        self.assertIn("- r0 (ledger: 2)\n\nNota do dono", text)   # still a separate note
+
+    def test_label_with_underscore_is_masked_in_the_report(self):
+        (self.cfg / "profiles/categories/Beto_Exemplo.md").write_text(
+            "## Rules\n\n- q (ledger: 9)\n", encoding="utf-8")
+        rc, out, _ = self.erase_ana()
+        self.assertEqual(rc, 2)
+        self.assertNotIn("exemplo", json.dumps(out).lower())
+
+    def test_mask_handles_underscores_on_either_side(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        from contacts import Names
+        for label, name, shown in (("Beto_Exemplo", "Beto_Exemplo.md", "<contact>.md"),
+                                   ("Beto_Exemplo", "Beto Exemplo.md", "<contact>.md"),
+                                   ("Close", "close_friends.md", "<contact>_friends.md"),
+                                   ("_", "a_b.md", "a_b.md"),
+                                   ("Beto", "+55 11 90000-0000.md", "<unknown>.md"),
+                                   ("Beto", "11-90000-0000.md", "<unknown>.md"),
+                                   ("Beto", "+55_11_90000_0000.md", "<unknown>.md"),
+                                   ("Beto", "11\u00a090000\u20110000.md", "<unknown>.md")):
+            with self.subTest(label=label, name=name):
+                names = Names({"c-0001": {"label": label}}, {})
+                self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
+        for ts in ("20261222101112", "1797934272", "2026-12-22t10:11:12z", "2026-12-22 10-11-12"):
+            self.assertEqual(names.mask(f"outbox/{ts}-x.md"), f"outbox/{ts}-x.md")
+        self.assertEqual(names.mask("outbox/+5511900000000-x.md"), "outbox/<unknown>-x.md")
+
+    def test_only_a_real_line_id_removes_a_rule(self):
+        # "4" is text of her edit, and it is the id of an edit of his.
+        rc, _, text = self.rules_case(f"- 4 vezes, disse {self.a}\n- 4 {self.b} b\n",
+                                      "- regra do beto (ledger: 4)")
+        self.assertEqual(rc, 0)
+        self.assertIn("regra do beto", text)
+        # The same id on two edits: nobody can tell which one the rule came from.
+        rc, out, text = self.rules_case(f"- 4 {self.a} a\n- 4 {self.b} b\n", "- r (ledger: 4)")
+        self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
+        self.assertIn("- r", text)
+        self.assertEqual(self.erase_ana()[0], 2)          # a rerun finds the same doubt
+
+    def test_edit_in_the_older_format_leaves_its_rule_reported(self):
+        rc, out, _ = self.rules_case(f"- {self.a} nunca abs\n", "- nunca abs (ledger: 1)")
+        self.assertEqual((rc, out["unverifiable_rules"]), (2, 1))
+
+    def test_subheading_after_a_removed_rule_stays(self):
+        rc, _, text = self.rules_case(f"- 1 {self.a} a\n- 2 {self.b} b\n", "### clientes",
+                                      "- r1 (ledger: 1)", "### amigos", "- r2 (ledger: 2)")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("r1", text)
+        self.assertIn("### amigos\n- r2", text)
+
+    def test_indented_entry_does_not_join_another_contact(self):
+        edits = self.state / "edits-ledger.md"
+        edits.write_text(f"## {self.b}\n\n- x\n\n## {self.a}\n\n- y\n  - c-0010 z\n"
+                         f"\n## fim\n\n- c-0010 w\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 2)          # one entry, two owners
+        edits.write_text(f"## {self.b}\n\n- x\n\n## {self.a}\n\n  - {self.b} z\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertIn("## (erased contact)\n\n  - ", edits.read_text(encoding="utf-8"))
+
+    def test_truncated_contacts_row_is_not_trusted(self):
+        p = self.cfg / "profiles/global.md"
+        p.write_text("## Measured per source\n\n### source: gmail · learned_at: 2026-12-20\n"
+                     "| contacts\n", encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertNotIn("### source", p.read_text(encoding="utf-8"))
+
+    def test_comments_go_even_when_the_contact_opted_out(self):
+        (self.state / "optout.jsonl").write_text(
+            json.dumps({"contact_id": "c-0001", "ai_disabled": True}) + "\n", encoding="utf-8")
+        self.assertEqual(self.left(), (0, []))
+        text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("Ana's entry", text)
+        self.assertIn("ana@example.com", text)
+
+    def test_malformed_contacts_are_refused_without_leaking(self):
+        for body in ('  c-0001:\n    match: ana@example.com\n', "  c-0001:\n    match: 55119\n",
+                     "  c-0001:\n    match: [011987654321]\n",
+                     '  c-a:\n    match: ["a@example.com"]\n  C-A:\n    match: ["b@example.com"]\n',
+                     "  c-0001:\n    match:\n# x\n    bad ana@example.com\n"):
+            with self.subTest(body=body):
+                (self.cfg / "contacts.yaml").write_text("contacts:\n" + body, encoding="utf-8")
+                for args in (("resolve",), ("erase", "--contact-id", "c-0001")):
+                    rc, _, err = self.run_cli(*args, stdin="x\n")
+                    self.assertEqual((rc, json.loads(err)["error"]), (1, "bad_input"))
+                    self.assertNotIn("example.com", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
