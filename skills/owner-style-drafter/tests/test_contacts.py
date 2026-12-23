@@ -569,8 +569,8 @@ class ContactsTests(unittest.TestCase):
         edits = f"- 1 {self.a} a\n"
         other = self.cfg / "profiles/contacts/c-0010.md"
         for title in ("Measured", "Pooled", "Exemplars", "Provenance"):
-            for rule, field in (("- x (ledger: 1)", "rules_to_fix_in"),
-                                ("### Rules\n\n- x (ledger: 1)", "rules_to_fix_in"),
+            for rule, field in (("- x (ledger: 1)", "rules_to_review_in"),
+                                ("### Rules\n\n- x (ledger: 1)", "rules_to_review_in"),
                                 ("x, ledger entry 1", "rules_to_review_in")):
                 with self.subTest(title=title, rule=rule):
                     other.write_text(f"## {title}\n\n{rule}\n", encoding="utf-8")
@@ -578,12 +578,13 @@ class ContactsTests(unittest.TestCase):
                     self.assertEqual((rc, out[field]), (2, ["contacts/c-0010.md"]))
         other.unlink()
         rc, out, text = self.rules_case(edits, "- ok", "", "## Provenance", "", "- x (ledger: 1)")
-        self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+        self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
         self.assertIn("- x (ledger: 1)", text)
 
     def test_undocumented_profile_files_are_read_and_not_named(self):
         edits = f"- 1 {self.a} a\n"
         for name, shown in (("contacts/nova@example.com.md", "contacts/<unknown>"),
+                            ("categories/nova@example.com.md", "categories/<unknown>"),
                             ("contacts/sub/x.md", "contacts/<unknown>"),
                             ("categories/a/b.md", "categories/a/b.md"),
                             ("global.md.bak", "global.md.bak")):
@@ -593,9 +594,42 @@ class ContactsTests(unittest.TestCase):
                 body = "## Regras\n\n- x (ledger: 1)\n"
                 f.write_text(body, encoding="utf-8")
                 rc, out, _ = self.rules_case(edits, "- ok")
-                self.assertEqual((rc, out["rules_to_fix_in"]), (2, [shown]))
+                self.assertEqual((rc, out["rules_to_review_in"]), (2, [shown]))
                 self.assertEqual(f.read_text(encoding="utf-8"), body)
                 f.unlink()
+
+    def test_item_that_groups_rules_of_two_contacts_is_kept(self):
+        edits = f"- 1 {self.a} a\n- 2 {self.b} b\n"
+        for rule in ("- Saudacao\n  - com oi\n  - sem emoji (ledger: 2)\n  - nunca x (ledger: 1)",
+                     "- curto (ledger: 2), nao escrever '(ledger: 1)'"):
+            for flags in ((), ("--rules-reviewed",)):
+                with self.subTest(rule=rule, flags=flags):
+                    rc, out, text = self.rules_case(edits, rule, flags=flags)
+                    self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+                    self.assertIn(rule, text)
+
+    def test_literal_reference_in_an_exemplar_can_be_reviewed(self):
+        ex = f"1. texto (ledger: 1) (source: g; contact: {self.b})"
+        for flags, code in (((), 2), (("--rules-reviewed",), 0)):
+            rc, _, text = self.rules_case(f"- 1 {self.a} a\n", "- ok", "", "## Exemplars", "", ex,
+                                          flags=flags)
+            self.assertEqual(rc, code)
+            self.assertIn(ex, text)
+
+    def test_rule_lost_with_an_exemplar_is_announced_in_the_plan(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(f"- 2 {self.b} b\n", encoding="utf-8")
+        (self.cfg / "profiles/global.md").write_text(
+            "## Exemplars\n\n- curto (ledger: 2)\n", encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "c-0001")
+        self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
+
+    def test_counts_of_unknown_files_add_up(self):
+        for n in (1, 2):
+            (self.cfg / f"profiles/contacts/n{n}@example.com.md").write_text(
+                "## Rules\n\n" + "- x (ledger: 1)\n" * n, encoding="utf-8")
+        rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "- ok")
+        self.assertEqual((rc, out["shared_profiles"]["contacts/<unknown>"]["rules"]), (0, 3))
 
     def test_template_text_is_not_a_mention(self):
         rc, out, _ = self.rules_case(f"- 1 {self.a} a\n", "## Rules (promoted from the edits ledger)",
@@ -621,7 +655,7 @@ class ContactsTests(unittest.TestCase):
                      "## Regras\n\n- x (ledger: 1)"):
             with self.subTest(rule=rule):
                 rc, out, _ = self.rules_case(edits, rule)
-                self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
+                self.assertEqual((rc, out["rules_to_review_in"]), (2, ["global.md"]))
 
     def test_note_after_a_removed_rule_stays(self):
         rc, _, text = self.rules_case(f"- 1 {self.a} a\n", "- r1 (ledger: 1)\n  mais r1",

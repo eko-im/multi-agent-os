@@ -230,13 +230,13 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
 Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
 with `--apply`. Exit 0 = applied and re-read, nothing left. Exit 2 = files in `remaining`
 still mention the contact (for example a free-text rule), edit entries name no contact, or a
-reference cannot be trusted: its edit does not exist, its line id is used twice, or it is outside
-the `Rules` list (`rules_to_fix_in` names the profile; fix, move or remove it):
+reference cannot be trusted: its edit does not exist, its line id is used twice, or one list item
+groups rules of several edits (`rules_to_fix_in` names the profile; fix, split or remove it):
 fix them with the owner and run it again; the `contacts.yaml` entry stays until then. Files in
 `label_only` contain just the contact's label, which may be a common word: the owner reads
 them, fixes the real mentions, then repeats with `--labels-reviewed`. Profiles in
-`rules_to_review_in` mention the ledger in some other way than one final `(ledger: 1, 2)`: the owner reads
-them, rewrites real references in that form, then repeats with `--rules-reviewed`. Exit 1 =
+`rules_to_review_in` mention the ledger outside the `Rules` list, or in some other way than one
+final `(ledger: 1, 2)`: before `--apply`, the owner reads them, moves misplaced rules to `Rules`, rewrites real references in that form, then repeats with `--rules-reviewed`. Exit 1 =
 refused, nothing was changed (bad file, symbolic link, or stored hashes that this key does not
 explain). Exit 3 = failed part way: run the same command again. Never replace it with hand edits.
 

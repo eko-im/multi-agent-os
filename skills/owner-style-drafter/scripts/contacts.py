@@ -161,8 +161,8 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
     A block whose contributors cannot be checked is removed too. Any removed block makes every
     pooled field stale: a median cannot be un-pooled. A rule promoted from an erased edit
     (`edit_ids`) goes too. The last two values count references whose source edit cannot be
-    established (a line that no longer exists, an id used by two edits, a reference that is not
-    in a rule), and texts that mention the ledger in another way. `rules_only` is for another
+    established (a line that no longer exists, an id used by two edits) or items that group rules
+    of several edits, and texts that mention the ledger in another way or outside a rule. `rules_only` is for another
     contact's own profile, where everything else belongs to that contact.
     """
     n = {"blocks": 0, "exemplars": 0, "provenance_rows": 0, "stale_fields": 0,
@@ -172,10 +172,13 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
     unverifiable = to_review = 0
 
     def not_a_rule(lines: list[str]) -> None:
-        nonlocal unverifiable, to_review
+        nonlocal to_review
         ids, mention = _cited("\n".join(lines))
-        unverifiable += bool(ids)
-        to_review += mention
+        to_review += bool(ids) or mention
+
+    for sec in sections:  # before anything is removed; a misplaced rule may be in one of these
+        if sec and sec[0].startswith(("## Measured", "## Pooled", "## Exemplars", "## Provenance")):
+            not_a_rule(sec)
 
     for sec in sections:
         if sec and sec[0].startswith("## Measured") and not rules_only:
@@ -226,7 +229,14 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                                 if it[k][:1].strip() and not it[k - 1].strip()), len(it))
                     cited, mention = _cited("\n".join(it[:end]))
                     not_a_rule(it[end:])
-                    if cited & (edit_ids - kept_ids):
+                    erased = edit_ids - kept_ids
+                    every = {i for r in _REF.findall("\n".join(it[:end]))
+                             for i in re.findall(r"\d+", r)}
+                    if cited & erased and not every <= erased | cited:
+                        unverifiable += 1  # grouped rules of several edits: the owner splits them
+                        kept_rules += it
+                        continue
+                    if cited & erased:
                         n["rules"] += 1
                         kept_rules += it[end - 1:] if end < len(it) else []  # with its blank line
                         continue
@@ -249,9 +259,6 @@ def erase_from_shared(text: str, h: str, edit_ids: set[str],
                         drop.add(i)
             n["provenance_rows"] += len(drop)
             sec[:] = [ln for i, ln in enumerate(sec) if i not in drop]
-    for sec in sections:  # a rule added at the end of the file lands in one of these
-        if sec and sec[0].startswith(("## Measured", "## Pooled", "## Exemplars", "## Provenance")):
-            not_a_rule(sec)
     return "\n".join(ln for sec in sections for ln in sec).rstrip("\n") + "\n", n, unverifiable, to_review
 
 
@@ -375,6 +382,7 @@ class Names:
 
     def mask(self, rel: str) -> str:
         rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
+        rel = re.sub(r"[^\s/<>]+@[^\s/<>]+|\+?\d{10,}", "<unknown>", rel)  # not in contacts.yaml
         parts = [(x, _plain(x)) for x in rel.split("/")]
         return "/".join(self.in_paths.sub("<contact>", y) if self.in_paths.search(y) else x
                         for x, y in parts)
@@ -523,7 +531,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
                 new, counts, unknown, mentions = erase_from_shared(text, h, edit_ids, kept_ids, own)
             else:  # not a documented profile: read it, never edit it
                 ids_there, mentions = _cited(text)
-                new, counts, unknown = text, {}, int(bool(ids_there))
+                new, counts, unknown = text, {}, 0
+                mentions = mentions or bool(ids_there)
             if own:  # ids are not private; any other name may be a handle
                 known = len(rel.parts) == 2 and p.suffix == ".md" and p.stem in contacts
                 shown = str(rel) if known else "contacts/<unknown>"
@@ -536,7 +545,9 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
                 report["rules_to_review_in"].append(shown)
             if any(counts.values()):
                 writes[p] = new
-                report["shared_profiles"][shown] = counts
+                seen = report["shared_profiles"].setdefault(shown, dict.fromkeys(counts, 0))
+                for key, v in counts.items():
+                    seen[key] += v
         kept = [r for r, o in zip(rows, owners) if o != h]
         report["ledger_lines"] = len(rows) - len(kept)
         if len(kept) != len(rows):
