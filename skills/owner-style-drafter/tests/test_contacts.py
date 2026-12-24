@@ -583,6 +583,26 @@ class ContactsTests(unittest.TestCase):
                         rc, out, _ = self.erase_ana()
                         self.assertEqual((rc, out[field]), (2, ["notes.txt"]))
 
+    def test_legacy_encoding_does_not_add_ledger_rows_or_edits(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "ledger.jsonl").write_bytes(
+            f'{{"contact_hmac": "{self.b}", "approver": "João"}}\n'.encode("cp1252"))
+        (self.state / "edits-ledger.md").write_bytes("# Edições\n".encode("cp1252"))
+        before = (self.state / "ledger.jsonl").read_bytes()
+        rc, out, err = self.erase_ana()
+        self.assertEqual(rc, 0, (out, err))
+        self.assertEqual((self.state / "ledger.jsonl").read_bytes(), before)
+
+    def test_refusal_does_not_name_an_unknown_contact_file(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(f"- 1 {self.a} a\n", encoding="utf-8")
+        (self.cfg / "profiles/contacts/maria.souza_tg.md").write_bytes(
+            b"## Rules\n\n- a\0 (ledger: 1)\n")
+        rc, _, err = self.erase_ana()
+        self.assertEqual(rc, 1)
+        self.assertIn("profiles/contacts/<unknown>", err)
+        self.assertNotIn("maria", err)
+
     def test_refusal_names_the_file_with_a_nul_byte(self):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
         (self.state / "edits-ledger.md").write_text(f"- 1 {self.a} a\n", encoding="utf-8")
@@ -748,9 +768,10 @@ class ContactsTests(unittest.TestCase):
                 names = Names({"c-0001": {"label": label}}, {})
                 self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
         for ts in ("20261222101112", "1797934272", "1797934272123", "2026-12-22t10:11:12z",
-                   "2026-12-22 10-11-12", "20261222t101112z", "2026-12-22", "20261222101112123"):
+                   "2026-12-22 10-11-12", "20261222t101112z", "2026-12-22", "20261222101112123",
+                   "1920000000", "1797934272123456", "20261222t101112123456"):
             self.assertEqual(names.mask(f"outbox/{ts}-x.md"), f"outbox/{ts}-x.md")
-        for phone in ("5511900000000", "11900000000", "1130000000"):
+        for phone in ("11-3055-1234", "5511900000000", "11900000000", "1130000000"):
             self.assertEqual(names.mask(f"outbox/{phone}-x.md"), "outbox/<unknown>-x.md")
             self.assertEqual(names.mask(f"outbox/20261222-{phone}-x.md"),
                              "outbox/20261222-<unknown>-x.md")

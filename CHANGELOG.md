@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `contacts.py erase` finds a contact named by the first word of a UTF-16 file, and labels with
   letters outside Latin-1 there.
-- The report masks a phone number at the start of an outbox file name, and a refusal names the file
+- The report masks a number at the start of an outbox file name unless it looks like a timestamp
+  (a landline may look like one), and a refusal names the file
   that is not UTF-8 or has a NUL byte.
 
 ### Added — `owner-style-drafter` `0.3.0`: contact identity and tested per-contact erase

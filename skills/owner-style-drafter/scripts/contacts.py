@@ -319,11 +319,17 @@ class Tree:
             self.text[p] = raw.decode("utf-8")
         except ValueError:  # searchable text only; such a file is never rewritten
             self.not_utf8.add(p)
-            # UTF-16 in either byte order, starting at any offset inside a binary file.
-            wide = [raw[k:].decode(enc, "replace")
-                    for enc in ("utf-16-le", "utf-16-be") for k in (0, 1)]
-            self.text[p] = "\n".join([raw.decode("utf-8", "replace"),
-                                      raw.replace(b"\0", b"").decode("latin-1"), *wide])
+            self.text[p] = raw.decode("utf-8", "replace") + "\n" + \
+                raw.replace(b"\0", b"").decode("latin-1")
+
+    def as_utf16(self, p: Path):
+        """A file that is not UTF-8, read as UTF-16, one reading at a time: only for finding
+        names, never parsed. A name glued to other letters in a binary file can still be missed."""
+        if p in self.not_utf8:
+            raw = p.read_bytes()
+            for enc in ("utf-16-le", "utf-16-be"):
+                for start in (0, 1):
+                    yield raw[start:].decode(enc, "replace")
 
     def rel(self, p: Path) -> str:
         return str(next(p.relative_to(r) for r in self.roots if r in p.parents))
@@ -345,11 +351,11 @@ def _any_of(words) -> re.Pattern:
     return re.compile(rf"(?<![^\W_])(?:{alts})(?![^\W_])")
 
 
-# Epoch seconds or milliseconds (2023 to 2033), or a date with an optional time. A longer or
-# different run of digits may be a phone number.
+# Epoch seconds, milliseconds or microseconds (2023 to 2033), or a date with an optional time
+# written with one separator. Other long numbers may be phone numbers.
 _DRAFT_TS = re.compile(
-    r"outbox/(?:1[78]\d{8}(?:\d{3})?|20\d\d-?[01]\d-?[0-3]\d"
-    r"(?:[t _-]?[0-2]\d[:.-]?[0-5]\d(?:[:.-]?[0-5]\d(?:[.,]?\d{3})?)?)?z?)(?!\d)")
+    r"outbox/(?:1[789]\d{8}(?:\d{3}){0,2}|20\d\d-?[01]\d-?[0-3]\d"
+    r"(?:[t _-]?[0-2]\d([:.-]?)[0-5]\d(?:\1[0-5]\d(?:[.,]?\d{3}(?:\d{3})?)?)?)?z?)(?!\d)")
 
 
 class Names:
@@ -577,7 +583,10 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
     new_book = _without_contacts(files[book], ids - keep)
     if bad := tree.not_utf8 & {book, optout, *writes}:
         raise InputError("a file that must be rewritten is not UTF-8 or has a NUL byte: " +
-                         ", ".join(sorted(names.mask(tree.rel(p)) for p in bad)))
+                         ", ".join(sorted(
+                             "profiles/contacts/<unknown>"
+                             if profiles / "contacts" in p.parents and p.stem not in contacts
+                             else names.mask(tree.rel(p)) for p in bad)))
 
     def remaining(paths: dict[Path, str], folders: list[Path]) -> tuple[list[str], list[str]]:
         """(certain, label only): what still names an erased contact, in its name or text."""
@@ -590,6 +599,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             elif p == optout:
                 continue
             kinds = {names.mentions(rel, who), names.mentions(text, who)}
+            if p in paths:
+                kinds |= {names.mentions(wide, who) for wide in tree.as_utf16(p)}
             if everyone and (_hashes(rel) or _hashes(text)):  # no key needed to see a hash
                 kinds.add("sure")
             kind = "sure" if "sure" in kinds else "label" if "label" in kinds else ""
