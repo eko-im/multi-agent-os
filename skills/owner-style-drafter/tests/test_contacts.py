@@ -571,6 +571,78 @@ class ContactsTests(unittest.TestCase):
                 self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
                 self.assertIn(rule, text)
 
+    def test_utf16_first_word_and_non_latin_label_are_found(self):
+        book = CONTACTS.replace("Ana Exemplo", "Łukasz Test")
+        for enc in ("utf-16", "utf-16-le", "utf-16-be"):
+            for text, field in (("ana@example.com is a friend", "remaining"),
+                                ("oi Łukasz Test", "label_only")):
+                for pad in (b"", b"\0"):
+                    with self.subTest(enc=enc, text=text, pad=pad):
+                        (self.cfg / "contacts.yaml").write_text(book, encoding="utf-8")
+                        (self.cfg / "notes.txt").write_bytes(pad + text.encode(enc))
+                        rc, out, _ = self.erase_ana()
+                        self.assertEqual((rc, out[field]), (2, ["notes.txt"]))
+
+    def test_bare_hash_in_utf16_is_found(self):
+        raw = ("\u0142" + self.a + "\n").encode("utf-16-be")
+        for cid, name, code in (("all", "notes.txt", 2), ("c-0010", "profiles/global.md", 1)):
+            with self.subTest(cid=cid):
+                book = CONTACTS if cid == "all" else CONTACTS.replace("c-0001", "c-0099")
+                (self.cfg / "contacts.yaml").write_text(book, encoding="utf-8")
+                (self.cfg / name).write_bytes(raw)
+                rc, out, _ = self.run_cli("erase", "--contact-id", cid, "--apply")
+                self.assertEqual(rc, code)
+                if cid == "all":
+                    self.assertEqual(out["remaining"], [name])
+                (self.cfg / name).unlink()
+
+    def test_utf16_file_written_during_apply_is_found(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        import contacts
+        from unittest import mock
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        real, note = contacts._replace_all, self.cfg / "notes.txt"
+
+        def late(writes):
+            real(writes)
+            note.write_bytes("ana@example.com\n".encode("utf-16"))
+        with mock.patch.object(contacts, "_replace_all", late), \
+                mock.patch.dict(os.environ, {"OWNER_STYLE_DRAFTER_HMAC_KEY": "k" * 64}):
+            rc, out = contacts.erase(self.cfg, self.state, "c-0001", True, False)
+        self.assertEqual((rc, out["remaining"], out["contact_entries_removed"]),
+                         (2, ["notes.txt"], 0))
+
+    def test_legacy_encoding_does_not_add_ledger_rows_or_edits(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "ledger.jsonl").write_bytes(
+            f'{{"contact_hmac": "{self.b}", "approver": "João"}}\n'.encode("cp1252"))
+        (self.state / "edits-ledger.md").write_bytes("# Edições\n".encode("cp1252"))
+        before = (self.state / "ledger.jsonl").read_bytes()
+        rc, out, err = self.erase_ana()
+        self.assertEqual(rc, 0, (out, err))
+        self.assertEqual((self.state / "ledger.jsonl").read_bytes(), before)
+
+    def test_refusal_does_not_name_an_unknown_contact_file(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(f"- 1 {self.a} a\n", encoding="utf-8")
+        (self.cfg / "profiles/contacts/maria.souza_tg.md").write_bytes(
+            b"## Rules\n\n- a\0 (ledger: 1)\n")
+        rc, _, err = self.erase_ana()
+        self.assertEqual(rc, 1)
+        self.assertIn("profiles/contacts/<unknown>", err)
+        self.assertNotIn("maria", err)
+
+    def test_refusal_names_the_file_with_a_nul_byte(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(f"- 1 {self.a} a\n", encoding="utf-8")
+        f = self.cfg / "profiles/global.md"
+        f.write_bytes(b"## Rules\n\n- a\0 (ledger: 1)\n")
+        rc, _, err = self.erase_ana()
+        self.assertEqual(rc, 1)
+        self.assertIn("NUL byte: profiles/global.md", err)
+        self.assertIn(b"\0", f.read_bytes())
+
     def test_utf16_file_without_bom_is_searched(self):
         for enc in ("utf-16-le", "utf-16-be"):
             with self.subTest(enc=enc):
@@ -725,8 +797,15 @@ class ContactsTests(unittest.TestCase):
             with self.subTest(label=label, name=name):
                 names = Names({"c-0001": {"label": label}}, {})
                 self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
-        for ts in ("20261222101112", "1797934272", "2026-12-22t10:11:12z", "2026-12-22 10-11-12"):
+        for ts in ("20261222101112", "1797934272", "1797934272123", "2026-12-22t10:11:12z",
+                   "2026-12-22 10-11-12", "20261222t101112z", "2026-12-22", "20261222101112123",
+                   "1920000000", "1797934272123456", "20261222t101112123456",
+                   "20261222-101112.123456"):
             self.assertEqual(names.mask(f"outbox/{ts}-x.md"), f"outbox/{ts}-x.md")
+        for phone in ("11-3055-1234", "201012345678", "5511900000000", "11900000000", "1130000000"):
+            self.assertEqual(names.mask(f"outbox/{phone}-x.md"), "outbox/<unknown>-x.md")
+            self.assertEqual(names.mask(f"outbox/20261222-{phone}-x.md"),
+                             "outbox/20261222-<unknown>-x.md")
         self.assertEqual(names.mask("outbox/+5511900000000-x.md"), "outbox/<unknown>-x.md")
 
     def test_only_a_real_line_id_removes_a_rule(self):

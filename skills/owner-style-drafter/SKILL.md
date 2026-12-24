@@ -236,7 +236,7 @@ or reword a quoted one), or the file is not a documented profile (fix or delete 
 the owner and run it again; the `contacts.yaml` entry stays until then. Files in `label_only`
 contain just the contact's label, which may be a common word: the owner reads them, fixes the real
 mentions, then repeats with `--labels-reviewed`. Profiles in `rules_to_review_in` mention the
-ledger outside the `Rules` list, or in some other way than one final `(ledger: 1, 2)`: before
+ledger outside the `Rules` list, or in some other form than `(ledger: 1, 2)`: before
 `--apply`, the owner reads them, moves misplaced rules to `Rules` (one inside a removed exemplar
 or Measured block is deleted with it), rewrites real references in that form, then repeats with
 `--rules-reviewed`, which also deletes a rule of this contact that has such a mention. Exit 1 = refused, nothing was changed (bad file, symbolic link, or stored
