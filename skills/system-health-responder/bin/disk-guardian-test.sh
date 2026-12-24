@@ -198,6 +198,8 @@ ck "hard-link target outside the state dir untouched" "$(cat "$HL")" "keep"
 rm -f "$S/.healthy-streak"
 EXTRA="_DHG_LOCKED=1" run --dry-run; ck "worker not under lockf -> refuses (exit 1)" "$?" "1"
 chmod 770 "$S"; run --dry-run; ck "group-writable state dir -> refuses (exit 1)" "$?" "1"; chmod 700 "$S"
+env -i PATH="$SB:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$H" DHG_STATE_DIR="$TMP/nl"$'\n'"/state" /bin/bash "$G" --dry-run >/dev/null 2>&1
+ck "state dir with a newline -> refuses (exit 2)" "$?" "2"   # direct call: run() word-splits EXTRA, which would split the newline
 [ ! -e "$S/offenders.tsv" ] || mv "$S/offenders.tsv" "$TMP/offenders.keep"; mkfile -n 17m "$S/offenders.tsv"
 run --dry-run; ck "state file over 16 MiB -> refuses (exit 1)" "$?" "1"
 rm -f "$S/offenders.tsv"; [ ! -e "$TMP/offenders.keep" ] || mv "$TMP/offenders.keep" "$S/offenders.tsv"

@@ -48,6 +48,7 @@ STATE_DIR="$(printf '%s' "${DHG_STATE_DIR:-$HOME/.local/state/disk-health-guardi
 [ "$STATE_DIR" = / ] || STATE_DIR="${STATE_DIR%/}"
 case "$STATE_DIR" in /*) ;; *) emit_err -32602 "state dir must be an absolute path"; exit 2 ;; esac
 case "$STATE_DIR/" in */./*|*/../*) emit_err -32602 "state dir must not contain . or .. components"; exit 2 ;; esac
+case "$STATE_DIR" in *[[:cntrl:]]*) emit_err -32602 "state dir must not contain control characters (newline, tab)"; exit 2 ;; esac   # find output is newline-delimited
 LOG="$STATE_DIR/guardian.log"; CONTRACT="$STATE_DIR/disk-health.json"
 CENSUS_TSV="$STATE_DIR/census.tsv"; OFFENDER_TSV="$STATE_DIR/offenders.tsv"
 SAMPLES_V2="$STATE_DIR/samples.v2"; LOCK_FILE="$STATE_DIR/.guardian.flock"

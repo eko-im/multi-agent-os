@@ -22,7 +22,7 @@ Unknown options exit 2 with a JSON-RPC error on stderr. The run lock is `.guardi
 held by `lockf(1)`: the script re-executes itself under `/usr/bin/lockf -s -k -t 0`, and the worker refuses
 to run when its parent is not `lockf`. A run that finds the lock held logs `SKIP` and exits 0. The kernel
 releases it when `lockf` exits, so no stale lock exists to steal, and no probe holds the lock descriptor.
-`DHG_STATE_DIR` must be absolute, without `.` or `..` components (exit 2 otherwise); repeated and
+`DHG_STATE_DIR` must be absolute, without `.` or `..` components or control characters such as a newline (exit 2 otherwise); repeated and
 trailing slashes are collapsed. A run refuses (exit 1, JSON-RPC error) when the state dir is a symlink, is not owned by the user, is group-
 or other-writable, or one of its fixed state names is not a single-link regular file or (except
 `guardian.log`) is larger than 16 MiB. A seed-named entry that is not a single-link regular file is
