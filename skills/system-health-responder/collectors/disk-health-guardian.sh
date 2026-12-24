@@ -299,7 +299,7 @@ core_classify() {  # $1=spec-class $2=name $3=holders (count, or "unknown" when 
   [ "$h" != unknown ] || { echo operator-decision; return 0; }   # open files not proven absent
   case "$1:$4" in *:unknown) echo operator-decision ;; auto:*|regenerable:*) echo regenerable ;; *) echo operator-decision ;; esac
 }
-PS_ARGS=""; PS_COMM=""; APPS_RUNNING=""; LSOF_SNAP=""; PS_OK=0; APPS_OK=0; LSOF_OK=0   # per-census snapshots, memory only (argv never written)
+PS_ARGS=""; PS_COMM=""; APPS_RUNNING=""; LSOF_SNAP=""; OFF_NEW=""; PS_OK=0; APPS_OK=0; LSOF_OK=0   # per-census snapshots, memory only (argv never written)
 holder_total() {  # $1=ps holders (count|unknown) $2=lsof count ("" = unknown) → count, or unknown when no holder is proven and a source failed
   local h="${1:-unknown}" l="${2:-unknown}"
   case "$h" in *[!0-9]*) h=unknown ;; esac; case "$l" in *[!0-9]*) l=unknown ;; esac
@@ -311,7 +311,8 @@ holder_total() {  # $1=ps holders (count|unknown) $2=lsof count ("" = unknown) �
 holders() {  # $1=path $2=extra ERE → "count|pid:comm,..." (comm = executable basename, never argv)
   local pids p out="" n=0 c
   [ "$PS_OK" = 1 ] || { printf 'unknown|'; return 0; }   # ps failed: holders not proven absent
-  pids="$(printf '%s\n' "$PS_ARGS" | awk -v pre="$1" -v re="$2" -v me="$$" '$1 != me { a = $0; sub(/^ *[0-9]+ /, "", a)
+  # paths and EREs reach awk through ENVIRON: awk -v would interpret backslashes in them
+  pids="$(printf '%s\n' "$PS_ARGS" | DHG_PRE="$1" DHG_RE="$2" awk -v me="$$" 'BEGIN { pre = ENVIRON["DHG_PRE"]; re = ENVIRON["DHG_RE"] } $1 != me { a = $0; sub(/^ *[0-9]+ /, "", a)
            if (index(a, pre) || (re != "" && a ~ re)) print $1 }')"
   for p in $pids; do
     n=$((n + 1)); [ "$n" -le 3 ] || continue
@@ -339,7 +340,7 @@ measure() {  # $1=path [$2=timeout] → "kb newest_file_mtime files path_mtime r
 lsof_count() {  # $1=path → open files under it (from the census lsof snapshot) or "" when unknown
   [ "$LSOF_OK" = 1 ] || { printf ''; return 0; }   # lsof failed, timed out or was cut at the cap: unknown, not zero
   [ -s "$LSOF_SNAP" ] || { echo 0; return 0; }
-  awk -v pre="$1/" -v f="$1" 'substr($0,1,1) == "n" { p = substr($0, 2); if (p == f || index(p, pre) == 1) c++ } END { print c + 0 }' "$LSOF_SNAP"
+  DHG_P="$1" awk 'BEGIN { f = ENVIRON["DHG_P"]; pre = f "/" } substr($0,1,1) == "n" { p = substr($0, 2); if (p == f || index(p, pre) == 1) c++ } END { print c + 0 }' "$LSOF_SNAP"
 }
 holder_re() { case "$1" in uv) echo '(^|/)uvx?( |$)' ;; _npx|_cacache) echo '(^|/)(npx|npm)( |$)' ;; *) echo '' ;; esac; }
 # shellcheck disable=SC2254  # exclude entries are globs by design
@@ -376,29 +377,35 @@ census_offenders() {  # known producer patterns: match count, allocated KB, live
     if [ "$cnt" -gt 0 ] && [ "$rem" -ge 1 ]; then
       kb="$(bounded "$rem" ${LOWPRIO[@]+"${LOWPRIO[@]}"} find "${hits[@]}" -xdev -type f -exec stat -f '%b' {} + 2>/dev/null | awk '{ b += $1 } END { printf "%d", b / 2 }' || true)"
     fi
-    if [ -n "$re" ]; then if [ "$PS_OK" = 1 ]; then live="$(printf '%s\n' "$PS_ARGS" | awk -v re="$re" '{ a = $0; sub(/^ *[0-9]+ /, "", a); if (a ~ re) c++ } END { print c + 0 }')"; else live=-; fi; fi
+    if [ -n "$re" ]; then if [ "$PS_OK" = 1 ]; then live="$(printf '%s\n' "$PS_ARGS" | DHG_RE="$re" awk 'BEGIN { re = ENVIRON["DHG_RE"] } { a = $0; sub(/^ *[0-9]+ /, "", a); if (a ~ re) c++ } END { print c + 0 }')"; else live=-; fi; fi
     ( printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$cnt" "${kb:-0}" "$live" "$note" ) >>"$ot" 2>/dev/null || { rm -f "$ot"; return 1; }
   done
-  if [ "$(stat -f %z "$ot" 2>/dev/null || echo $(( STATE_MAX_BYTES + 1 )))" -le "$STATE_MAX_BYTES" ] && mv -fh "$ot" "$OFFENDER_TSV"; then return 0; fi
-  rm -f "$ot"; return 1   # never install a table the next tick would refuse
+  # left for run_census to install together with census.tsv, never a table the next tick would refuse
+  if [ "$(stat -f %z "$ot" 2>/dev/null || echo $(( STATE_MAX_BYTES + 1 )))" -le "$STATE_MAX_BYTES" ]; then OFF_NEW="$ot"; return 0; fi
+  rm -f "$ot"; return 1
 }
+brem() {  # $1=cap seconds → a census probe deadline: the cap or the budget left, at least 1 s
+  local r=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); [ "$r" -le "$1" ] || r=$1; [ "$r" -ge 1 ] || r=1; echo "$r"; }
+census_abort() {  # removes what a census tick left: its temp files, the unset offenders table, the lsof snapshot
+  rm -f ${cn:+"$cn"} ${co:+"$co"} ${ct:+"$ct"} ${OFF_NEW:+"$OFF_NEW"} ${LSOF_SNAP:+"$LSOF_SNAP"}; OFF_NEW=""; LSOF_SNAP=""; }
 run_census() {  # round-robin, budget-bounded; unmeasured entries keep their previous row
-  local n i j cur rem pt p m kb nm files rc dm hold hn hl lo app cls pa gk gr done_n=0 now base cn co ct hc ar ok off_ok=1
+  local n i j cur rem pt p m kb nm files rc dm hold hn hl lo app cls pa gk gr done_n=0 now base cn="" co="" ct="" hc ar ok off_ok=1
   CENSUS_T0=$SECONDS; now=$(date +%s); census_expand; n=${#E_P[@]}; [ -e "$CENSUS_TSV" ] || put "$CENSUS_TSV" </dev/null
   # ucomm is the kernel's executable name; comm can show a title the process rewrote (argv, secrets)
   PS_OK=0; PS_ARGS=""; PS_COMM=""
-  if PS_ARGS="$(bounded 5 ps -Ao pid=,args= 2>/dev/null)" && PS_COMM="$(bounded 5 ps -Ao pid=,ucomm= 2>/dev/null)"; then PS_OK=1; else PS_ARGS=""; PS_COMM=""; fi
+  if PS_ARGS="$(bounded "$(brem 5)" ps -Ao pid=,args= 2>/dev/null)" && PS_COMM="$(bounded "$(brem 5)" ps -Ao pid=,ucomm= 2>/dev/null)"; then PS_OK=1; else PS_ARGS=""; PS_COMM=""; fi
   LSOF_SNAP="$(mktemp "$STATE_DIR/.lsof.XXXXXX")" || LSOF_SNAP=""; LSOF_OK=0
   APPS_OK=0; APPS_RUNNING=""
-  if APPS_RUNNING="$(bounded 5 lsappinfo list 2>/dev/null)"; then APPS_OK=1; APPS_RUNNING="$(printf '%s\n' "$APPS_RUNNING" | sed -n 's/.*bundleID="\([^"]*\)".*/\1/p')"; else APPS_RUNNING=""; fi
-  if [ -n "$LSOF_SNAP" ] && bounded 10 lsof -nP -w -F n -u "$(id -u)" 2>/dev/null | awk -v h="$HOME/" -v t="$_T/" \
+  if APPS_RUNNING="$(bounded "$(brem 5)" lsappinfo list 2>/dev/null)"; then APPS_OK=1; APPS_RUNNING="$(printf '%s\n' "$APPS_RUNNING" | sed -n 's/.*bundleID="\([^"]*\)".*/\1/p')"; else APPS_RUNNING=""; fi
+  # a UTF-8 locale: without one (launchd sets none) lsof escapes non-ASCII bytes and the paths no longer match
+  if [ -n "$LSOF_SNAP" ] && bounded "$(brem 10)" env LC_ALL=en_US.UTF-8 lsof -nP -w -F n -u "$(id -u)" 2>/dev/null | awk -v h="$HOME/" -v t="$_T/" \
     '{ sub(/^n\/private\/var\//, "n/var/") } substr($0,1,1) == "n" && (index($0, "n" h) == 1 || index($0, "n" t) == 1)' 2>/dev/null \
     | head -c "$STATE_MAX_BYTES" >"$LSOF_SNAP" 2>/dev/null; then LSOF_OK=1; fi   # pipefail: any failure or timeout leaves it unknown
   [ "$LSOF_OK" != 1 ] || [ "$(stat -f %z "$LSOF_SNAP" 2>/dev/null || echo "$STATE_MAX_BYTES")" -lt "$STATE_MAX_BYTES" ] || LSOF_OK=0   # at the cap = cut
   census_offenders || off_ok=0
   cur="$(head -c 64 "$STATE_DIR/.census-cursor" 2>/dev/null || echo 0)"; case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
   [ "$n" -gt 0 ] && cur=$(( cur % n ))
-  cn="$(mktemp "$STATE_DIR/.census-new.XXXXXX")" || return 1
+  cn="$(mktemp "$STATE_DIR/.census-new.XXXXXX")" || { cn=""; census_abort; return 1; }
   for (( i = 0; i < n; i++ )); do
     rem=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); [ "$rem" -ge 2 ] || break
     j=$(( (cur + i) % n )); p="${E_P[$j]}"; base="$(basename "$p")"
@@ -408,24 +415,26 @@ run_census() {  # round-robin, budget-bounded; unmeasured entries keep their pre
     ar=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); lo="$(lsof_count "$p")"; app="$(app_state "$base" "$ar")"
     hc="$(holder_total "$hn" "$lo")"
     cls="$(core_classify "${E_C[$j]}" "$base" "$hc" "$app")"
-    pa=0; ! is_timeout "${rc:-0}" || pa=1
+    pa=0; [ "${rc:-0}" -eq 0 ] || pa=1   # timed out, or find reported an error (unreadable dir): the size is a lower bound
     gk=-; gr=-
-    { read -r gk gr || true; } < <(awk -F'\t' -v p="$p" -v kb="$kb" -v now="$now" -v pa="$pa" '$1 == p && $9 == "0" && pa == "0" && $8 + 0 < now + 0 {
+    { read -r gk gr || true; } < <(DHG_P="$p" awk -F'\t' -v kb="$kb" -v now="$now" -v pa="$pa" 'BEGIN { p = ENVIRON["DHG_P"] } $1 == p && $9 == "0" && pa == "0" && $8 + 0 < now + 0 {
         d = kb - $4; printf "%d %.1f", d, (d / 1024) / ((now - $8) / 3600); f = 1; exit } END { if (!f) print "- -" }' "$CENSUS_TSV" 2>/dev/null || echo '- -')
     ( printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$cls" "${E_H[$j]}" "${kb:-0}" "${files:-0}" \
-      "${nm:-0}" "$dm" "$now" "$pa" "$hn" "${hl:--}" "${lo:--}" "$app" "${gk:--}" "${gr:--}" ) >>"$cn" 2>/dev/null || { rm -f "$cn"; return 1; }
+      "${nm:-0}" "$dm" "$now" "$pa" "$hn" "${hl:--}" "${lo:--}" "$app" "${gk:--}" "${gr:--}" ) >>"$cn" 2>/dev/null || { census_abort; return 1; }
     done_n=$(( done_n + 1 ))
   done
   if [ "$n" -gt 0 ]; then printf '%s\n' $(( (cur + done_n) % n )) | put "$STATE_DIR/.census-cursor" || true; fi
   co="$(mktemp "$STATE_DIR/.census-order.XXXXXX")" || co=""; ct="$(mktemp "$STATE_DIR/.census.XXXXXX")" || ct=""; ok=0
-  # install the merge only when every step wrote in full; otherwise the previous census.tsv stays (e.g. ENOSPC)
-  if [ -n "$co" ] && [ -n "$ct" ] && { [ "$n" -eq 0 ] || ( printf '%s\n' "${E_P[@]}" ) >"$co" 2>/dev/null; } \
+  # install both tables only when every step wrote in full; otherwise the previous census.tsv and
+  # offenders.tsv stay (e.g. ENOSPC). A table over the cap is never installed: the next tick would refuse it.
+  if [ "$off_ok" -eq 1 ] && [ -n "$co" ] && [ -n "$ct" ] && { [ "$n" -eq 0 ] || ( printf '%s\n' "${E_P[@]}" ) >"$co" 2>/dev/null; } \
      && awk -F'\t' 'FILENAME == ARGV[1] { nw[$1] = $0; next } FILENAME == ARGV[2] { od[$1] = $0; next }
               { if ($0 in nw) print nw[$0]; else if ($0 in od) print od[$0] }' "$cn" "$CENSUS_TSV" "$co" >"$ct" 2>/dev/null \
-     && [ "$(stat -f %z "$ct" 2>/dev/null || echo $(( STATE_MAX_BYTES + 1 )))" -le "$STATE_MAX_BYTES" ] && mv -fh "$ct" "$CENSUS_TSV"; then ok=1; fi   # never install a table the next tick would refuse
-  rm -f "$cn" ${co:+"$co"} ${ct:+"$ct"} ${LSOF_SNAP:+"$LSOF_SNAP"}; LSOF_SNAP=""
+     && [ "$(stat -f %z "$ct" 2>/dev/null || echo $(( STATE_MAX_BYTES + 1 )))" -le "$STATE_MAX_BYTES" ] \
+     && mv -fh "$ct" "$CENSUS_TSV" && mv -fh "$OFF_NEW" "$OFFENDER_TSV"; then ok=1; OFF_NEW=""; fi
+  census_abort
   CENSUS_MEASURED=$done_n; CENSUS_TOTAL=$n; CENSUS_DURATION_S=$(( SECONDS - CENSUS_T0 ))
-  [ "$ok" -eq 1 ] && [ "$off_ok" -eq 1 ]   # the caller logs CENSUS-FAILED
+  [ "$ok" -eq 1 ]   # the caller logs CENSUS-FAILED
 }
 
 # ── pure cores: alert level with hysteresis, notification dedupe ────────────────
@@ -475,7 +484,7 @@ SEED_GLOB='NEEDS-AGENT-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][
 seed_created() { date -j -f '%Y%m%dT%H%M%S' "$(basename "$1" .md | sed 's/^NEEDS-AGENT-//')" +%s 2>/dev/null || echo 0; }
 write_seed() {
   local seed t; seed="$STATE_DIR/NEEDS-AGENT-$(date +%Y%m%dT%H%M%S).md"
-  t="$(mktemp "$STATE_DIR/.seed.XXXXXX")" || return 0   # fresh file, then link(2): EEXIST on any existing name, never follows
+  t="$(mktemp "$STATE_DIR/.seed.XXXXXX")" || { log "AGENT-SEED-FAILED no temp file for the seed (disk full?); no seed"; return 0; }   # fresh file, then link(2): EEXIST on any existing name, never follows
   ( printf -- '---\nkind: disk-cleanup-agent-delegation-seed\ncreated: %s\nfree_gb: %s\ncap_pct: %s\nlevel: %s\nguardian_version: %s\n---\n\n' \
       "$(ts)" "$AVAIL_GB" "$CAP_PCT" "$LEVEL" "$DHG_VERSION"
     printf '# Disk reserve %s: diagnose with a macOS specialist\n\n' "$LEVEL"
@@ -495,7 +504,7 @@ handle_seed() {  # dedupe: refresh the newest seed younger than SEED_TTL_H; expi
     age=$(( now - $(seed_created "$f") ))
     if [ "$age" -lt $(( SEED_TTL_H * 3600 )) ]; then keep="$f"; continue; fi
     ( printf '\n---\nEXPIRED %s: older than %sh; superseded by a fresh seed while the condition persists.\n' "$(ts)" "$SEED_TTL_H" ) >>"$f" 2>/dev/null || true
-    mv -fh "$f" "$STATE_DIR/consumed/" && log "SEED-EXPIRED $(basename "$f")"
+    if mv -fh "$f" "$STATE_DIR/consumed/" 2>/dev/null; then log "SEED-EXPIRED $(basename "$f")"; fi
   done < <(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
   if [ -n "$keep" ]; then
     ( printf -- '\n- UPDATE %s level=%s free_gb=%s (deduped, no new seed)\n' "$(ts)" "$LEVEL" "$AVAIL_GB" ) >>"$keep" 2>/dev/null || true
@@ -512,8 +521,9 @@ resolve_seeds() {  # capacity healthy for 2 consecutive runs → seeds to consum
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     ( printf '\n---\nCAPACITY-CONDITION-CLEARED %s: healthy for %s runs; root cause not verified.\n' "$(ts)" "$n" ) >>"$f" 2>/dev/null || true
-    mv -fh "$f" "$STATE_DIR/consumed/" && log "SEED-CAPACITY-CLEARED $(basename "$f")"
+    if mv -fh "$f" "$STATE_DIR/consumed/" 2>/dev/null; then log "SEED-CAPACITY-CLEARED $(basename "$f")"; fi
   done < <(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
+  return 0   # a seed that cannot move stays; that must not end the tick
 }
 fanout_top() {  # top-3 parents by child count → "ppid:children:ucomm" list (kernel executable name, never argv)
   bounded 5 ps -Ao pid=,ppid=,ucomm= 2>/dev/null | awk '{ c[$2]++; n = $3; for (i = 4; i <= NF; i++) n = n " " $i; k = split(n, x, "/"); nm[$1] = x[k] }
@@ -713,7 +723,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
     N_EPOCH=$NOW; N_GB=$AVAIL_GB; N_LEVEL=$LEVEL
     { [ "$LEVEL" = crit ] || [ "$ESCALATE_NOW" -eq 1 ] || { [ "$LEVEL" = low ] && [ "$PREDICTED" -eq 1 ]; }; } && handle_seed ;;
   esac
-  [ "$LEVEL" != healthy ] || resolve_seeds
+  [ "$LEVEL" != healthy ] || [ "$ESCALATE_NOW" -eq 1 ] || resolve_seeds   # a forced seed must survive its own tick
   { printf '# Disk Health — Suggestions (%s)\n\nFree %s GiB, level %s. Forecast: %s\n\n%s\n' "$(ts)" "$AVAIL_GB" "$LEVEL" "$FC_SUMMARY" "$RENDERED_MD"; } | put "$STATE_DIR/SUGGESTIONS.md" 2>/dev/null || true
 fi
 printf '%s %s %s %s\n' "$LEVEL" "${N_EPOCH:-0}" "${N_GB:--}" "${N_LEVEL:-healthy}" | put "$STATE_DIR/alert-state" || true

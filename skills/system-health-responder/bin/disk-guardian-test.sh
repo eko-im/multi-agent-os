@@ -193,6 +193,13 @@ ck "ps failed but an open file is proven -> gated" "$(ent '~/.cache/uv' .class)"
 _L0="$(wc -l <"$S/guardian.log" | tr -d ' ')"
 EXTRA="T_MKFAIL=.offenders." run --dry-run --census; ck "offenders temp file fails -> tick exits 0" "$?" "0"
 ck "offenders temp file fails -> CENSUS-FAILED and free= logged" "$(tail -n +"$(( _L0 + 1 ))" "$S/guardian.log" | grep -cE 'CENSUS-FAILED|free=')" "2"
+_c0="$(shasum "$S/census.tsv" | cut -c1-40)"; _o0="$(shasum "$S/offenders.tsv" | cut -c1-40)"
+EXTRA="T_MKFAIL=.census-order." run --dry-run --census
+ck "order temp file fails -> both census tables kept" "$(shasum "$S/census.tsv" | cut -c1-40) $(shasum "$S/offenders.tsv" | cut -c1-40)" "$_c0 $_o0"
+ck "failed census leaves no temp file" "$(find "$S" -maxdepth 1 -name '.*.??????' ! -name '.guardian.flock' | wc -l | tr -d ' ')" "0"
+AV=52428800 run; AV=52428800 run --escalate-now
+ck "--escalate-now while healthy keeps its seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*.md' | wc -l | tr -d ' ')" "1"
+rm -f "$S"/NEEDS-AGENT-*.md "$S/alert-state"; : >"$NL"
 mkfifo "$TMP/notify.fifo"; ( exec 3<>"$TMP/notify.fifo"; cat <&3 >"$TMP/notify.fifo.out" ) & _RP=$!
 ( trap '' XFSZ; ulimit -f 0; NL="$TMP/notify.fifo"; AV=7340032 run --escalate-now ); ck "full disk (ulimit -f 0) crit tick exits 0" "$?" "0"
 sleep 0.5; kill "$_RP" 2>/dev/null; wait "$_RP" 2>/dev/null

@@ -13,7 +13,7 @@ notifies. It never deletes outside its state dir, never signals another process 
 | `--dry-run` | same tick without notification, seed write/move or `SUGGESTIONS.md` |
 | `--census` | force the census on this tick |
 | `--print` | print the contract to stdout after the tick |
-| `--escalate-now` | force the notification and a (deduped) seed on this tick; ignored under `--dry-run` |
+| `--escalate-now` | force the notification and a (deduped) seed on this tick, which this tick does not clear even when healthy; ignored under `--dry-run` |
 | `--self-test` | tools present, config valid, fail-closed cores, state dir safe; JSON on stdout, exit 0 pass / 1 fail |
 | `--version` | print the version |
 | `--core <name> ARGS` | run one pure decision core (tests): `df-parse forecast alert notify classify bounded` |
@@ -97,7 +97,7 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 - `census`: `ran`, `measured_this_tick`, `entries_total`, `duration_s`, `anomaly_mb_per_h`, and
   `entries[]` with `path`, `class`, `hint`, `allocated_kb` (st_blocks; APFS clones count in each
   path), `files`, `newest_file_mtime_epoch`, `dir_mtime_epoch`, `measured_at_epoch`, `partial`
-  (timed out: size is a lower bound), `holders_count`, `holders[]` (`pid:ucomm`, ucomm = the kernel's executable
+  (timed out, or `find` reported an error such as an unreadable dir: size is a lower bound), `holders_count`, `holders[]` (`pid:ucomm`, ucomm = the kernel's executable
   name, never a title the process rewrote), `lsof_open`, `app_state`, `growth_kb`, `growth_mb_per_h`, `anomaly`.
 - `offenders[]`: `name`, `matches`, `allocated_kb`, `live_producers`, `note`.
 - `recommendations[]` (at most 10, ranked by reclaimable bytes × class weight × anomaly): `rank`,
@@ -108,7 +108,7 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 | Class | When | Who decides |
 |---|---|---|
 | `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`) | nobody automatically; listed for visibility, never recommended |
-| `operator-decision` | holders or running apps not proven absent (`ps`, `lsof` or `lsappinfo` failed, timed out, or `lsof` reached the 16 MiB cap) and no holder proven, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
+| `operator-decision` | holders or running apps not proven absent (`ps`, `lsof` or `lsappinfo` failed, timed out, or `lsof` reached the 16 MiB cap; `lsof` runs with `LC_ALL=en_US.UTF-8` so non-ASCII paths are not escaped) and no holder proven, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
 | `gated-live-holder` | a live holder: `ps` args under the path (uv/uvx, npx/npm by pattern), an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
 | `regenerable` | spec `regenerable` or `auto` with no holder and a known app state | operator; an agent may propose and run it after explicit confirmation |
 
@@ -145,7 +145,7 @@ as `KEY=N`, never sourced) < `DHG_<KEY>` env. Extra lines: `path CLASS|GLOB|HINT
 |---|---|---|
 | Deletes outside the state dir | none | none |
 | Inside the state dir | removes its census tmp/lock, trims its log, moves seeds to `consumed/` (non-dry-run) | removes its own tmp files, trims its log and samples, moves seeds to `consumed/` on clear or TTL expiry (non-dry-run) |
-| Background process | detached `du -d1 $HOME` census (up to 30 min) | none; census is in-line, nice'd/background QoS, ≤ `CENSUS_BUDGET_S` (each probe, `mdfind` included, gets at most the budget left; one probe already running may finish its own deadline) |
+| Background process | detached `du -d1 $HOME` census (up to 30 min) | none; census is in-line, nice'd/background QoS, ≤ `CENSUS_BUDGET_S` (every probe, `ps`, `lsappinfo`, `lsof` and `mdfind` included, gets at most the budget left, at least 1 s; one probe already running may finish its own deadline) |
 | Signals, network, sudo | none | none, except that its supervisor signals its own probe's process group (exit, deadline, TERM/INT/HUP, guardian gone) |
 | argv in output | none | none: holders are `pid:ucomm` (`ps -o ucomm`; `comm` can show a rewritten title); argv is read in memory only to match paths |
 
