@@ -655,7 +655,10 @@ CENSUS_RAN=0; TICK="$(head -c 64 "$STATE_DIR/.census-tick" 2>/dev/null || echo 0
 if [ "$FORCE_CENSUS" -eq 1 ] || [ $(( TICK % CENSUS_EVERY )) -eq 0 ]; then run_census; CENSUS_RAN=1; fi
 printf '%s\n' $(( TICK + 1 )) | put "$STATE_DIR/.census-tick" || true
 _ct="$(mktemp "$STATE_DIR/.contract.XXXXXX" 2>/dev/null || true)"
-if [ -n "$_ct" ] && build_contract >"$_ct" 2>/dev/null && mv -fh "$_ct" "$CONTRACT"; then :; else [ -z "$_ct" ] || rm -f "$_ct"; log "CONTRACT-FAILED jq could not build $(tilde "$CONTRACT")"; fi
+if [ -n "$_ct" ] && build_contract >"$_ct" 2>/dev/null; then   # JSON escaping can grow it past the census inputs: cap before install
+  if [ "$(stat -f %z "$_ct" 2>/dev/null || echo $(( STATE_MAX_BYTES + 1 )))" -le "$STATE_MAX_BYTES" ] && mv -fh "$_ct" "$CONTRACT"; then :
+  else rm -f "$_ct"; log "CONTRACT-OVERSIZE new contract over $STATE_MAX_BYTES bytes; previous $(tilde "$CONTRACT") kept"; fi
+else [ -z "$_ct" ] || rm -f "$_ct"; log "CONTRACT-FAILED jq could not build $(tilde "$CONTRACT")"; fi
 # exactly one `free=<N>G` line per tick: collectors/system-health-guardian.sh compute_burndown() parses it
 [ "$BURN" -eq 0 ] || log "BURN-RATE drop=${DROP_GB}G in ${DT}s ttz≈${TTZ_MIN}min"
 case "$LEVEL" in
