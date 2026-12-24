@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `agentic-mind-seed` skill `0.1.0`
+
+- New skill `skills/agentic-mind-seed/`: a paste-ready operating instruction (seed v6.0.0) in
+  English and pt-BR for agents that start without context. It covers when to act without asking,
+  who gives orders, re-anchoring at the sources, an OODA x PDCA cycle with bounded look-ahead,
+  honest reporting, and passing the seed and its limits on when delegating.
+- Three modes: adopt, embed, hand on. Content only: no script, hook or command. The seed never
+  grants authority; host, organization, project and user rules win over it.
+- `SKILL.md` states that tests showed no behavior gain over the previous version of the seed.
+
 ### Added — `saas-brand-naming-strategist` (Mara Marca) agent + skill `0.1.0`
 
 - New professional commercial-naming agent for SaaS (multi-tenant) products:
