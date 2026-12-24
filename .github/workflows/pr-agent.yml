@@ -3,6 +3,8 @@
 #
 # Security:
 # - `pull_request`, never `pull_request_target`: fork PRs get no secrets, and the job skips them.
+#   A member's comment command on a fork PR does run with secrets, over the fork's diff as data
+#   only (no checkout, no code execution).
 # - `issue_comment` commands (/review, /improve, /ask) run only for OWNER/MEMBER (org members),
 #   because comment events run from the default branch with repository secrets. Outside
 #   collaborators are excluded. Residual risk: a diff can carry a prompt injection; the bot can
@@ -20,10 +22,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   pr_agent:
     if: >-
@@ -37,6 +35,11 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Job-level, so skipped runs (other bots' comments) never join the group and cancel a
+    # pending member command.
+    concurrency:
+      group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
     permissions:
       contents: read
       issues: write
