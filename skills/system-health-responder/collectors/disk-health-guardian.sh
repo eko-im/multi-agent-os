@@ -120,7 +120,7 @@ CFG_PATHS=(); CFG_OFFENDERS=(); CFG_EXCLUDES=(); CONFIG_ERRORS=""
 load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB|ARGS_ERE|NOTE" · "exclude GLOB"
   local line k v
   [ -f "$CONFIG_FILE" ] || return 0
-  [ "$(stat -f %z "$CONFIG_FILE" 2>/dev/null || echo 0)" -le 1048576 ] || { CONFIG_ERRORS="$CONFIG_ERRORS config-too-large"; return 0; }
+  [ "$(stat -L -f %z "$CONFIG_FILE" 2>/dev/null || echo 0)" -le 1048576 ] || { CONFIG_ERRORS="$CONFIG_ERRORS config-too-large"; return 0; }
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       ''|'#'*) continue ;;
