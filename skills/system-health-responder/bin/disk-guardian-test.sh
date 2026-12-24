@@ -113,8 +113,9 @@ stub mdfind 'case "$1" in *com.example.installed*) echo /Applications/Example.ap
 stub lsof 'printf "p4242\nn%s/.cache/uv/lockfile\n" "$HOME"'
 stub ps 'case "$*" in
   "-Ao pid=,args=") printf "4242 /usr/local/bin/uv tool uvx demo-mcp --token=SECRETVALUE\n 777 git clone https://example.invalid/r %s/.codex/.tmp/marketplaces/.staging/marketplace-upgrade-1\n" "$HOME";;
-  "-Ao pid=,comm=") printf "4242 /usr/local/bin/uv\n 777 /usr/bin/git\n";;
-  "-Ao pid=,ppid=,comm=") printf "4242 1 /usr/local/bin/uv\n 777 1 /usr/bin/git\n";;
+  "-Ao pid=,comm=") printf "4242 uv --leaked-title SECRETVALUE\n 777 /usr/bin/git\n";;
+  "-Ao pid=,ucomm=") printf "4242 uv   \n 777 git\n";;
+  "-Ao pid=,ppid=,ucomm=") printf "4242 1 uv\n 777 1 git\n";;
   -p*) [ "$2" = 4242 ];;
 esac'
 mkdir -p "$H/.cache/uv" "$H/.cache/huggingface" "$H/.npm/_npx/abc" "$H/.codex/.tmp/marketplaces/.staging/marketplace-upgrade-1" \
@@ -169,6 +170,12 @@ ck "CRIT>=LOW rejected" "$(cj '.config_errors | map(select(startswith("order:"))
 ck "invalid order falls back to defaults" "$(cj .config.crit_free_gb)" "8"
 EXTRA="DHG_LOW_FREE_GB=abc" run --dry-run
 ck "non-numeric rejected" "$(cj '.config_errors | index("non-numeric:LOW_FREE_GB") != null')" "true"
+printf 'offender rel|*|(|relative glob\npath auto|relative/*|x\noffender badre|%s/.cache/*|(|invalid ERE\n' "$H" >"$TMP/r17.conf"
+_L0="$(wc -l <"$S/guardian.log" | tr -d ' ')"
+EXTRA="DHG_CONFIG=$TMP/r17.conf" run --dry-run --census; ck "config with a bad offender ERE -> tick still exits 0" "$?" "0"
+ck "relative config globs rejected" "$(cj '[.config_errors[] | select(startswith("relative-glob"))] | length')" "2"
+ck "census failure or not, the tick logs its free= sample" "$(tail -n +"$(( _L0 + 1 ))" "$S/guardian.log" | grep -c 'free=')" "1"
+EXTRA="DHG_LOG_MAX_BYTES=60" run --dry-run; ck "LOG_MAX_BYTES below 64 KiB -> default" "$(cj '.config.log_max_bytes')" "4194304"
 HO="$TMP/holder.out"; : >"$HO"
 /usr/bin/perl -e 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX) or exit 3; $| = 1; print "held\n"; sleep 30' "$S/.guardian.flock" >"$HO" & HP=$!
 for _i in $(seq 1 50); do [ -s "$HO" ] && break; sleep 0.1; done

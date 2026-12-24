@@ -126,8 +126,10 @@ load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       ''|'#'*) continue ;;
-      'path '*) CFG_PATHS+=("${line#path }"); continue ;;
-      'offender '*) CFG_OFFENDERS+=("${line#offender }"); continue ;;
+      'path '*) v="${line#path }"; k="${v#*|}"   # globs must be absolute: a relative one could hand find a name such as -delete
+        case "${k%%|*}" in /*) CFG_PATHS+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:path" ;; esac; continue ;;
+      'offender '*) v="${line#offender }"; k="${v#*|}"
+        case "${k%%|*}" in /*) CFG_OFFENDERS+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:offender" ;; esac; continue ;;
       'exclude '*) CFG_EXCLUDES+=("${line#exclude }"); continue ;;
       *=*) ;;
       *) CONFIG_ERRORS="$CONFIG_ERRORS bad-line"; continue ;;
@@ -154,6 +156,7 @@ resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors 
     || { CONFIG_ERRORS="$CONFIG_ERRORS bound:1<=PATH_TIMEOUT<=BUDGET<=60"; CENSUS_BUDGET_S=$DEF_CENSUS_BUDGET_S CENSUS_PATH_TIMEOUT_S=$DEF_CENSUS_PATH_TIMEOUT_S; }
   [ "$R2_MIN_PCT" -le 100 ] || { CONFIG_ERRORS="$CONFIG_ERRORS bound:R2_MIN_PCT<=100"; R2_MIN_PCT=$DEF_R2_MIN_PCT; }
   [ "$PRED_MIN_CONF_PCT" -le 100 ] || { CONFIG_ERRORS="$CONFIG_ERRORS bound:PRED_MIN_CONF_PCT<=100"; PRED_MIN_CONF_PCT=$DEF_PRED_MIN_CONF_PCT; }
+  [ "$LOG_MAX_BYTES" -ge 65536 ] || { CONFIG_ERRORS="$CONFIG_ERRORS min:LOG_MAX_BYTES>=65536"; LOG_MAX_BYTES=$DEF_LOG_MAX_BYTES; }
   case "$CONFIG_ERRORS" in *order:CRIT*) EARLY_FREE_GB=$DEF_EARLY_FREE_GB LOW_FREE_GB=$DEF_LOW_FREE_GB CRIT_FREE_GB=$DEF_CRIT_FREE_GB ;; esac
   return 0
 }
@@ -164,7 +167,7 @@ resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors 
 # regular file. The run lock (.guardian.flock) is held by lockf(1) around the worker (see main).
 STATE_NAMES="guardian.log disk-health.json census.tsv offenders.tsv samples.v2 alert-state SUGGESTIONS.md .census-cursor .census-tick .healthy-streak .guardian.flock"
 STATE_MAX_BYTES=16777216   # every state file but the log stays far below this; it bounds each unsupervised read
-CENSUS_MAX_ENTRIES=2000; CENSUS_TRUNCATED=0   # expanded census paths per tick; caps the merge temp files and awk input
+CENSUS_MAX_ENTRIES=2000; OFFENDER_MAX_MATCHES=500; CENSUS_TRUNCATED=0   # per tick: expanded census paths; matches per offender pattern (keeps find argv under ARG_MAX)
 regular_single() { [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -f %l "$1" 2>/dev/null)" = 1 ]; }
 state_integrity() {
   local m n
@@ -299,7 +302,7 @@ holders() {  # $1=path $2=extra ERE → "count|pid:comm,..." (comm = executable 
            if (index(a, pre) || (re != "" && a ~ re)) print $1 }')"
   for p in $pids; do
     n=$((n + 1)); [ "$n" -le 3 ] || continue
-    c="$(printf '%s\n' "$PS_COMM" | awk -v p="$p" '$1 == p { sub(/^ *[0-9]+ /, ""); k = split($0, x, "/"); print x[k]; exit }')"
+    c="$(printf '%s\n' "$PS_COMM" | awk -v p="$p" '$1 == p { sub(/^ *[0-9]+ /, ""); sub(/ +$/, ""); k = split($0, x, "/"); print x[k]; exit }')"
     out="${out:+$out,}$p:${c:-?}"
   done
   printf '%s|%s' "$n" "$out"
@@ -333,7 +336,7 @@ census_expand() {  # → E_P E_C E_H, deterministic glob order; paths with a tab
     IFS=$'\n'
     for p in $glob; do
       [ -e "$p" ] || continue
-      case "$p" in *$'\t'*) continue ;; esac
+      case "$p" in *$'\t'*|*$'\n'*) continue ;; esac
       excluded "$p" && continue
       E_P+=("$p"); E_C+=("$cls"); E_H+=("$hint")
       [ "${#E_P[@]}" -lt "$CENSUS_MAX_ENTRIES" ] || { CENSUS_TRUNCATED=1; unset IFS; return 0; }
@@ -347,7 +350,11 @@ census_offenders() {  # known producer patterns: match count, allocated KB, live
   ot="$(mktemp "$STATE_DIR/.offenders.XXXXXX")" || return 0
   for spec in "${DEFAULT_OFFENDERS[@]}" ${CFG_OFFENDERS[@]+"${CFG_OFFENDERS[@]}"}; do
     name="${spec%%|*}"; rest="${spec#*|}"; glob="${rest%%|*}"; rest="${rest#*|}"; re="${rest%%|*}"; note="${rest#*|}"
-    hits=(); IFS=$'\n'; for p in $glob; do if [ -e "$p" ]; then hits+=("$p"); fi; done; unset IFS
+    hits=(); IFS=$'\n'
+    for p in $glob; do
+      case "$p" in *$'\n'*) continue ;; esac
+      if [ -e "$p" ]; then hits+=("$p"); [ "${#hits[@]}" -lt "$OFFENDER_MAX_MATCHES" ] || { CENSUS_TRUNCATED=1; break; }; fi
+    done; unset IFS
     cnt=${#hits[@]}; kb=0; live=0
     rem=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); [ "$rem" -le 10 ] || rem=10
     if [ "$cnt" -gt 0 ] && [ "$rem" -ge 1 ]; then
@@ -361,7 +368,8 @@ census_offenders() {  # known producer patterns: match count, allocated KB, live
 run_census() {  # round-robin, budget-bounded; unmeasured entries keep their previous row
   local n i j cur rem pt p m kb nm files rc dm hold hn hl lo app cls pa gk gr done_n=0 now base cn co ct
   CENSUS_T0=$SECONDS; now=$(date +%s); census_expand; n=${#E_P[@]}; [ -e "$CENSUS_TSV" ] || put "$CENSUS_TSV" </dev/null
-  PS_ARGS="$(bounded 5 ps -Ao pid=,args= 2>/dev/null || true)"; PS_COMM="$(bounded 5 ps -Ao pid=,comm= 2>/dev/null || true)"
+  # ucomm is the kernel's executable name; comm can show a title the process rewrote (argv, secrets)
+  PS_ARGS="$(bounded 5 ps -Ao pid=,args= 2>/dev/null || true)"; PS_COMM="$(bounded 5 ps -Ao pid=,ucomm= 2>/dev/null || true)"
   LSOF_SNAP="$(mktemp "$STATE_DIR/.lsof.XXXXXX")" || LSOF_SNAP=""
   APPS_RUNNING="$(bounded 5 lsappinfo list 2>/dev/null | sed -n 's/.*bundleID="\([^"]*\)".*/\1/p' || true)"
   { bounded 10 lsof -nP -w -F n -u "$(id -u)" 2>/dev/null || true; } | awk -v h="$HOME/" -v t="$_T/" \
@@ -486,8 +494,8 @@ resolve_seeds() {  # capacity healthy for 2 consecutive runs → seeds to consum
     mv -fh "$f" "$STATE_DIR/consumed/" && log "SEED-CAPACITY-CLEARED $(basename "$f")"
   done < <(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
 }
-fanout_top() {  # top-3 parents by child count → "ppid:children:comm" list (comm basename, never argv)
-  bounded 5 ps -Ao pid=,ppid=,comm= 2>/dev/null | awk '{ c[$2]++; n = $3; for (i = 4; i <= NF; i++) n = n " " $i; k = split(n, x, "/"); nm[$1] = x[k] }
+fanout_top() {  # top-3 parents by child count → "ppid:children:ucomm" list (kernel executable name, never argv)
+  bounded 5 ps -Ao pid=,ppid=,ucomm= 2>/dev/null | awk '{ c[$2]++; n = $3; for (i = 4; i <= NF; i++) n = n " " $i; k = split(n, x, "/"); nm[$1] = x[k] }
     END { for (p in c) if (p > 1) printf "%d\t%s\t%s\n", c[p], p, nm[p] }' | sort -rn | head -3 \
     | awk -F'\t' '{ gsub(/[,:]/, "", $3); printf "%s%s:%s:%s", (NR > 1 ? "," : ""), $2, $1, $3 }'
 }
@@ -655,7 +663,9 @@ NOTIFY_DEC="$(core_notify "$LEVEL" "$N_LEVEL" "$N_EPOCH" "$N_GB" "$NOW" "$AVAIL_
 [ "$ESCALATE_NOW" -eq 0 ] || NOTIFY_DEC="notify forced"
 [ "$DRY_RUN" -eq 0 ] || NOTIFY_DEC="${NOTIFY_DEC} (suppressed: dry-run)"
 CENSUS_RAN=0; TICK="$(head -c 64 "$STATE_DIR/.census-tick" 2>/dev/null || echo 0)"; case "$TICK" in ''|*[!0-9]*) TICK=0 ;; esac
-if [ "$FORCE_CENSUS" -eq 1 ] || [ $(( TICK % CENSUS_EVERY )) -eq 0 ]; then run_census; CENSUS_RAN=1; fi
+if [ "$FORCE_CENSUS" -eq 1 ] || [ $(( TICK % CENSUS_EVERY )) -eq 0 ]; then   # a failed census must not cost the tick its sample and alert
+  if run_census; then CENSUS_RAN=1; else log "CENSUS-FAILED rc=$? (previous census kept; sample, contract and alert continue)"; fi
+fi
 printf '%s\n' $(( TICK + 1 )) | put "$STATE_DIR/.census-tick" || true
 _ct="$(mktemp "$STATE_DIR/.contract.XXXXXX" 2>/dev/null || true)"
 if [ -n "$_ct" ] && build_contract >"$_ct" 2>/dev/null; then   # JSON escaping can grow it past the census inputs: cap before install

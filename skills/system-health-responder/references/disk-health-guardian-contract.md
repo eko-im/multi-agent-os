@@ -44,9 +44,10 @@ generates are capped too: the `lsof` snapshot is cut at 16 MiB as it is written,
 `census.tsv` and `offenders.tsv` only up to 16 MiB each (above that the contract shows them empty and
 the log records `CENSUS-OVERSIZE`). A new `disk-health.json` over 16 MiB (JSON escaping can grow it)
 is not installed: the previous contract stays and the log records `CONTRACT-OVERSIZE`, so later `jq`
-reads of the contract stay bounded. A census tick takes at most 2000 expanded paths (the contract sets
-`census.truncated_at_max_entries` when it stops there), so its row and order temp files and the `awk`
-merge over them stay bounded. Census globs
+reads of the contract stay bounded. A census tick takes at most 2000 expanded paths and at most 500 matches per offender pattern (the
+contract sets `census.truncated_at_max_entries` when either cap is hit), so its row and order temp
+files, the `awk` merge and the offender `find` argument list stay bounded. A census that fails logs
+`CENSUS-FAILED` and keeps the previous census; the tick still records its sample, contract and alert. Census globs
 (`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell: they read
 directories, one level per wildcard component, and start no process, so they are outside this
 process-lifetime guarantee. A descendant that leaves a probe's process group on purpose (`setsid`,
@@ -94,8 +95,8 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 - `census`: `ran`, `measured_this_tick`, `entries_total`, `duration_s`, `anomaly_mb_per_h`, and
   `entries[]` with `path`, `class`, `hint`, `allocated_kb` (st_blocks; APFS clones count in each
   path), `files`, `newest_file_mtime_epoch`, `dir_mtime_epoch`, `measured_at_epoch`, `partial`
-  (timed out: size is a lower bound), `holders_count`, `holders[]` (`pid:comm`, comm = executable
-  basename), `lsof_open`, `app_state`, `growth_kb`, `growth_mb_per_h`, `anomaly`.
+  (timed out: size is a lower bound), `holders_count`, `holders[]` (`pid:ucomm`, ucomm = the kernel's executable
+  name, never a title the process rewrote), `lsof_open`, `app_state`, `growth_kb`, `growth_mb_per_h`, `anomaly`.
 - `offenders[]`: `name`, `matches`, `allocated_kb`, `live_producers`, `note`.
 - `recommendations[]` (at most 10, ranked by reclaimable bytes × class weight × anomaly): `rank`,
   `path`, `class`, `reclaimable_kb_upper_bound`, `partial`, `anomaly`, `action`, `who_decides`, `why`.
@@ -132,7 +133,7 @@ patterns (`offenders[]`): the Codex marketplace `.staging/marketplace-*` clone l
 
 Defaults < `guardian.conf` (`DHG_CONFIG`, default `~/.config/disk-health-guardian/guardian.conf`, parsed
 as `KEY=N`, never sourced) < `DHG_<KEY>` env. Extra lines: `path CLASS|GLOB|HINT`,
-`offender NAME|GLOB|ARGS_ERE|NOTE`, `exclude GLOB`. Every key must be a plain integer; the order
+`offender NAME|GLOB|ARGS_ERE|NOTE`, `exclude GLOB`; a `path` or `offender` glob must be absolute (a relative one is listed as `relative-glob:*` and ignored). Every key must be a plain integer; `LOG_MAX_BYTES` must be at least 65536; the order
 `CRIT < LOW < EARLY` and `PATH_TIMEOUT ≤ CENSUS_BUDGET ≤ 60` are enforced. Invalid values are listed in
 `config_errors` and fall back to defaults.
 
@@ -144,7 +145,7 @@ as `KEY=N`, never sourced) < `DHG_<KEY>` env. Extra lines: `path CLASS|GLOB|HINT
 | Inside the state dir | removes its census tmp/lock, trims its log, moves seeds to `consumed/` (non-dry-run) | removes its own tmp files, trims its log and samples, moves seeds to `consumed/` on clear or TTL expiry (non-dry-run) |
 | Background process | detached `du -d1 $HOME` census (up to 30 min) | none; census is in-line, nice'd/background QoS, ≤ `CENSUS_BUDGET_S` |
 | Signals, network, sudo | none | none, except that its supervisor signals its own probe's process group (exit, deadline, TERM/INT/HUP, guardian gone) |
-| argv in output | none | none: holders are `pid:comm`; argv is read in memory only to match paths |
+| argv in output | none | none: holders are `pid:ucomm` (`ps -o ucomm`; `comm` can show a rewritten title); argv is read in memory only to match paths |
 
 v2 adds no deletion path, so the deletion surface is narrowed (no detached scan), not widened.
 
