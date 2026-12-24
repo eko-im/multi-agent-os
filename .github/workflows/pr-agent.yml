@@ -3,8 +3,10 @@
 #
 # Security:
 # - `pull_request`, never `pull_request_target`: fork PRs get no secrets, and the job skips them.
-# - `issue_comment` commands (/review, /improve, /ask) run only for OWNER/MEMBER/COLLABORATOR,
-#   because comment events run with repository secrets.
+# - `issue_comment` commands (/review, /improve, /ask) run only for OWNER/MEMBER (org members),
+#   because comment events run from the default branch with repository secrets. Outside
+#   collaborators are excluded. Residual risk: a diff can carry a prompt injection; the bot can
+#   then only post comments and labels (contents: read), never push code.
 # - Image pinned by digest (0.51.0-github_action), verified with
 #   `gh attestation verify oci://index.docker.io/pragent/pr-agent@<digest> --repo The-PR-Agent/pr-agent`.
 # - Review only: auto_describe is off, so the bot never rewrites the PR title or body.
@@ -31,7 +33,7 @@ jobs:
           && !github.event.pull_request.draft)
         || (github.event_name == 'issue_comment'
           && github.event.issue.pull_request
-          && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+          && contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association))
       )
     runs-on: ubuntu-latest
     timeout-minutes: 15
