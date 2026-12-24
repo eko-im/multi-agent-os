@@ -235,6 +235,7 @@ Plus namespaced utilities (`/maos:auto-shard`, `/maos:code:*`, `/maos:analyze:*`
 | `anima` | Sovereign precision-naming engine — names anything (12 correctness + 4 resonance aspects, register-aware); the forge's Phase-4 naming delegate + standalone |
 | `founder-playbook` / `founder-stage-*` | AI-native startup lifecycle disciplines (Idea/MVP/Launch/Scale) |
 | `morning-briefing` / `pulse` / `session-fission` | Context restoration, re-orientation, session splitting |
+| [`/course-check`](commands/course-check.md) | Trace a known item to its roots, then review every authorized leaf before deciding to continue, adjust or stop. Read-only Pulse profile. |
 | `rule-quality-tests` / `operator-quote-capture` / `pii-masking` / `slm-routing` | Governance, capture, PII detection, model routing |
 
 ## Available Agents
