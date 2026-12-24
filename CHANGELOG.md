@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-24
+
 ### Added — `agentic-mind-seed` skill `0.1.0`
 
 - New skill `skills/agentic-mind-seed/`: a paste-ready operating instruction (seed v6.0.0) in
