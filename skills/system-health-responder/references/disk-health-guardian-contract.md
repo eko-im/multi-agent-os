@@ -46,8 +46,8 @@ the log records `CENSUS-OVERSIZE`). A new `disk-health.json` over 16 MiB (JSON e
 is not installed: the previous contract stays and the log records `CONTRACT-OVERSIZE`, so later `jq`
 reads of the contract stay bounded. A census tick takes at most 2000 expanded paths and at most 500 matches per offender pattern (the
 contract sets `census.truncated_at_max_entries` when either cap is hit), so its row and order temp
-files, the `awk` merge and the offender `find` argument list stay bounded. A census that fails logs
-`CENSUS-FAILED` and keeps the previous census; the tick still records its sample, contract and alert. Census globs
+files, the `awk` merge and the offender `find` argument list stay bounded. A census that fails (a temp file, the order file or the merge cannot be written in full) logs
+`CENSUS-FAILED` and keeps the previous `census.tsv`; the tick still records its sample, contract and alert. Census globs
 (`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell: they read
 directories, one level per wildcard component, and start no process, so they are outside this
 process-lifetime guarantee. A descendant that leaves a probe's process group on purpose (`setsid`,
@@ -68,7 +68,7 @@ or at the backup alarm 2 s later. launchd reaps the guardian, so in production t
 | `.guardian.flock` | run lock held by `lockf(1)` around the worker; released by the kernel when `lockf` exits |
 
 v1 files (`census.txt`, `hotdirs`, `last-escalate`, `free-samples`) are no longer written and stay in
-place; only the v1 script reads them.
+place; v2 reads only `free-samples`, once, to seed `samples.v2` (see below).
 
 ## Contract `disk-health.json` (`schema: "disk-health-guardian.v2"`)
 
@@ -106,7 +106,7 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 | Class | When | Who decides |
 |---|---|---|
 | `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`) | nobody automatically; listed for visibility, never recommended |
-| `operator-decision` | spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
+| `operator-decision` | open files unknown (`lsof` failed, timed out or was cut at the cap) and no running app, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
 | `gated-live-holder` | a live holder: `ps` args under the path (uv/uvx, npx/npm by pattern), an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
 | `regenerable` | spec `regenerable` or `auto` with no holder and a known app state | operator; an agent may propose and run it after explicit confirmation |
 

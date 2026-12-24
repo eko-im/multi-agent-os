@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config validation, a run lock, `--self-test` and the `disk-health-guardian.v2` JSON contract
   (`references/disk-health-guardian-contract.md`). Monitor-only: no deletion path, no signals to
   other processes, no network, no sudo. Keeps one `free=<N>G` log line per tick for `compute_burndown()`.
-- `bin/disk-guardian-test.sh`: 116 assertions over the pure cores and a stubbed end-to-end contract run
+- `bin/disk-guardian-test.sh`: 128 assertions over the pure cores and a stubbed end-to-end contract run
   under `/bin/bash` 3.2.
 
 ### Added — `saas-brand-naming-strategist` (Mara Marca) agent + skill `0.1.0`

@@ -80,6 +80,8 @@ ck "installed, not running -> regenerable" "$(cl auto com.example.app 0 installe
 ck "bundle lookup failed -> operator-decision" "$(cl auto com.example.app 0 unknown)" "operator-decision"
 ck "sensitive app -> protected" "$(cl regenerable com.1password.x 0 absent)" "protected"
 ck "operator-decision beats live holder" "$(cl operator-decision tmp 4 n/a)" "operator-decision"
+ck "open files unknown (lsof failed) -> operator-decision" "$(cl auto uv unknown n/a)" "operator-decision"
+ck "open files unknown but app running -> gated" "$(cl auto com.example.app unknown running)" "gated-live-holder"
 ck "unknown spec class -> operator-decision" "$(cl weird x 0 n/a)" "operator-decision"
 
 echo "-- argument parsing terminates"
@@ -155,6 +157,10 @@ ck "every recommendation names who decides" "$(cj '[.recommendations[] | select(
 ck "no argv or secret in contract/log" "$(cat "$S/disk-health.json" "$S/guardian.log" | grep -cE 'SECRETVALUE|demo-mcp|example[.]invalid')" "0"
 ck "dry-run: no notification" "$([ -s "$NL" ] && echo sent || echo none)" "none"
 ck "dry-run: no seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*' | wc -l | tr -d ' ')" "0"
+AV=7340032 run --dry-run   # crit: the dry-run gate is the only thing that stops notify and seed here
+ck "dry-run at crit: no notification" "$([ -s "$NL" ] && echo sent || echo none)" "none"
+ck "dry-run at crit: no seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*' | wc -l | tr -d ' ')" "0"
+rm -f "$S/alert-state"; : >"$NL"
 ck "fake HOME unchanged (nothing deleted or written)" "$(tree_sum)" "$BEFORE"
 
 echo "-- contract: fail-closed measurement, config validation, lock"
