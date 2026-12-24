@@ -28,8 +28,8 @@ or other-writable, or one of its fixed state names is not a single-link regular 
 `guardian.log`) is larger than 16 MiB. A seed-named entry that is not a single-link regular file is
 never written, appended to or moved; it is skipped, not refused. Whole-file writes go through a fresh
 `mktemp` file and an atomic `mv -fh`; appends (log, seeds) reach only single-link regular files. Small
-counters and `alert-state` are read with `head -c`; the log size comes from `stat` and its trim uses
-`tail`, which seeks from the end. Threat boundary: only the same user can create entries in the state dir.
+counters and `alert-state` are read with `head -c`; the log size comes from `stat` and its trim
+reads at most `LOG_MAX_BYTES` from the end with `tail -c` (dropping the first, possibly cut, line). Threat boundary: only the same user can create entries in the state dir.
 Every probe that reads the system or walks the filesystem (`df`, `diskutil`, `plutil`, `sysctl`, `tmutil`,
 `ps`, `lsof`, `lsappinfo`, `mdfind`, `osascript`, `find`, `shasum`) runs in its own process group under a
 supervisor, which signals only that group (never a bare pid) while its leader is unreaped. The group ends

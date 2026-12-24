@@ -215,12 +215,13 @@ AV=52428800 run; AV=52428800 run
 ck "forged seed name not treated as a seed" "$([ -f "$FORGED" ] && echo kept || echo moved)" "kept"
 ck "no forged free= sample in the log" "$(grep -c 'free=99G' "$S/guardian.log")" "0"
 rm -f "$FORGED"
-mkdir -p "$TMP/outdir"; SEEDLINK="$S/NEEDS-AGENT-$(date +%Y%m%dT%H%M)"
-for _s in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59; do ln -s "$TMP/outdir" "$SEEDLINK$_s.md"; done
+mkdir -p "$TMP/outdir"; _m0=$(date +%s)   # take every seed name of this minute and the next: the run may cross a minute
+for _e in "$_m0" $(( _m0 + 60 )); do SEEDLINK="$S/NEEDS-AGENT-$(date -r "$_e" +%Y%m%dT%H%M)"
+for _s in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59; do ln -s "$TMP/outdir" "$SEEDLINK$_s.md"; done; done
 AV=7340032 run --escalate-now
 ck "seed name that is a symlink to a dir -> nothing written outside" "$(find "$TMP/outdir" -type f | wc -l | tr -d ' ')" "0"
 ck "seed name taken -> seed skipped and logged" "$(grep -c 'AGENT-SEED-SKIPPED' "$S/guardian.log")" "1"
-rm -f "$SEEDLINK"??.md "$S/alert-state"; : >"$NL"   # fresh alert state for the next section
+rm -f "$S"/NEEDS-AGENT-*.md "$S/alert-state"; : >"$NL"   # fresh alert state for the next section
 
 echo "-- contract: live notifications, seed dedupe and clearing (non-dry-run, stubbed osascript)"
 AV=7340032 run; ck "crit live run exits 0" "$?" "0"

@@ -617,8 +617,9 @@ esac
 rm -f "$STATE_DIR"/.put.?????? "$STATE_DIR"/.diskutil.?????? "$STATE_DIR"/.lsof.?????? "$STATE_DIR"/.census-new.?????? \
   "$STATE_DIR"/.census-order.?????? "$STATE_DIR"/.census.?????? "$STATE_DIR"/.offenders.?????? "$STATE_DIR"/.contract.?????? \
   "$STATE_DIR"/.seed.?????? "$STATE_DIR"/.selftest.??????
-if [ -f "$LOG" ] && [ "$(stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt "$LOG_MAX_BYTES" ]; then   # size from stat; tail seeks from the end
-  tail -n 2000 "$LOG" 2>/dev/null | put "$LOG" || true
+if [ -f "$LOG" ] && [ "$(stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt "$LOG_MAX_BYTES" ]; then   # size from stat
+  # tail -c reads at most LOG_MAX_BYTES from the end; the first, possibly cut, line is dropped
+  tail -c "$LOG_MAX_BYTES" "$LOG" 2>/dev/null | sed 1d | tail -n 2000 | put "$LOG" || true
 fi
 [ -z "$CONFIG_ERRORS" ] || log "CONFIG-INVALID${CONFIG_ERRORS} (invalid keys use defaults)"
 NOW=$(date +%s)
