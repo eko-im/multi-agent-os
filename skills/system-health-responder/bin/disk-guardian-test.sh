@@ -110,10 +110,12 @@ stub diskutil 'printf "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>
 stub sysctl 'case "$2" in vm.swapusage) echo "total = 10240.00M  used = 8740.44M  free = 1499.56M  (encrypted)";; *) echo 2;; esac'
 stub tmutil 'printf "Snapshots:\ncom.apple.os.update-A\ncom.apple.os.update-B\n"'
 stub osascript 'if [ "$1" = "-l" ]; then echo $((T_AVAIL_KB * 1024 + 2097152)); else echo "$*" >>"$T_NOTIFY"; fi'
-stub lsappinfo 'printf "  bundleID=\"com.example.running\"\n"'
+stub lsappinfo '[ "${T_LSAPP:-ok}" = ok ] || exit 1; printf "  bundleID=\"com.example.running\"\n"'
 stub mdfind 'case "$1" in *com.example.installed*) echo /Applications/Example.app;; *com.example.broken*) exit 1;; esac'
 stub lsof 'printf "p4242\nn%s/.cache/uv/lockfile\n" "$HOME"'
-stub ps 'case "$*" in
+stub mktemp 'if [ -n "${T_MKFAIL:-}" ]; then case "$*" in *"$T_MKFAIL"*) exit 1;; esac; fi; exec /usr/bin/mktemp "$@"'
+stub ps '[ "${T_PS:-ok}" = ok ] || exit 1
+case "$*" in
   "-Ao pid=,args=") printf "4242 /usr/local/bin/uv tool uvx demo-mcp --token=SECRETVALUE\n 777 git clone https://example.invalid/r %s/.codex/.tmp/marketplaces/.staging/marketplace-upgrade-1\n" "$HOME";;
   "-Ao pid=,comm=") printf "4242 uv --leaked-title SECRETVALUE\n 777 /usr/bin/git\n";;
   "-Ao pid=,ucomm=") printf "4242 uv   \n 777 git\n";;
@@ -182,6 +184,21 @@ EXTRA="DHG_CONFIG=$TMP/r17.conf" run --dry-run --census; ck "config with a bad o
 ck "relative config globs rejected" "$(cj '[.config_errors[] | select(startswith("relative-glob"))] | length')" "2"
 ck "census failure or not, the tick logs its free= sample" "$(tail -n +"$(( _L0 + 1 ))" "$S/guardian.log" | grep -c 'free=')" "1"
 EXTRA="DHG_LOG_MAX_BYTES=60" run --dry-run; ck "LOG_MAX_BYTES below 64 KiB -> default" "$(cj '.config.log_max_bytes')" "4194304"
+ck "regenerable spec with unknown app state -> operator-decision" "$(cl regenerable com.example.app 0 unknown)" "operator-decision"
+EXTRA="T_LSAPP=fail" run --dry-run --census
+ck "lsappinfo failed -> running app cache not proven idle" "$(ent '~/Library/Caches/com.example.running' .class)" "operator-decision"
+EXTRA="T_PS=fail" run --dry-run --census
+ck "ps failed, no open file -> operator-decision" "$(ent '~/Library/Caches/com.example.installed' .class)" "operator-decision"
+ck "ps failed but an open file is proven -> gated" "$(ent '~/.cache/uv' .class)" "gated-live-holder"
+_L0="$(wc -l <"$S/guardian.log" | tr -d ' ')"
+EXTRA="T_MKFAIL=.offenders." run --dry-run --census; ck "offenders temp file fails -> tick exits 0" "$?" "0"
+ck "offenders temp file fails -> CENSUS-FAILED and free= logged" "$(tail -n +"$(( _L0 + 1 ))" "$S/guardian.log" | grep -cE 'CENSUS-FAILED|free=')" "2"
+mkfifo "$TMP/notify.fifo"; ( exec 3<>"$TMP/notify.fifo"; cat <&3 >"$TMP/notify.fifo.out" ) & _RP=$!
+( trap '' XFSZ; ulimit -f 0; NL="$TMP/notify.fifo"; AV=7340032 run --escalate-now ); ck "full disk (ulimit -f 0) crit tick exits 0" "$?" "0"
+sleep 0.5; kill "$_RP" 2>/dev/null; wait "$_RP" 2>/dev/null
+ck "full disk crit tick still notifies" "$(grep -c . "$TMP/notify.fifo.out")" "1"
+ck "full disk leaves no empty seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*.md' -size 0 | wc -l | tr -d ' ')" "0"
+rm -f "$S"/NEEDS-AGENT-*.md "$S/alert-state" "$TMP/notify.fifo" "$TMP/notify.fifo.out"; : >"$NL"
 HO="$TMP/holder.out"; : >"$HO"
 /usr/bin/perl -e 'use Fcntl qw(:flock); open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX) or exit 3; $| = 1; print "held\n"; sleep 30' "$S/.guardian.flock" >"$HO" & HP=$!
 for _i in $(seq 1 50); do [ -s "$HO" ] && break; sleep 0.1; done

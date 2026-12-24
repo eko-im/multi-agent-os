@@ -46,12 +46,14 @@ the log records `CENSUS-OVERSIZE`). A new `disk-health.json` over 16 MiB (JSON e
 is not installed: the previous contract stays and the log records `CONTRACT-OVERSIZE`, so later `jq`
 reads of the contract stay bounded. A census tick takes at most 2000 expanded paths and at most 500 matches per offender pattern (the
 contract sets `census.truncated_at_max_entries` when either cap is hit), so its row and order temp
-files, the `awk` merge and the offender `find` argument list stay bounded. A census that fails (a temp file, the order file or the merge cannot be written in full) logs
-`CENSUS-FAILED` and keeps the previous `census.tsv`; the tick still records its sample, contract and alert. Census globs
+files, the `awk` merge and the offender `find` argument list stay bounded. A census that fails (a temp file, the offenders table, the order file or the merge cannot be written in full, or a
+new table would pass 16 MiB) logs `CENSUS-FAILED` and keeps the previous `census.tsv` and `offenders.tsv`; the tick still records its sample, contract and alert. Census globs
 (`$HOME/.cache/*` and the configured patterns) expand inside the guardian's own shell: they read
 directories, one level per wildcard component, and start no process, so they are outside this
 process-lifetime guarantee. A descendant that leaves a probe's process group on purpose (`setsid`,
-`setpgid`) is outside it too; none of the probes does that. A killed guardian that its parent never
+`setpgid`) is outside it too; none of the probes does that. On a full disk (writes fail with ENOSPC or EFBIG) the tick still exits 0 and notifies; it
+writes no seed rather than an empty one (`AGENT-SEED-FAILED`), and `alert-state` may not be saved, so the next
+tick can notify again. A killed guardian that its parent never
 reaps stays a zombie and still looks alive to the supervisor; its probes then end at the deadline,
 or at the backup alarm 2 s later. launchd reaps the guardian, so in production this does not occur.
 
@@ -85,7 +87,7 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 - `forecast`: `method` (`ols-post-reclaim`), `window`, `samples`, `state`
   (`draining` | `stable` | `inconclusive`), `reason` when inconclusive (`no-samples`,
   `insufficient-samples`, `post-reclaim-tail-short`, `degenerate-time`, `low-fit`, `forecast-failed`),
-  `confidence` (R² × min(1, samples / (2 × `FORECAST_MIN_SAMPLES`))), `slope_gb_per_h`, `r2`, `rmse_gb`,
+  `confidence` (R² × min(1, samples / (2 × `FORECAST_MIN_SAMPLES`)); for `stable` only the sample factor, since a flat series has R² = 0), `slope_gb_per_h`, `r2`, `rmse_gb`,
   `swap_slope_mb_per_h`, `eta_h` {`early`, `low`, `crit`, `zero`} or null, `swap_share_pct`.
   The tail starts after the last reclaim up-jump (> `RECLAIM_JUMP_GB`) or sampling gap (> 1 h),
   the same reclaim filter as `compute_burndown()`.
@@ -106,7 +108,7 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 | Class | When | Who decides |
 |---|---|---|
 | `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`) | nobody automatically; listed for visibility, never recommended |
-| `operator-decision` | open files unknown (`lsof` failed, timed out or was cut at the cap) and no running app, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
+| `operator-decision` | holders or running apps not proven absent (`ps`, `lsof` or `lsappinfo` failed, timed out, or `lsof` reached the 16 MiB cap) and no holder proven, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
 | `gated-live-holder` | a live holder: `ps` args under the path (uv/uvx, npx/npm by pattern), an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
 | `regenerable` | spec `regenerable` or `auto` with no holder and a known app state | operator; an agent may propose and run it after explicit confirmation |
 
@@ -143,7 +145,7 @@ as `KEY=N`, never sourced) < `DHG_<KEY>` env. Extra lines: `path CLASS|GLOB|HINT
 |---|---|---|
 | Deletes outside the state dir | none | none |
 | Inside the state dir | removes its census tmp/lock, trims its log, moves seeds to `consumed/` (non-dry-run) | removes its own tmp files, trims its log and samples, moves seeds to `consumed/` on clear or TTL expiry (non-dry-run) |
-| Background process | detached `du -d1 $HOME` census (up to 30 min) | none; census is in-line, nice'd/background QoS, ≤ `CENSUS_BUDGET_S` |
+| Background process | detached `du -d1 $HOME` census (up to 30 min) | none; census is in-line, nice'd/background QoS, ≤ `CENSUS_BUDGET_S` (each probe, `mdfind` included, gets at most the budget left; one probe already running may finish its own deadline) |
 | Signals, network, sudo | none | none, except that its supervisor signals its own probe's process group (exit, deadline, TERM/INT/HUP, guardian gone) |
 | argv in output | none | none: holders are `pid:ucomm` (`ps -o ucomm`; `comm` can show a rewritten title); argv is read in memory only to match paths |
 
