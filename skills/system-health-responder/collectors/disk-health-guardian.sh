@@ -44,11 +44,12 @@ fi
 DATA_VOL="${DHG_DATA_VOL:-/System/Volumes/Data}"
 # normalized so every check below sees the real final component: repeated and trailing slashes
 # collapse; a relative path or a . / .. component is refused (a trailing "/" or "/." would let -L miss a symlink)
-STATE_DIR="$(printf '%s' "${DHG_STATE_DIR:-$HOME/.local/state/disk-health-guardian}" | tr -s /)"
+_SD_RAW="${DHG_STATE_DIR:-$HOME/.local/state/disk-health-guardian}"   # checked raw: $( ) below strips trailing newlines
+case "$_SD_RAW" in *[[:cntrl:]]*) emit_err -32602 "state dir must not contain control characters (newline, tab)"; exit 2 ;; esac   # find output is newline-delimited
+STATE_DIR="$(printf '%s' "$_SD_RAW" | tr -s /)"
 [ "$STATE_DIR" = / ] || STATE_DIR="${STATE_DIR%/}"
 case "$STATE_DIR" in /*) ;; *) emit_err -32602 "state dir must be an absolute path"; exit 2 ;; esac
 case "$STATE_DIR/" in */./*|*/../*) emit_err -32602 "state dir must not contain . or .. components"; exit 2 ;; esac
-case "$STATE_DIR" in *[[:cntrl:]]*) emit_err -32602 "state dir must not contain control characters (newline, tab)"; exit 2 ;; esac   # find output is newline-delimited
 LOG="$STATE_DIR/guardian.log"; CONTRACT="$STATE_DIR/disk-health.json"
 CENSUS_TSV="$STATE_DIR/census.tsv"; OFFENDER_TSV="$STATE_DIR/offenders.tsv"
 SAMPLES_V2="$STATE_DIR/samples.v2"; LOCK_FILE="$STATE_DIR/.guardian.flock"
