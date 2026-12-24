@@ -583,6 +583,36 @@ class ContactsTests(unittest.TestCase):
                         rc, out, _ = self.erase_ana()
                         self.assertEqual((rc, out[field]), (2, ["notes.txt"]))
 
+    def test_bare_hash_in_utf16_is_found(self):
+        raw = ("\u0142" + self.a + "\n").encode("utf-16-be")
+        for cid, name, code in (("all", "notes.txt", 2), ("c-0010", "profiles/global.md", 1)):
+            with self.subTest(cid=cid):
+                book = CONTACTS if cid == "all" else CONTACTS.replace("c-0001", "c-0099")
+                (self.cfg / "contacts.yaml").write_text(book, encoding="utf-8")
+                (self.cfg / name).write_bytes(raw)
+                rc, out, _ = self.run_cli("erase", "--contact-id", cid, "--apply")
+                self.assertEqual(rc, code)
+                if cid == "all":
+                    self.assertEqual(out["remaining"], [name])
+                (self.cfg / name).unlink()
+
+    def test_utf16_file_written_during_apply_is_found(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        import contacts
+        from unittest import mock
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        real, note = contacts._replace_all, self.cfg / "notes.txt"
+
+        def late(writes):
+            real(writes)
+            note.write_bytes("ana@example.com\n".encode("utf-16"))
+        with mock.patch.object(contacts, "_replace_all", late), \
+                mock.patch.dict(os.environ, {"OWNER_STYLE_DRAFTER_HMAC_KEY": "k" * 64}):
+            rc, out = contacts.erase(self.cfg, self.state, "c-0001", True, False)
+        self.assertEqual((rc, out["remaining"], out["contact_entries_removed"]),
+                         (2, ["notes.txt"], 0))
+
     def test_legacy_encoding_does_not_add_ledger_rows_or_edits(self):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
         (self.state / "ledger.jsonl").write_bytes(
@@ -769,9 +799,10 @@ class ContactsTests(unittest.TestCase):
                 self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
         for ts in ("20261222101112", "1797934272", "1797934272123", "2026-12-22t10:11:12z",
                    "2026-12-22 10-11-12", "20261222t101112z", "2026-12-22", "20261222101112123",
-                   "1920000000", "1797934272123456", "20261222t101112123456"):
+                   "1920000000", "1797934272123456", "20261222t101112123456",
+                   "20261222-101112.123456"):
             self.assertEqual(names.mask(f"outbox/{ts}-x.md"), f"outbox/{ts}-x.md")
-        for phone in ("11-3055-1234", "5511900000000", "11900000000", "1130000000"):
+        for phone in ("11-3055-1234", "201012345678", "5511900000000", "11900000000", "1130000000"):
             self.assertEqual(names.mask(f"outbox/{phone}-x.md"), "outbox/<unknown>-x.md")
             self.assertEqual(names.mask(f"outbox/20261222-{phone}-x.md"),
                              "outbox/20261222-<unknown>-x.md")

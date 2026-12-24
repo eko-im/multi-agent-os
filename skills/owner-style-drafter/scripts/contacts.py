@@ -27,6 +27,7 @@ import re
 import sys
 import tempfile
 import unicodedata
+from itertools import chain
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -354,8 +355,9 @@ def _any_of(words) -> re.Pattern:
 # Epoch seconds, milliseconds or microseconds (2023 to 2033), or a date with an optional time
 # written with one separator. Other long numbers may be phone numbers.
 _DRAFT_TS = re.compile(
-    r"outbox/(?:1[789]\d{8}(?:\d{3}){0,2}|20\d\d-?[01]\d-?[0-3]\d"
-    r"(?:[t _-]?[0-2]\d([:.-]?)[0-5]\d(?:\1[0-5]\d(?:[.,]?\d{3}(?:\d{3})?)?)?)?z?)(?!\d)")
+    r"outbox/(?:1[789]\d{8}(?:\d{3}){0,2}|20\d\d-?[01]\d-?[0-3]\d(?:"
+    r"t?[0-2]\d([:.-]?)[0-5]\d(?:\1[0-5]\d(?:[.,]?\d{3}(?:\d{3})?)?)?"
+    r"|[ _-][0-2]\d([:.-]?)[0-5]\d(?:\2[0-5]\d(?:[.,]\d{3}(?:\d{3})?)?)?)?z?)(?!\d)")
 
 
 class Names:
@@ -478,7 +480,7 @@ def _check_records(tree: Tree, profiles: Path, drafts: list[Path], owners: list,
     stored = set(owners)
     for p, text in tree.text.items():
         if profiles in p.parents:
-            stored |= _hashes(text)
+            stored |= _hashes(text).union(*map(_hashes, tree.as_utf16(p)))
     for p in drafts:
         found = _hashes(p.name)
         if not found:
@@ -588,28 +590,28 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
                              if profiles / "contacts" in p.parents and p.stem not in contacts
                              else names.mask(tree.rel(p)) for p in bad)))
 
-    def remaining(paths: dict[Path, str], folders: list[Path]) -> tuple[list[str], list[str]]:
+    def remaining(tree: Tree, paths: dict[Path, str]) -> tuple[list[str], list[str]]:
         """(certain, label only): what still names an erased contact, in its name or text."""
         found: dict[str, list[str]] = {"sure": [], "label": []}
-        for p, text in [*paths.items(), *((f, "") for f in folders)]:
+        for p, text in [*paths.items(), *((f, "") for f in tree.folders)]:
             rel = tree.rel(p)
             who = ids
             if p == book:  # judged by its final content, where a kept entry is allowed
                 text, who = new_book, ids - keep
             elif p == optout:
                 continue
-            kinds = {names.mentions(rel, who), names.mentions(text, who)}
-            if p in paths:
-                kinds |= {names.mentions(wide, who) for wide in tree.as_utf16(p)}
-            if everyone and (_hashes(rel) or _hashes(text)):  # no key needed to see a hash
-                kinds.add("sure")
+            kinds = set()
+            for t in chain((rel, text), tree.as_utf16(p)):
+                kinds.add(names.mentions(t, who))
+                if everyone and _hashes(t):  # no key needed to see a hash
+                    kinds.add("sure")
             kind = "sure" if "sure" in kinds else "label" if "label" in kinds else ""
             if kind:
                 found[kind].append(names.mask(rel))
         return sorted(found["sure"]), sorted(found["label"])
 
-    def judge(paths: dict[Path, str], folders: list[Path]) -> bool:
-        sure, label = remaining(paths, folders)
+    def judge(tree: Tree, paths: dict[Path, str]) -> bool:
+        sure, label = remaining(tree, paths)
         report["remaining"], report["label_only"] = sure, label
         return not (sure or report["unverifiable_edit_entries"]
                     or report["unverifiable_rules"] or (label and not labels_ok)
@@ -617,15 +619,14 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
 
     deletes = list(dict.fromkeys(deletes))
     report["files_deleted"] = len(deletes)
-    clean = judge({p: writes.get(p, t) for p, t in files.items() if p not in deletes},
-                  tree.folders)
+    clean = judge(tree, {p: writes.get(p, t) for p, t in files.items() if p not in deletes})
     if apply:
         try:
             _replace_all(writes)
             for p in deletes:
                 p.unlink()
             now = Tree(cfg, state)
-            clean = judge(now.text, now.folders)
+            clean = judge(now, now.text)
             # The entry goes last, and only when nothing else is left, so a run can be repeated.
             if clean and new_book != files[book]:
                 _replace_all({book: new_book})
