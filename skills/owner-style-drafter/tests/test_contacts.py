@@ -571,6 +571,28 @@ class ContactsTests(unittest.TestCase):
                 self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
                 self.assertIn(rule, text)
 
+    def test_utf16_first_word_and_non_latin_label_are_found(self):
+        book = CONTACTS.replace("Ana Exemplo", "Łukasz Test")
+        for enc in ("utf-16", "utf-16-le", "utf-16-be"):
+            for text, field in (("ana@example.com is a friend", "remaining"),
+                                ("oi Łukasz Test", "label_only")):
+                for pad in (b"", b"\0"):
+                    with self.subTest(enc=enc, text=text, pad=pad):
+                        (self.cfg / "contacts.yaml").write_text(book, encoding="utf-8")
+                        (self.cfg / "notes.txt").write_bytes(pad + text.encode(enc))
+                        rc, out, _ = self.erase_ana()
+                        self.assertEqual((rc, out[field]), (2, ["notes.txt"]))
+
+    def test_refusal_names_the_file_with_a_nul_byte(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        (self.state / "edits-ledger.md").write_text(f"- 1 {self.a} a\n", encoding="utf-8")
+        f = self.cfg / "profiles/global.md"
+        f.write_bytes(b"## Rules\n\n- a\0 (ledger: 1)\n")
+        rc, _, err = self.erase_ana()
+        self.assertEqual(rc, 1)
+        self.assertIn("NUL byte: profiles/global.md", err)
+        self.assertIn(b"\0", f.read_bytes())
+
     def test_utf16_file_without_bom_is_searched(self):
         for enc in ("utf-16-le", "utf-16-be"):
             with self.subTest(enc=enc):
@@ -725,8 +747,13 @@ class ContactsTests(unittest.TestCase):
             with self.subTest(label=label, name=name):
                 names = Names({"c-0001": {"label": label}}, {})
                 self.assertEqual(names.mask(f"categories/{name}"), f"categories/{shown}")
-        for ts in ("20261222101112", "1797934272", "2026-12-22t10:11:12z", "2026-12-22 10-11-12"):
+        for ts in ("20261222101112", "1797934272", "1797934272123", "2026-12-22t10:11:12z",
+                   "2026-12-22 10-11-12", "20261222t101112z", "2026-12-22", "20261222101112123"):
             self.assertEqual(names.mask(f"outbox/{ts}-x.md"), f"outbox/{ts}-x.md")
+        for phone in ("5511900000000", "11900000000", "1130000000"):
+            self.assertEqual(names.mask(f"outbox/{phone}-x.md"), "outbox/<unknown>-x.md")
+            self.assertEqual(names.mask(f"outbox/20261222-{phone}-x.md"),
+                             "outbox/20261222-<unknown>-x.md")
         self.assertEqual(names.mask("outbox/+5511900000000-x.md"), "outbox/<unknown>-x.md")
 
     def test_only_a_real_line_id_removes_a_rule(self):

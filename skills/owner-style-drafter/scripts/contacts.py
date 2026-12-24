@@ -319,8 +319,11 @@ class Tree:
             self.text[p] = raw.decode("utf-8")
         except ValueError:  # searchable text only; such a file is never rewritten
             self.not_utf8.add(p)
-            self.text[p] = raw.decode("utf-8", "replace") + "\n" + \
-                raw.replace(b"\0", b"").decode("latin-1")
+            # UTF-16 in either byte order, starting at any offset inside a binary file.
+            wide = [raw[k:].decode(enc, "replace")
+                    for enc in ("utf-16-le", "utf-16-be") for k in (0, 1)]
+            self.text[p] = "\n".join([raw.decode("utf-8", "replace"),
+                                      raw.replace(b"\0", b"").decode("latin-1"), *wide])
 
     def rel(self, p: Path) -> str:
         return str(next(p.relative_to(r) for r in self.roots if r in p.parents))
@@ -340,6 +343,13 @@ def _any_of(words) -> re.Pattern:
     # "_" is not part of a word here: "_Ana_" is emphasis.
     alts = "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) or "(?!)"
     return re.compile(rf"(?<![^\W_])(?:{alts})(?![^\W_])")
+
+
+# Epoch seconds or milliseconds (2023 to 2033), or a date with an optional time. A longer or
+# different run of digits may be a phone number.
+_DRAFT_TS = re.compile(
+    r"outbox/(?:1[78]\d{8}(?:\d{3})?|20\d\d-?[01]\d-?[0-3]\d"
+    r"(?:[t _-]?[0-2]\d[:.-]?[0-5]\d(?:[:.-]?[0-5]\d(?:[.,]?\d{3})?)?)?z?)(?!\d)")
 
 
 class Names:
@@ -384,7 +394,7 @@ class Names:
     def mask(self, rel: str) -> str:
         rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
         rel = re.sub(r"(?<![^\s/<>])[^\s/<>]+@[^\s/<>]+", "<unknown>", rel)  # not in contacts.yaml
-        ts = re.match(r"outbox/(?:20\d\d[-\dtz:. ]*|\d{10,})", rel)  # a draft's timestamp stays
+        ts = _DRAFT_TS.match(rel)  # stays readable, so the owner can find the draft
         cut = ts.end() if ts else 0
         rel = rel[:cut] + re.sub(
             r"\+?\(?\d(?:[\s()._\-\u2010-\u2015\u2212]*\d){9,}", "<unknown>", rel[cut:])
@@ -565,8 +575,9 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             writes[edits] = new_edits
 
     new_book = _without_contacts(files[book], ids - keep)
-    if tree.not_utf8 & {book, optout, *writes}:
-        raise InputError("a file that must be rewritten is not UTF-8")
+    if bad := tree.not_utf8 & {book, optout, *writes}:
+        raise InputError("a file that must be rewritten is not UTF-8 or has a NUL byte: " +
+                         ", ".join(sorted(names.mask(tree.rel(p)) for p in bad)))
 
     def remaining(paths: dict[Path, str], folders: list[Path]) -> tuple[list[str], list[str]]:
         """(certain, label only): what still names an erased contact, in its name or text."""
