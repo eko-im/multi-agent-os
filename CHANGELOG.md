@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `system-health-responder` `1.10.0`: disk-health-guardian v2 (predictive, monitor-only)
+
+- New `skills/system-health-responder/collectors/disk-health-guardian.sh` (`2.0.0`), the versioned SSOT
+  of the machine-local disk guardian (same path and launchd invocation as v1). Adds APFS container,
+  purgeable estimate, local snapshots, swap and memory-pressure context; an OLS forecast over the
+  post-reclaim tail with confidence and an explicit `inconclusive` state; a bounded census with
+  liveness evidence and safety classes (`regenerable`, `gated-live-holder`, `operator-decision`,
+  `protected`); ranked recommendations; level hysteresis, deduped notifications and seeds with TTL;
+  config validation, a run lock, `--self-test` and the `disk-health-guardian.v2` JSON contract
+  (`references/disk-health-guardian-contract.md`). Monitor-only: no deletion path, no signals to
+  other processes, no network, no sudo. Keeps one `free=<N>G` log line per tick for `compute_burndown()`.
+- `bin/disk-guardian-test.sh`: 174 assertions over the pure cores and a stubbed end-to-end contract run
+  under `/bin/bash` 3.2.
+
 ## [1.25.0] - 2026-12-24
 
 ### Added — `agentic-mind-seed` skill `0.1.0`
