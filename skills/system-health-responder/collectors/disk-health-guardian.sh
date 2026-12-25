@@ -18,7 +18,7 @@
 # suppresses notifications, seeds, seed moves and SUGGESTIONS.md.
 #
 # Usage: disk-health-guardian.sh [--dry-run] [--census] [--print] [--self-test] [--version]
-#        disk-health-guardian.sh --core <forecast|alert|notify|classify|df-parse|bounded> ARGS  (tests)
+#        disk-health-guardian.sh --core <forecast|alert|notify|classify|df-parse|bounded|measure> ARGS  (tests)
 # ══════════════════════════════════════════════════════════════════════════════
 set -euo pipefail
 DHG_VERSION="2.0.0"; DHG_SCHEMA="disk-health-guardian.v2"
@@ -172,6 +172,7 @@ resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors 
 STATE_NAMES="guardian.log disk-health.json census.tsv offenders.tsv samples.v2 alert-state SUGGESTIONS.md .census-cursor .census-tick .healthy-streak .guardian.flock"
 STATE_MAX_BYTES=16777216   # every state file but the log stays far below this; it bounds each unsupervised read
 FIND_ERR_MAX_KB=1024       # cap on one walk's find stderr (.find-err), read by grep without a supervisor
+BURN_MIN_INTERVAL_S=120    # burn rule and census growth need samples at least this far apart (launchd ticks every 600 s)
 CENSUS_MAX_ENTRIES=2000; OFFENDER_MAX_MATCHES=500; CENSUS_TRUNCATED=0   # per tick: expanded census paths; matches per offender pattern (keeps find argv under ARG_MAX)
 regular_single() { [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -f %l "$1" 2>/dev/null)" = 1 ]; }
 state_integrity() {
@@ -183,8 +184,9 @@ state_integrity() {
   [ ! -L "$STATE_DIR/consumed" ] || return 1
   [ ! -e "$STATE_DIR/consumed" ] || [ -d "$STATE_DIR/consumed" ] || return 1
   # an ACL that lets another user or group create or remove entries breaks the owner-only boundary as much as
-  # mode bits do; awk reads all of ls's output, so a long ACL cannot end the pipeline early (pipefail, SIGPIPE)
-  ! ls -lde "$STATE_DIR" 2>/dev/null | awk -v u="user:$(id -un)" 'NR > 1 && $2 != u && / allow / && /(write|add_file|add_subdirectory|delete_child|append)/ { f = 1 }
+  # mode bits do. ls output is read whole first: a failed ls refuses, and a long ACL cannot end a pipeline early
+  local acl; acl="$(ls -lde "$STATE_DIR" 2>/dev/null)" || return 1
+  ! printf '%s\n' "$acl" | awk -v u="user:$(id -un)" 'NR > 1 && $2 != u && / allow / && /(write|add_file|add_subdirectory|delete_child|append)/ { f = 1 }
     END { exit !f }' || return 1
   for n in $STATE_NAMES; do
     if [ -e "$STATE_DIR/$n" ] || [ -L "$STATE_DIR/$n" ]; then
@@ -318,8 +320,11 @@ holders() {  # $1=path $2=extra ERE → "count|pid:comm,..." (comm = executable 
   local pids p out="" n=0 c
   [ "$PS_OK" = 1 ] || { printf 'unknown|'; return 0; }   # ps failed: holders not proven absent
   # paths and EREs reach awk through ENVIRON: awk -v would interpret backslashes in them
-  pids="$(printf '%s\n' "$PS_ARGS" | DHG_PRE="$1" DHG_RE="$2" awk -v me="$$" 'BEGIN { pre = ENVIRON["DHG_PRE"]; re = ENVIRON["DHG_RE"] } $1 != me { a = $0; sub(/^ *[0-9]+ /, "", a)
-           if (index(a, pre) || (re != "" && a ~ re)) print $1 }')"
+  # a holder's args name the path itself or something under it ("~/.cache/uv-extra" is not under "~/.cache/uv")
+  pids="$(printf '%s\n' "$PS_ARGS" | DHG_PRE="$1" DHG_RE="$2" awk -v me="$$" 'function under(s, p,   i, c) { while ((i = index(s, p)) > 0) {
+             c = substr(s, i + length(p), 1); if (c == "" || c == "/" || c == " " || c == "\"" || c == "'"'"'") return 1; s = substr(s, i + 1) } return 0 }
+           BEGIN { pre = ENVIRON["DHG_PRE"]; re = ENVIRON["DHG_RE"] } $1 != me { a = $0; sub(/^ *[0-9]+ /, "", a)
+           if (under(a, pre) || (re != "" && a ~ re)) print $1 }')"
   for p in $pids; do
     n=$((n + 1)); [ "$n" -le 3 ] || continue
     c="$(printf '%s\n' "$PS_COMM" | awk -v p="$p" '$1 == p { sub(/^ *[0-9]+ /, ""); sub(/ +$/, ""); k = split($0, x, "/"); print x[k]; exit }')"
@@ -345,8 +350,10 @@ measure() {  # $1=path [$2=timeout] → "kb newest_file_mtime files path_mtime r
   if ( ulimit -f "$FIND_ERR_MAX_KB" 2>/dev/null; bounded "${2:-$CENSUS_PATH_TIMEOUT_S}" ${LOWPRIO[@]+"${LOWPRIO[@]}"} find "$1" -xdev -exec stat -f '%m %b %Sp' {} + 2>"${ef:-/dev/null}" ) \
     | awk 'NR == 1 { d = $1 } substr($3, 1, 1) == "-" { b += $2; if ($1 > m) m = $1; n++ } END { printf "%d %d %d %d", b / 2, m, n, d }'; then rc=0; else rc=$?; fi
   # find exits 1 when an entry failed; it is complete only when every error names a path that vanished.
-  # "find: fts_read: ..." means find gave up the walk, and any other exit (a signal, the cap) is partial
-  if [ "$rc" -eq 1 ] && [ -n "$ef" ] && [ -s "$ef" ] && ! grep -Ev '^(find|stat): /.*: No such file or directory$' "$ef" >/dev/null 2>&1; then rc=0
+  # "find: fts_read: ..." means find gave up the walk; any other exit (a signal) is partial, and so is a
+  # stderr that reached the cap, even when the cut fell exactly at the end of a line
+  if [ -n "$ef" ] && [ "$(stat -f %z "$ef" 2>/dev/null || echo 0)" -ge $(( FIND_ERR_MAX_KB * 1024 )) ]; then [ "$rc" -eq 0 ] || is_timeout "$rc" || rc=2
+  elif [ "$rc" -eq 1 ] && [ -n "$ef" ] && [ -s "$ef" ] && ! grep -Ev '^(find|stat): /.*: No such file or directory$' "$ef" >/dev/null 2>&1; then rc=0
   elif [ "$rc" -ne 0 ] && ! is_timeout "$rc"; then rc=2; fi
   rm -f ${ef:+"$ef"}
   printf ' %s' "$rc"
@@ -368,7 +375,7 @@ lsof_count() {  # $1=path → open files under it (from the census lsof snapshot
 holder_re() { case "$1" in uv) echo '(^|/)uvx?( |$)' ;; _npx|_cacache) echo '(^|/)(npx|npm)( |$)' ;; *) echo '' ;; esac; }
 # shellcheck disable=SC2254  # exclude entries are globs by design
 excluded() { local x; for x in ${CFG_EXCLUDES[@]+"${CFG_EXCLUDES[@]}"}; do case "$1" in $x) return 0 ;; esac; done; return 1; }
-census_expand() {  # → E_P E_C E_H, deterministic glob order; paths with a tab are skipped
+census_expand_raw() {  # → E_P E_C E_H, deterministic glob order; paths with a tab are skipped
   local spec cls rest glob hint p IFS
   E_P=(); E_C=(); E_H=()
   for spec in "${DEFAULT_PATHS[@]}" ${CFG_PATHS[@]+"${CFG_PATHS[@]}"}; do
@@ -383,6 +390,17 @@ census_expand() {  # → E_P E_C E_H, deterministic glob order; paths with a tab
     done
     unset IFS
   done
+}
+census_expand() {  # one entry per path: a path listed twice (a config `path` line under a default glob) keeps the most restrictive class
+  local p c h; local -a P=() C=() H=()
+  census_expand_raw
+  [ "${#E_P[@]}" -gt 0 ] || return 0
+  while IFS=$'\t' read -r p c h; do P+=("$p"); C+=("$c"); H+=("$h"); done < <(
+    for (( k = 0; k < ${#E_P[@]}; k++ )); do printf '%s\t%s\t%s\n' "${E_P[$k]}" "${E_C[$k]}" "${E_H[$k]}"; done | awk -F'\t' '
+      function rk(x) { return x == "protected" ? 3 : x == "operator-decision" ? 2 : x == "regenerable" ? 1 : x == "auto" ? 0 : 2 }
+      { if (!($1 in c)) { o[++n] = $1; c[$1] = $2; h[$1] = $3 } else if (rk($2) > rk(c[$1])) { c[$1] = $2; h[$1] = $3 } }
+      END { for (i = 1; i <= n; i++) printf "%s\t%s\t%s\n", o[i], c[o[i]], h[o[i]] }')
+  E_P=("${P[@]}"); E_C=("${C[@]}"); E_H=("${H[@]}")
 }
 census_offenders() {  # known producer patterns: match count, allocated KB, live producer processes, partial flag
   local spec name rest glob re note p cnt kb live rem ot IFS
@@ -441,7 +459,8 @@ run_census() {  # round-robin, budget-bounded; unmeasured entries keep their pre
     cls="$(core_classify "${E_C[$j]}" "$base" "$hc" "$app")"
     pa=0; [ "${rc:-0}" -eq 0 ] || pa=1   # timed out, or find could not read part of it: the size is a lower bound
     gk=-; gr=-
-    { read -r gk gr || true; } < <(DHG_P="$p" awk -F'\t' -v kb="$kb" -v now="$now" -v pa="$pa" 'BEGIN { p = ENVIRON["DHG_P"] } $1 == p && $9 == "0" && pa == "0" && $8 + 0 < now + 0 {
+    # growth needs a previous complete measurement at least BURN_MIN_INTERVAL_S old: a few seconds apart, noise reads as a rate
+    { read -r gk gr || true; } < <(DHG_P="$p" awk -F'\t' -v kb="$kb" -v now="$now" -v pa="$pa" -v mi="$BURN_MIN_INTERVAL_S" 'BEGIN { p = ENVIRON["DHG_P"] } $1 == p && $9 == "0" && pa == "0" && $8 + mi <= now + 0 {
         d = kb - $4; printf "%d %.1f", d, (d / 1024) / ((now - $8) / 3600); f = 1; exit } END { if (!f) print "- -" }' "$CENSUS_TSV" 2>/dev/null || echo '- -')
     ( printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$cls" "${E_H[$j]}" "${kb:-0}" "${files:-0}" \
       "${nm:-0}" "$dm" "$now" "$pa" "$hn" "${hl:--}" "${lo:--}" "$app" "${gk:--}" "${gr:--}" ) >>"$cn" 2>/dev/null || { census_abort; return 1; }
@@ -511,6 +530,14 @@ notify() {  # $1=message $2=subtitle; built from numbers and class names, never 
 }
 SEED_GLOB='NEEDS-AGENT-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9].md'
 seed_created() { date -j -f '%Y%m%dT%H%M%S' "$(basename "$1" .md | sed 's/^NEEDS-AGENT-//')" +%s 2>/dev/null || echo 0; }
+recent_seed() {  # a seed, open or in consumed/, created (by its name) less than SEED_TTL_H ago
+  local f now; now=$(date +%s)
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    [ $(( now - $(seed_created "$f") )) -ge $(( SEED_TTL_H * 3600 )) ] || return 0
+  done < <(bounded 10 find "$STATE_DIR" "$STATE_DIR/consumed" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null)
+  return 1
+}
 write_seed() {
   local seed t; seed="$STATE_DIR/NEEDS-AGENT-$(date +%Y%m%dT%H%M%S).md"
   t="$(mktemp "$STATE_DIR/.seed.XXXXXX")" || { log "AGENT-SEED-FAILED no temp file for the seed (disk full?); no seed"; return 0; }   # fresh file, then link(2): EEXIST on any existing name, never follows
@@ -631,6 +658,9 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
     holders: (if .[10] == "-" or .[10] == "" then [] else (.[10] | split(",")) end),
     lsof_open: (.[11] | num), app_state: .[12], growth_kb: (.[13] | num), growth_mb_per_h: (.[14] | num) }
   | .anomaly = ((.growth_mb_per_h // 0) >= $anom))) as $entries
+| ($entries | map(select(.class == "protected") | .path)) as $prot
+| ($entries | map(. as $e | if $e.class != "protected" and any($prot[]; startswith($e.path + "/"))
+      then .class = "operator-decision" | .contains_protected = true else . end)) as $entries
 | ($off | split("\n") | map(select(length > 0) | split("\t") | select(length >= 5)
     | {name: .[0], matches: (.[1] | num), allocated_kb: (.[2] | num), live_producers: (.[3] | num), note: .[4], partial: (.[5] == "1")})) as $offs
 | (($entries | map(select(.class != "protected" and (.allocated_kb // 0) > 0)
@@ -662,7 +692,7 @@ if [ -n "$CORE" ]; then   # pure decision cores, no state (driven by bin/disk-gu
     df-parse) core_df_parse ;; forecast) core_forecast "$@" ;; alert) core_alert "$@" ;;
     notify) core_notify "$@" ;; classify) core_classify "$@" ;;
     bounded) _rc=0; _out="$(bounded "$@")" || _rc=$?; [ -z "$_out" ] || printf '%s\n' "$_out"; exit "$_rc" ;;   # in a subshell, as in the census
-    measure) measure "$@"; echo; exit 0 ;;   # "kb newest files dir_mtime rc"; its .find-err temp goes to DHG_STATE_DIR
+    measure) state_integrity || exit 1; measure "$@"; echo; exit 0 ;;   # "kb newest files dir_mtime rc"; its .find-err temp goes to the checked DHG_STATE_DIR
     *) emit_err -32601 "unknown core: $CORE"; exit 2 ;;
   esac
   exit 0
@@ -706,8 +736,9 @@ PREV_EPOCH="$(num_or_empty "${PREV_LINE%% *}")"; _r="${PREV_LINE#* }"; PREV_KB="
 DROP_GB=0; DT=0; TTZ_MIN=9999; BURN=0
 if [ "$DF_OK" -eq 1 ] && [ -n "$PREV_EPOCH" ] && [ -n "$PREV_KB" ]; then
   DT=$(( NOW - PREV_EPOCH )); DROP_GB=$(( (PREV_KB - AVAIL_KB) / 1048576 ))
-  if [ "$DT" -gt 0 ] && [ "$PREV_KB" -gt "$AVAIL_KB" ]; then TTZ_MIN=$(( AVAIL_KB * DT / (PREV_KB - AVAIL_KB) / 60 )); fi
-  if [ "$DT" -le 3600 ] && { [ "$DROP_GB" -ge "$BURN_DROP_GB" ] || [ "$TTZ_MIN" -lt "$BURN_TTZ_MIN" ]; }; then BURN=1; fi
+  # v1's rule, with a minimum interval: two samples a few seconds apart turn noise into a breach
+  if [ "$DT" -ge "$BURN_MIN_INTERVAL_S" ] && [ "$PREV_KB" -gt "$AVAIL_KB" ]; then TTZ_MIN=$(( AVAIL_KB * DT / (PREV_KB - AVAIL_KB) / 60 )); fi
+  if [ "$DT" -ge "$BURN_MIN_INTERVAL_S" ] && [ "$DT" -le 3600 ] && { [ "$DROP_GB" -ge "$BURN_DROP_GB" ] || [ "$TTZ_MIN" -lt "$BURN_TTZ_MIN" ]; }; then BURN=1; fi
 fi
 if [ "$DF_OK" -eq 1 ]; then   # never record an unknown as a sample
   { tail -n 143 "$SAMPLES_V2" 2>/dev/null || true; printf '%s %s %s\n' "$NOW" "$AVAIL_KB" "${SWAP_USED_MB:--}"; } | put "$SAMPLES_V2" || true
@@ -758,11 +789,14 @@ if [ "$DRY_RUN" -eq 0 ]; then
     if [ "$SEED_DUE" -eq 1 ]; then handle_seed; fi; SEED_DUE=0 ;;
   esac
   # due but not notified (e.g. low already notified, then a breach is predicted): written only when no seed was
-  # written, open or consumed, in the last SEED_TTL_H, so moving a seed to consumed/ does not bring one back each tick
-  if [ "$SEED_DUE" -eq 1 ] && [ "$(bounded 10 find "$STATE_DIR" "$STATE_DIR/consumed" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" -mtime -"${SEED_TTL_H}h" 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then handle_seed; fi
+  # created, open or consumed, in the last SEED_TTL_H (age from the name: appending a note renews the mtime), so
+  # moving a seed to consumed/ does not bring one back each tick
+  if [ "$SEED_DUE" -eq 1 ] && ! recent_seed; then handle_seed; fi
   [ "$LEVEL" != healthy ] || [ "$ESCALATE_NOW" -eq 1 ] || resolve_seeds   # a forced seed must survive its own tick
   { printf '# Disk Health — Suggestions (%s)\n\nFree %s GiB, level %s. Forecast: %s\n\n%s\n' "$(ts)" "$AVAIL_GB" "$LEVEL" "$FC_SUMMARY" "$RENDERED_MD"; } | put "$STATE_DIR/SUGGESTIONS.md" 2>/dev/null || true
 fi
-printf '%s %s %s %s\n' "$LEVEL" "${N_EPOCH:-0}" "${N_GB:--}" "${N_LEVEL:-healthy}" | put "$STATE_DIR/alert-state" || true
+# a tick whose df failed keeps the last known level for the hysteresis of the next tick; the notify state records the failure
+SAVE_LEVEL="$LEVEL"; [ "$LEVEL" != unknown ] || SAVE_LEVEL="$PREV_LEVEL"
+printf '%s %s %s %s\n' "$SAVE_LEVEL" "${N_EPOCH:-0}" "${N_GB:--}" "${N_LEVEL:-healthy}" | put "$STATE_DIR/alert-state" || true
 [ "$PRINT" -eq 0 ] || cat "$CONTRACT" 2>/dev/null || true
 exit 0

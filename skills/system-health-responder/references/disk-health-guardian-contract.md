@@ -16,7 +16,7 @@ notifies. It never deletes outside its state dir, never signals another process 
 | `--escalate-now` | force the notification and a (deduped) seed on this tick, which this tick does not clear even when healthy; ignored under `--dry-run` |
 | `--self-test` | tools present, config valid, fail-closed cores, state dir safe; JSON on stdout, exit 0 pass / 1 fail |
 | `--version` | print the version |
-| `--core <name> ARGS` | run one pure decision core (tests): `df-parse forecast alert notify classify bounded` |
+| `--core <name> ARGS` | run one decision core (tests): `df-parse forecast alert notify classify bounded measure` (`measure` checks the state dir first, as a tick does) |
 
 Unknown options exit 2 with a JSON-RPC error on stderr. The run lock is `.guardian.flock`,
 held by `lockf(1)`: the script re-executes itself under `/usr/bin/lockf -s -k -t 0`, and the worker refuses
@@ -94,15 +94,15 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
   `swap_slope_mb_per_h`, `eta_h` {`early`, `low`, `crit`, `zero`} or null, `swap_share_pct`.
   The tail starts after the last reclaim up-jump (> `RECLAIM_JUMP_GB`) or sampling gap (> 1 h),
   the same reclaim filter as `compute_burndown()`.
-- `burn_rate`: v1's one-interval rule (`active`, `drop_gb`, `interval_s`, `ttz_min`).
+- `burn_rate`: v1's one-interval rule (`active`, `drop_gb`, `interval_s`, `ttz_min`); it needs at least 120 s between the two samples, as does a census entry's `growth_*`.
 - `alert`: `level` (`healthy` | `early` | `low` | `crit` | `unknown`), `previous_level`,
   `predicted_breach`, `notification` (decision of the notify core).
 - `census`: `ran`, `measured_this_tick`, `entries_total`, `duration_s`, `anomaly_mb_per_h`, and
-  `entries[]` with `path`, `class`, `hint`, `allocated_kb` (st_blocks; APFS clones count in each
+  `entries[]` with `path`, `class`, `hint`, `allocated_kb` (st_blocks per name: APFS clones and hard links count once per name, so it is an upper bound; it counts in each
   path), `files`, `newest_file_mtime_epoch`, `dir_mtime_epoch`, `measured_at_epoch`, `partial`
   (timed out, or `find` stopped or reported an error such as an unreadable dir: size is a lower bound; errors that only name files which vanished during the walk do not count), `holders_count`, `holders[]` (`pid:ucomm`, ucomm = the kernel's executable
   name, never a title the process rewrote), `lsof_open`, `app_state`, `growth_kb`, `growth_mb_per_h`, `anomaly`.
-- `offenders[]`: `name`, `matches`, `allocated_kb`, `live_producers`, `note`, `partial` (the size is a lower bound: the walk timed out or no census budget was left).
+- `offenders[]`: `name`, `matches`, `allocated_kb`, `live_producers`, `note`, `partial` (the size is a lower bound: the walk timed out, `find` reported any error, including files that vanished, or no census budget was left).
 - `recommendations[]` (at most 10, ranked by reclaimable bytes × class weight × anomaly): `rank`,
   `path`, `class`, `reclaimable_kb_upper_bound`, `partial`, `anomaly`, `action`, `who_decides`, `why`.
 
@@ -110,9 +110,9 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 
 | Class | When | Who decides |
 |---|---|---|
-| `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`) | nobody automatically; listed for visibility, never recommended |
+| `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`); a path listed twice (a config `path` line under a default glob) keeps its most restrictive class, and an entry that contains a protected path becomes `operator-decision` (`contains_protected: true`) | nobody automatically; listed for visibility, never recommended |
 | `operator-decision` | holders or running apps not proven absent (`ps`, `lsof` or `lsappinfo` failed, timed out, or `lsof` reached the 16 MiB cap; `lsof` runs with `LC_ALL=en_US.UTF-8` so non-ASCII paths are not escaped) and no holder proven, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
-| `gated-live-holder` | a live holder: `ps` args under the path (uv/uvx, npx/npm by pattern), an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
+| `gated-live-holder` | a live holder: `ps` args naming the path or something under it (uv/uvx, npx/npm by pattern), an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
 | `regenerable` | spec `regenerable` or `auto` with no holder and a known app state | operator; an agent may propose and run it after explicit confirmation |
 
 App liveness uses the bundle ID only (`lsappinfo` for running apps, `mdfind kMDItemCFBundleIdentifier`
@@ -125,12 +125,12 @@ patterns (`offenders[]`): the Codex marketplace `.staging/marketplace-*` clone l
 
 - Levels: `crit` < `CRIT_FREE_GB` ≤ `low` < `LOW_FREE_GB` ≤ `early` < `EARLY_FREE_GB` ≤ `healthy`.
   Escalation is immediate; leaving a level needs `avail ≥ threshold + HYSTERESIS_GB`. A failed or
-  unparsable `df` yields `unknown`, never `healthy`, and records no sample.
+  unparsable `df` yields `unknown`, never `healthy`, and records no sample; `alert-state` keeps the last known level, so the hysteresis still applies on the next tick.
 - A predicted breach (`draining`, `eta_h.low ≤ PRED_ALERT_H`, confidence ≥ `PRED_MIN_CONF_PCT`) or the v1
   burn rule (time-to-zero < `BURN_TTZ_MIN`) lifts `healthy` to `early`.
 - Notifications fire for `low`, `crit`, `unknown` and predicted breaches, once per episode; re-notify on
   escalation, after `NOTIFY_REPEAT_S`, when `crit` worsens by ≥ 2 GiB, or every 30 min near zero.
-- Seeds: written on `crit`, or on `low` with a predicted breach, when a notification fires, and otherwise only when no seed was written in the last `SEED_TTL_H` (open or in `consumed/`); a seed younger than `SEED_TTL_H` is
+- Seeds: written on `crit`, or on `low` with a predicted breach, when a notification fires, and otherwise only when no seed was created (by the time in its name) in the last `SEED_TTL_H`, open or in `consumed/`; a seed younger than `SEED_TTL_H` is
   updated instead of duplicated; older seeds move to `consumed/` marked `EXPIRED`; two healthy runs move
   the rest to `consumed/` marked `CAPACITY-CONDITION-CLEARED`.
 
@@ -160,13 +160,14 @@ v2 adds no deletion path, so the deletion surface is narrowed (no detached scan)
 G=~/.local/bin/disk-health-guardian.sh; B="$G.bak-v1-$(date +%Y%m%dT%H%M%S)"
 shasum -a 256 "$G"                       # expect 61b2e6d2… (v1); stop if it differs
 cp -p "$G" "$B"
-cp skills/system-health-responder/collectors/disk-health-guardian.sh "$G"; chmod 755 "$G"
+# copy to a temp name in the same dir, then rename: launchd may be running $G, and bash reads a script as it goes
+cp skills/system-health-responder/collectors/disk-health-guardian.sh "$G.new" && chmod 755 "$G.new" && mv -f "$G.new" "$G"
 /bin/bash "$G" --self-test               # must print "self_test":"pass"
 /bin/bash "$G" --dry-run --census --print | jq '.alert, .forecast.state, .census.measured_this_tick'
 # wait for the next launchd tick (:00/:10/…), then:
 tail -n 3 ~/.local/state/disk-health-guardian/guardian.log
 # rollback:
-cp -p "$B" "$G"; shasum -a 256 "$G"      # back to 61b2e6d2…
+cp -p "$B" "$G.new" && mv -f "$G.new" "$G"; shasum -a 256 "$G"      # back to 61b2e6d2…
 ```
 
 The plist does not change. The first run seeds `samples.v2` from v1 `free-samples`; the forecast stays

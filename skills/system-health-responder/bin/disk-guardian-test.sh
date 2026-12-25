@@ -108,6 +108,9 @@ ck "measure: fts_read error (walk given up) -> partial" "$(mfind 'echo "find: ft
 ck "measure: find killed after a vanished-file error -> partial" "$(mfind 'echo "find: /x/gone: No such file or directory" >&2; kill -9 $$')" "2"
 ck "measure: unreadable dir -> partial" "$(mfind 'echo "find: /x/locked: Permission denied" >&2; exit 1')" "2"
 ck "measure: leaves no .find-err temp" "$(find "$MS" -name '.find-err.*' | wc -l | tr -d ' ')" "0"
+ln -s "$MS" "$TMP/measure-link"
+env PATH="$MB:/usr/bin:/bin:/usr/sbin:/sbin" DHG_STATE_DIR="$TMP/measure-link" /bin/bash "$G" --core measure "$TMP" 5 >/dev/null 2>&1
+ck "measure core refuses a symlinked state dir" "$?" "1"
 
 echo "-- contract: real script, /bin/bash 3.2, stubbed probes on PATH, fake HOME"
 SB="$TMP/stubs"; H="$TMP/home"; S="$TMP/state"; NL="$TMP/notify.log"; mkdir -p "$SB" "$H" "$TMP/tmpdir"
@@ -181,6 +184,14 @@ ck "unparsable df -> avail null" "$(cj .disk.avail_gb)" "null"
 ck "unparsable df -> no free= sample logged" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "$NFREE"
 DF=rcfail run --dry-run; ck "df exit != 0 with a valid row -> level unknown" "$(cj .alert.level)" "unknown"
 ck "df exit != 0 -> no free= sample logged" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "$NFREE"
+rm -f "$S/alert-state"; AV=7340032 run --dry-run; DF=bad run --dry-run; AV=9437184 run --dry-run
+ck "df failure between ticks keeps the hysteresis (crit stays crit at 9 GiB)" "$(cj .alert.level)" "crit"
+rm -f "$S/alert-state"; AV=52428800 run --dry-run; AV=52326400 run --dry-run
+ck "100 MB drop a few seconds apart -> no burn" "$(cj '"\(.burn_rate.active) \(.alert.level)"')" "0 healthy"
+AS="$TMP/acl-state"; mkdir -p "$AS"; chmod 700 "$AS"; /bin/chmod +a "group:staff allow add_file" "$AS"
+EXTRA="DHG_STATE_DIR=$AS" run --dry-run; ck "state dir with an ACL entry for another group -> refused" "$?" "1"
+/bin/chmod -a# 0 "$AS"; /bin/chmod +a "user:$(id -un) allow add_file" "$AS"
+EXTRA="DHG_STATE_DIR=$AS" run --dry-run; ck "ACL entry for the owner only -> accepted" "$?" "0"
 EXTRA="DHG_CRIT_FREE_GB=30" run --dry-run
 ck "CRIT>=LOW rejected" "$(cj '.config_errors | map(select(startswith("order:"))) | length')" "1"
 ck "invalid order falls back to defaults" "$(cj .config.crit_free_gb)" "8"
@@ -191,6 +202,10 @@ _L0="$(wc -l <"$S/guardian.log" | tr -d ' ')"
 EXTRA="DHG_CONFIG=$TMP/r17.conf" run --dry-run --census; ck "config with a bad offender ERE -> tick still exits 0" "$?" "0"
 ck "relative config globs rejected" "$(cj '[.config_errors[] | select(startswith("relative-glob"))] | length')" "2"
 ck "census failure or not, the tick logs its free= sample" "$(tail -n +"$(( _L0 + 1 ))" "$S/guardian.log" | grep -c 'free=')" "1"
+printf 'path protected|%s/.cache/huggingface|mine\npath protected|%s/.cache/huggingface/blob|mine\n' "$H" "$H" >"$TMP/r23.conf"
+EXTRA="DHG_CONFIG=$TMP/r23.conf" run --dry-run --census
+ck "path listed twice -> one entry, most restrictive class" "$(cj '[.census.entries[] | select(.path == "~/.cache/huggingface") | .class] | join(",")')" "protected"
+ck "protected path under a default entry is never recommended" "$(cj '[.recommendations[] | select(.path == "~/.cache/huggingface")] | length')" "0"
 EXTRA="DHG_LOG_MAX_BYTES=60" run --dry-run; ck "LOG_MAX_BYTES below 64 KiB -> default" "$(cj '.config.log_max_bytes')" "4194304"
 ck "regenerable spec with unknown app state -> operator-decision" "$(cl regenerable com.example.app 0 unknown)" "operator-decision"
 EXTRA="T_LSAPP=fail" run --dry-run --census
