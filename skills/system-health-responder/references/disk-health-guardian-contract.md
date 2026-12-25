@@ -56,6 +56,9 @@ writes no seed rather than an empty one (`AGENT-SEED-FAILED`), and `alert-state`
 tick can notify again. A killed guardian that its parent never
 reaps stays a zombie and still looks alive to the supervisor; its probes then end at the deadline,
 or at the backup alarm 2 s later. launchd reaps the guardian, so in production this does not occur.
+The deadline lives in the reaper that `bounded` starts beside each probe: if something outside the
+guardian sends SIGKILL to that reaper (or to the guardian and its reaper together), the probe is no
+longer bounded and runs until it ends on its own. The probes only read, so the cost is CPU and I/O.
 
 ## State (`DHG_STATE_DIR`, default `~/.local/state/disk-health-guardian`)
 

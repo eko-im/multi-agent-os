@@ -200,7 +200,7 @@ ck "failed census leaves no temp file" "$(find "$S" -maxdepth 1 -name '.*.??????
 AV=52428800 run; AV=52428800 run --escalate-now
 ck "--escalate-now while healthy keeps its seed" "$(find "$S" -maxdepth 1 -name 'NEEDS-AGENT-*.md' | wc -l | tr -d ' ')" "1"
 rm -f "$S"/NEEDS-AGENT-*.md "$S/alert-state"; : >"$NL"
-mkfifo "$TMP/notify.fifo"; ( exec 3<>"$TMP/notify.fifo"; cat <&3 >"$TMP/notify.fifo.out" ) & _RP=$!
+mkfifo "$TMP/notify.fifo"; ( exec 3<>"$TMP/notify.fifo"; exec cat <&3 >"$TMP/notify.fifo.out" ) & _RP=$!   # exec: $_RP is cat itself, so the kill below leaves no orphan holding the caller's pipe
 ( trap '' XFSZ; ulimit -f 0; NL="$TMP/notify.fifo"; AV=7340032 run --escalate-now ); ck "full disk (ulimit -f 0) crit tick exits 0" "$?" "0"
 sleep 0.5; kill "$_RP" 2>/dev/null; wait "$_RP" 2>/dev/null
 ck "full disk crit tick still notifies" "$(grep -c . "$TMP/notify.fifo.out")" "1"
