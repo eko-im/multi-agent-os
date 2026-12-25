@@ -100,6 +100,14 @@ ck "bounded: guardian killed -> its probe ends (no orphan)" "$(pgrep -f 'sleep 2
 ck "bounded: guardian and supervisor killed -> backup alarm ends the probe" "$(pgrep -f 'sleep 29[.]0733' | wc -l | tr -d ' ')" "0"
 /bin/bash "$G" --core bounded 5 /bin/sh -c '/bin/sleep 29.0734 & exit 0'; ck "bounded: probe exit code 0 passes" "$?" "0"
 sleep 0.3; ck "bounded: what the probe left behind ends with it" "$(pgrep -f 'sleep 29[.]0734' | wc -l | tr -d ' ')" "0"
+MB="$TMP/measure-bin"; MS="$TMP/measure-state"; mkdir -p "$MB" "$MS"; chmod 700 "$MS"
+mfind() { printf '#!/bin/sh\necho "1700000000 8 -rw-r--r--"\n%s\n' "$1" >"$MB/find"; chmod +x "$MB/find"
+  env PATH="$MB:/usr/bin:/bin:/usr/sbin:/sbin" DHG_STATE_DIR="$MS" /bin/bash "$G" --core measure "$TMP" 5 | awk '{ print $NF }'; }
+ck "measure: only vanished-file errors -> complete" "$(mfind 'echo "find: /x/gone: No such file or directory" >&2; exit 1')" "0"
+ck "measure: fts_read error (walk given up) -> partial" "$(mfind 'echo "find: fts_read: No such file or directory" >&2; exit 1')" "2"
+ck "measure: find killed after a vanished-file error -> partial" "$(mfind 'echo "find: /x/gone: No such file or directory" >&2; kill -9 $$')" "2"
+ck "measure: unreadable dir -> partial" "$(mfind 'echo "find: /x/locked: Permission denied" >&2; exit 1')" "2"
+ck "measure: leaves no .find-err temp" "$(find "$MS" -name '.find-err.*' | wc -l | tr -d ' ')" "0"
 
 echo "-- contract: real script, /bin/bash 3.2, stubbed probes on PATH, fake HOME"
 SB="$TMP/stubs"; H="$TMP/home"; S="$TMP/state"; NL="$TMP/notify.log"; mkdir -p "$SB" "$H" "$TMP/tmpdir"

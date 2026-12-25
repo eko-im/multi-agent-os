@@ -24,7 +24,7 @@ to run when its parent is not `lockf`. A run that finds the lock held logs `SKIP
 releases it when `lockf` exits, so no stale lock exists to steal, and no probe holds the lock descriptor.
 `DHG_STATE_DIR` must be absolute, without `.` or `..` components or control characters such as a newline (exit 2 otherwise); repeated and
 trailing slashes are collapsed. A run refuses (exit 1, JSON-RPC error) when the state dir is a symlink, is not owned by the user, is group-
-or other-writable, or one of its fixed state names is not a single-link regular file or (except
+or other-writable (by mode bits, or by an ACL entry that lets another user or group write, add or delete entries; an entry for the owner is allowed), or one of its fixed state names is not a single-link regular file or (except
 `guardian.log`) is larger than 16 MiB. A seed-named entry that is not a single-link regular file is
 never written, appended to or moved; it is skipped, not refused. Whole-file writes go through a fresh
 `mktemp` file and an atomic `mv -fh`; appends (log, seeds) reach only single-link regular files. Small
@@ -100,9 +100,9 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 - `census`: `ran`, `measured_this_tick`, `entries_total`, `duration_s`, `anomaly_mb_per_h`, and
   `entries[]` with `path`, `class`, `hint`, `allocated_kb` (st_blocks; APFS clones count in each
   path), `files`, `newest_file_mtime_epoch`, `dir_mtime_epoch`, `measured_at_epoch`, `partial`
-  (timed out, or `find` reported an error such as an unreadable dir: size is a lower bound), `holders_count`, `holders[]` (`pid:ucomm`, ucomm = the kernel's executable
+  (timed out, or `find` stopped or reported an error such as an unreadable dir: size is a lower bound; errors that only name files which vanished during the walk do not count), `holders_count`, `holders[]` (`pid:ucomm`, ucomm = the kernel's executable
   name, never a title the process rewrote), `lsof_open`, `app_state`, `growth_kb`, `growth_mb_per_h`, `anomaly`.
-- `offenders[]`: `name`, `matches`, `allocated_kb`, `live_producers`, `note`.
+- `offenders[]`: `name`, `matches`, `allocated_kb`, `live_producers`, `note`, `partial` (the size is a lower bound: the walk timed out or no census budget was left).
 - `recommendations[]` (at most 10, ranked by reclaimable bytes × class weight × anomaly): `rank`,
   `path`, `class`, `reclaimable_kb_upper_bound`, `partial`, `anomaly`, `action`, `who_decides`, `why`.
 
@@ -130,7 +130,7 @@ patterns (`offenders[]`): the Codex marketplace `.staging/marketplace-*` clone l
   burn rule (time-to-zero < `BURN_TTZ_MIN`) lifts `healthy` to `early`.
 - Notifications fire for `low`, `crit`, `unknown` and predicted breaches, once per episode; re-notify on
   escalation, after `NOTIFY_REPEAT_S`, when `crit` worsens by ≥ 2 GiB, or every 30 min near zero.
-- Seeds: written on `crit`, or on `low` with a predicted breach; a seed younger than `SEED_TTL_H` is
+- Seeds: written on `crit`, or on `low` with a predicted breach, when a notification fires, and otherwise only when no seed was written in the last `SEED_TTL_H` (open or in `consumed/`); a seed younger than `SEED_TTL_H` is
   updated instead of duplicated; older seeds move to `consumed/` marked `EXPIRED`; two healthy runs move
   the rest to `consumed/` marked `CAPACITY-CONDITION-CLEARED`.
 

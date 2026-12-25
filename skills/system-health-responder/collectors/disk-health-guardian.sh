@@ -171,6 +171,7 @@ resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors 
 # regular file. The run lock (.guardian.flock) is held by lockf(1) around the worker (see main).
 STATE_NAMES="guardian.log disk-health.json census.tsv offenders.tsv samples.v2 alert-state SUGGESTIONS.md .census-cursor .census-tick .healthy-streak .guardian.flock"
 STATE_MAX_BYTES=16777216   # every state file but the log stays far below this; it bounds each unsupervised read
+FIND_ERR_MAX_KB=1024       # cap on one walk's find stderr (.find-err), read by grep without a supervisor
 CENSUS_MAX_ENTRIES=2000; OFFENDER_MAX_MATCHES=500; CENSUS_TRUNCATED=0   # per tick: expanded census paths; matches per offender pattern (keeps find argv under ARG_MAX)
 regular_single() { [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -f %l "$1" 2>/dev/null)" = 1 ]; }
 state_integrity() {
@@ -181,8 +182,10 @@ state_integrity() {
   [ $(( 8#$m & 8#022 )) -eq 0 ] || return 1
   [ ! -L "$STATE_DIR/consumed" ] || return 1
   [ ! -e "$STATE_DIR/consumed" ] || [ -d "$STATE_DIR/consumed" ] || return 1
-  # an ACL that lets others create or remove entries breaks the owner-only boundary as much as mode bits do
-  ! ls -lde "$STATE_DIR" 2>/dev/null | tail -n +2 | grep -Eq 'allow.*(write|add_file|add_subdirectory|delete_child|append)' || return 1
+  # an ACL that lets another user or group create or remove entries breaks the owner-only boundary as much as
+  # mode bits do; awk reads all of ls's output, so a long ACL cannot end the pipeline early (pipefail, SIGPIPE)
+  ! ls -lde "$STATE_DIR" 2>/dev/null | awk -v u="user:$(id -un)" 'NR > 1 && $2 != u && / allow / && /(write|add_file|add_subdirectory|delete_child|append)/ { f = 1 }
+    END { exit !f }' || return 1
   for n in $STATE_NAMES; do
     if [ -e "$STATE_DIR/$n" ] || [ -L "$STATE_DIR/$n" ]; then
       regular_single "$STATE_DIR/$n" || return 1
@@ -335,14 +338,16 @@ app_state() {  # $1=cache dir name [$2=seconds left in the census budget] → ru
   if [ -n "$hits" ]; then echo installed; else echo absent; fi
 }
 measure() {  # $1=path [$2=timeout] → "kb newest_file_mtime files path_mtime rc"; allocated = st_blocks
-  # rc: 0 complete (entries that vanished mid-walk do not count), 124/142 timed out, 2 find could not read part of it
+  # rc: 0 complete (files that vanished mid-walk do not count), 124/142 timed out, 2 find stopped or could not read part of it
   local rc=0 ef
   ef="$(mktemp "$STATE_DIR/.find-err.XXXXXX" 2>/dev/null)" || ef=""
-  if bounded "${2:-$CENSUS_PATH_TIMEOUT_S}" ${LOWPRIO[@]+"${LOWPRIO[@]}"} find "$1" -xdev -exec stat -f '%m %b %Sp' {} + 2>"${ef:-/dev/null}" \
+  # find's stderr is capped as it is written (ulimit -f, regular files only): at the cap find gets SIGXFSZ, so the walk is partial
+  if ( ulimit -f "$FIND_ERR_MAX_KB" 2>/dev/null; bounded "${2:-$CENSUS_PATH_TIMEOUT_S}" ${LOWPRIO[@]+"${LOWPRIO[@]}"} find "$1" -xdev -exec stat -f '%m %b %Sp' {} + 2>"${ef:-/dev/null}" ) \
     | awk 'NR == 1 { d = $1 } substr($3, 1, 1) == "-" { b += $2; if ($1 > m) m = $1; n++ } END { printf "%d %d %d %d", b / 2, m, n, d }'; then rc=0; else rc=$?; fi
-  if [ "$rc" -ne 0 ] && ! is_timeout "$rc"; then   # only "No such file" errors: files that vanished, the walk is complete
-    if [ -n "$ef" ] && [ -s "$ef" ] && ! grep -v 'No such file or directory' "$ef" >/dev/null 2>&1; then rc=0; else rc=2; fi
-  fi
+  # find exits 1 when an entry failed; it is complete only when every error names a path that vanished.
+  # "find: fts_read: ..." means find gave up the walk, and any other exit (a signal, the cap) is partial
+  if [ "$rc" -eq 1 ] && [ -n "$ef" ] && [ -s "$ef" ] && ! grep -Ev '^(find|stat): /.*: No such file or directory$' "$ef" >/dev/null 2>&1; then rc=0
+  elif [ "$rc" -ne 0 ] && ! is_timeout "$rc"; then rc=2; fi
   rm -f ${ef:+"$ef"}
   printf ' %s' "$rc"
 }
@@ -351,7 +356,8 @@ lsof_count() {  # $1=path → open files under it (from the census lsof snapshot
   [ "$LSOF_OK" = 1 ] || { printf ''; return 0; }   # lsof failed, timed out or was cut at the cap: unknown, not zero
   # lsof reports real paths, and the snapshot keeps only those under $HOME or $TMPDIR: resolve symlinks, and
   # a path whose real location is outside those roots has unknown open files, not zero
-  if [ -d "$f" ]; then r="$(cd "$f" 2>/dev/null && pwd -P)" || r=""; else d="$(cd "$(dirname "$f")" 2>/dev/null && pwd -P)" && r="$d/$(basename "$f")" || r=""; fi
+  if [ -d "$f" ]; then r="$(cd "$f" 2>/dev/null && pwd -P)" || r=""
+  else r="$(/usr/bin/perl -MCwd=abs_path -e 'my $p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || r=""; fi   # follows a symlink to a file too
   [ -n "$r" ] || { printf ''; return 0; }
   case "$r" in /private/var/*) r="${r#/private}" ;; esac
   case "$r/" in "$HOME"/*|"$_T"/*) ;; *) printf ''; return 0 ;; esac
@@ -656,6 +662,7 @@ if [ -n "$CORE" ]; then   # pure decision cores, no state (driven by bin/disk-gu
     df-parse) core_df_parse ;; forecast) core_forecast "$@" ;; alert) core_alert "$@" ;;
     notify) core_notify "$@" ;; classify) core_classify "$@" ;;
     bounded) _rc=0; _out="$(bounded "$@")" || _rc=$?; [ -z "$_out" ] || printf '%s\n' "$_out"; exit "$_rc" ;;   # in a subshell, as in the census
+    measure) measure "$@"; echo; exit 0 ;;   # "kb newest files dir_mtime rc"; its .find-err temp goes to DHG_STATE_DIR
     *) emit_err -32601 "unknown core: $CORE"; exit 2 ;;
   esac
   exit 0
@@ -664,7 +671,7 @@ JQ="$(command -v jq 2>/dev/null || true)"; [ -n "$JQ" ] || JQ=/usr/bin/jq
 mkdir -p "$STATE_DIR" 2>/dev/null || { emit_err -32001 "state dir not writable"; exit 1; }
 load_config; resolve_config
 if [ "$SELF_TEST" -eq 1 ]; then if self_test; then exit 0; else exit 1; fi; fi
-state_integrity || { emit_err -32002 "state dir unsafe: a symlink, not owned by the user, group/other-writable, or a state name that is not a single-link regular file"; exit 1; }
+state_integrity || { emit_err -32002 "state dir unsafe: a symlink, not owned by the user, group/other-writable (mode bits or an ACL entry for another user or group), or a state name that is not a single-link regular file"; exit 1; }
 if [ "${_DHG_LOCKED:-}" != 1 ]; then   # run lock: lockf(1) holds it around the worker, so no probe inherits it
   [ -x /usr/bin/lockf ] || { emit_err -32003 "run lock unavailable: /usr/bin/lockf missing"; exit 1; }
   _lk=0; _DHG_LOCKED=1 /usr/bin/lockf -s -k -t 0 "$LOCK_FILE" "${BASH:-/bin/bash}" "$SELF" ${1+"$@"} || _lk=$?
@@ -750,8 +757,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
     N_EPOCH=$NOW; N_GB=$AVAIL_GB; N_LEVEL=$LEVEL
     if [ "$SEED_DUE" -eq 1 ]; then handle_seed; fi; SEED_DUE=0 ;;
   esac
-  # due but not notified (e.g. low already notified, then a breach is predicted): write one when none is open
-  if [ "$SEED_DUE" -eq 1 ] && [ "$(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then handle_seed; fi
+  # due but not notified (e.g. low already notified, then a breach is predicted): written only when no seed was
+  # written, open or consumed, in the last SEED_TTL_H, so moving a seed to consumed/ does not bring one back each tick
+  if [ "$SEED_DUE" -eq 1 ] && [ "$(bounded 10 find "$STATE_DIR" "$STATE_DIR/consumed" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" -mtime -"${SEED_TTL_H}h" 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then handle_seed; fi
   [ "$LEVEL" != healthy ] || [ "$ESCALATE_NOW" -eq 1 ] || resolve_seeds   # a forced seed must survive its own tick
   { printf '# Disk Health — Suggestions (%s)\n\nFree %s GiB, level %s. Forecast: %s\n\n%s\n' "$(ts)" "$AVAIL_GB" "$LEVEL" "$FC_SUMMARY" "$RENDERED_MD"; } | put "$STATE_DIR/SUGGESTIONS.md" 2>/dev/null || true
 fi
