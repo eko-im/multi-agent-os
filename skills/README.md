@@ -13,6 +13,7 @@ This folder contains reusable Agent Skills for the Multi-Agent OS framework. Ski
 | `9router-concierge` | `9router-concierge/SKILL.md` | Concierge / health-check / inventory / router for the operator's **9Router** gateway (local OpenAI-compatible AI gateway). |
 | `agent-select` | `agent-select/SKILL.md` | Analyze tasks and recommend optimal sub-agent(s) for execution |
 | `agentic-delegation` | `agentic-delegation/SKILL.md` | Use when about to spawn a subagent/skill/task (Task tool, Agent tool, /command). |
+| `agentic-mind-seed` | `agentic-mind-seed/SKILL.md` | Paste-ready operating instruction (English and pt-BR) that gives an agent autonomy with responsibility: when to act without asking, re-anchoring, OODA x PDCA with bounded look-ahead, honest reporting, and passing the seed and its limits on when delegating. |
 | `agentic-session-harness` | `agentic-session-harness/SKILL.md` | Generic, vendor-neutral session-observability engine (ASH — Agentic Session Harness). |
 | `agentic-tool-evaluator` | `agentic-tool-evaluator/SKILL.md` | Use when you need to evaluate, test, score, benchmark, or QA an agentic-tool (a skill/SKILL.md, agent, subagent, slash-command, prompt, or MCP-tool) — |
 | `agentic-tool-forge` | `agentic-tool-forge/SKILL.md` | Use when you want to turn a raw intent/instruction into a REUSABLE agentic-tool — e.g. |
