@@ -126,8 +126,10 @@ CFG_PATHS=(); CFG_OFFENDERS=(); CFG_EXCLUDES=(); CONFIG_ERRORS=""
 load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB|ARGS_ERE|NOTE" · "exclude GLOB"
   local line k v
   [ -f "$CONFIG_FILE" ] || return 0
+  [ -r "$CONFIG_FILE" ] || { CONFIG_ERRORS="$CONFIG_ERRORS config-unreadable"; return 0; }   # defaults, not a failed tick
   [ "$(stat -L -f %z "$CONFIG_FILE" 2>/dev/null || echo 0)" -le 1048576 ] || { CONFIG_ERRORS="$CONFIG_ERRORS config-too-large"; return 0; }
   while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"   # a CRLF config reads like an LF one
     case "$line" in
       ''|'#'*) continue ;;
       'path '*) v="${line#path }"; k="${v#*|}"   # globs must be absolute: a relative one could hand find a name such as -delete
@@ -174,6 +176,7 @@ STATE_NAMES="guardian.log disk-health.json census.tsv offenders.tsv samples.v2 a
 STATE_MAX_BYTES=16777216   # every state file but the log stays far below this; it bounds each unsupervised read
 FIND_ERR_MAX_KB=1024       # cap on one walk's find stderr (.find-err), read by grep without a supervisor
 BURN_MIN_INTERVAL_S=120    # burn rule and census growth need samples at least this far apart (launchd ticks every 600 s)
+PROTECTED_MAX_PATHS=4096   # protected paths passed to the contract; over it, no recommendation is made (fail closed)
 CENSUS_MAX_ENTRIES=2000; OFFENDER_MAX_MATCHES=500; CENSUS_TRUNCATED=0   # per tick: expanded census paths; matches per offender pattern (keeps find argv under ARG_MAX)
 regular_single() { [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -f %l "$1" 2>/dev/null)" = 1 ]; }
 state_integrity() {
@@ -298,10 +301,10 @@ DEFAULT_OFFENDERS=(
 )
 # pure core. precedence: protected > operator-decision > gated-live-holder > regenerable;
 # an app whose bundle-ID lookup failed (unknown) or an unknown spec class fails closed to operator-decision.
-core_classify() {  # $1=spec-class $2=name $3=holders (count, or "unknown" when lsof failed) $4=app_state(running|installed|absent|unknown|n/a)
-  local n h="${3:-0}"; n="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+core_classify() {  # $1=spec-class $2=name $3=holders (count, or "unknown" when lsof failed) $4=app_state(running|installed|absent|unknown|n/a) [$5=path under HOME]
+  local n fp h="${3:-0}"; n="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"; fp="$(printf '%s' "${5:-$2}" | tr '[:upper:]' '[:lower:]')"
   case "$h" in unknown) ;; ''|*[!0-9]*) h=0 ;; esac
-  case "$n" in *1password*|*openclaw*|*omniroute*|*keychain*|*gnupg*|*op-service*) echo protected; return 0 ;; esac
+  case "$fp" in *1password*|*openclaw*|*omniroute*|*keychain*|*gnupg*|*op-service*) echo protected; return 0 ;; esac   # anywhere in the path: 1Password/Cache too
   case "$1" in protected) echo protected; return 0 ;; operator-decision) echo operator-decision; return 0 ;; auto|regenerable) ;; *) echo operator-decision; return 0 ;; esac   # an unknown spec class fails closed first
   case "$n" in lm-studio|whisper|qmd|huggingface|codex-runtimes|claude*) echo operator-decision; return 0 ;; esac
   [ "$4" != unknown ] || { echo operator-decision; return 0; }   # a failed bundle-ID lookup outranks a live holder, as the contract orders them
@@ -377,6 +380,12 @@ lsof_count() {  # $1=path → open files under it (from the census lsof snapshot
 holder_re() { case "$1" in uv) echo '(^|/)uvx?( |$)' ;; _npx|_cacache) echo '(^|/)(npx|npm)( |$)' ;; *) echo '' ;; esac; }
 # shellcheck disable=SC2254  # exclude entries are globs by design
 excluded() { local x; for x in ${CFG_EXCLUDES[@]+"${CFG_EXCLUDES[@]}"}; do case "$1" in $x) return 0 ;; esac; done; return 1; }
+normp() {  # $1=path → NP without repeated slashes, "/./" or a trailing slash ("dir/", "a//b" and "a/./b" are one path)
+  local s=/ d=// d2=/./; NP="$1"
+  while [ "${NP#*//}" != "$NP" ]; do NP="${NP//$d/$s}"; done
+  while [ "${NP#*/./}" != "$NP" ]; do NP="${NP//$d2/$s}"; done
+  while [ "${#NP}" -gt 1 ] && [ "${NP%/}" != "$NP" ]; do NP="${NP%/}"; done
+}
 census_expand_raw() {  # → E_P E_C E_H, deterministic glob order; paths with a tab are skipped
   local spec cls rest glob hint p IFS
   E_P=(); E_C=(); E_H=()
@@ -385,7 +394,7 @@ census_expand_raw() {  # → E_P E_C E_H, deterministic glob order; paths with a
     IFS=$'\n'
     for p in $glob; do
       [ -e "$p" ] || continue
-      while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done   # "dir/" and "dir" are one path
+      normp "$p"; p="$NP"; case "$p" in */.|*/..) continue ;; esac   # a ".*" glob also yields "~/." and "~/..": not entries
       case "$p" in *$'\t'*|*$'\n'*) continue ;; esac
       excluded "$p" && continue
       E_P+=("$p"); E_C+=("$cls"); E_H+=("$hint")
@@ -414,21 +423,22 @@ protected_paths() {  # every existing path a `protected` spec names under the cu
     for p in $glob; do
       [ -e "$p" ] || continue
       case "$p" in *$'\t'*|*$'\n'*) continue ;; esac
-      while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+      normp "$p"; p="$NP"; case "$p" in */.|*/..) continue ;; esac
       printf '%s\n' "$p"
     done; unset IFS
   done
 }
 census_offenders() {  # known producer patterns: match count, allocated KB, live producer processes, partial flag
-  local spec name rest glob re note p cnt kb live rem ot IFS
+  local spec name rest glob re note p cnt kb live rem ot ob IFS
   local -a hits
   ot="$(mktemp "$STATE_DIR/.offenders.XXXXXX")" || return 1
   for spec in "${DEFAULT_OFFENDERS[@]}" ${CFG_OFFENDERS[@]+"${CFG_OFFENDERS[@]}"}; do
     name="${spec%%|*}"; rest="${spec#*|}"; glob="${rest%%|*}"; rest="${rest#*|}"; re="${rest%%|*}"; note="${rest#*|}"
+    ob="${glob%%[*?[]*}"; [ "$ob" = "$glob" ] || ob="${ob%/*}"; normp "$ob"; ob="$NP"   # the fixed dir above the wildcards (the contract checks it against protected paths)
     hits=(); IFS=$'\n'
     for p in $glob; do
       case "$p" in *$'\n'*) continue ;; esac
-      if [ -e "$p" ]; then hits+=("$p"); [ "${#hits[@]}" -lt "$OFFENDER_MAX_MATCHES" ] || { CENSUS_TRUNCATED=1; break; }; fi
+      if [ -e "$p" ] && ! excluded "$p"; then hits+=("$p"); [ "${#hits[@]}" -lt "$OFFENDER_MAX_MATCHES" ] || { CENSUS_TRUNCATED=1; break; }; fi
     done; unset IFS
     cnt=${#hits[@]}; kb=0; live=0; op=0
     rem=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); [ "$rem" -le 10 ] || rem=10
@@ -437,7 +447,7 @@ census_offenders() {  # known producer patterns: match count, allocated KB, live
     elif [ "$cnt" -gt 0 ]; then op=1   # no budget left to measure
     fi
     if [ -n "$re" ]; then if [ "$PS_OK" = 1 ]; then live="$(printf '%s\n' "$PS_ARGS" | DHG_RE="$re" awk 'BEGIN { re = ENVIRON["DHG_RE"] } { a = $0; sub(/^ *[0-9]+ /, "", a); if (a ~ re) c++ } END { print c + 0 }')"; else live=-; fi; fi
-    ( printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cnt" "${kb:-0}" "$live" "$note" "$op" ) >>"$ot" 2>/dev/null || { rm -f "$ot"; return 1; }
+    ( printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$cnt" "${kb:-0}" "$live" "$note" "$op" "$ob" ) >>"$ot" 2>/dev/null || { rm -f "$ot"; return 1; }
   done
   # left for run_census to install together with census.tsv, never a table the next tick would refuse
   if [ "$(stat -f %z "$ot" 2>/dev/null || echo $(( STATE_MAX_BYTES + 1 )))" -le "$STATE_MAX_BYTES" ]; then OFF_NEW="$ot"; return 0; fi
@@ -473,7 +483,7 @@ run_census() {  # round-robin, budget-bounded; unmeasured entries keep their pre
     hold="$(holders "$p" "$(holder_re "$base")")"; hn="${hold%%|*}"; hl="${hold#*|}"
     ar=$(( CENSUS_BUDGET_S - (SECONDS - CENSUS_T0) )); lo="$(lsof_count "$p")"; app="$(app_state "$base" "$ar")"
     hc="$(holder_total "$hn" "$lo")"
-    cls="$(core_classify "${E_C[$j]}" "$base" "$hc" "$app")"
+    cls="$(core_classify "${E_C[$j]}" "$base" "$hc" "$app" "${p#"$HOME"/}")"
     pa=0; [ "${rc:-0}" -eq 0 ] || pa=1   # timed out, or find could not read part of it: the size is a lower bound
     gk=-; gr=-
     # growth needs a previous complete measurement at least BURN_MIN_INTERVAL_S old: a few seconds apart, noise reads as a rate
@@ -559,9 +569,9 @@ write_seed() {
   local seed t; seed="$STATE_DIR/NEEDS-AGENT-$(date +%Y%m%dT%H%M%S).md"
   t="$(mktemp "$STATE_DIR/.seed.XXXXXX")" || { log "AGENT-SEED-FAILED no temp file for the seed (disk full?); no seed"; return 0; }   # fresh file, then link(2): EEXIST on any existing name, never follows
   ( printf -- '---\nkind: disk-cleanup-agent-delegation-seed\ncreated: %s\nfree_gb: %s\ncap_pct: %s\nlevel: %s\nguardian_version: %s\n---\n\n' \
-      "$(ts)" "$AVAIL_GB" "$CAP_PCT" "$LEVEL" "$DHG_VERSION"
+      "$(ts)" "$FREE_GB_V" "$CAP_PCT_V" "$LEVEL" "$DHG_VERSION"
     printf '# Disk reserve %s: diagnose with a macOS specialist\n\n' "$LEVEL"
-    printf 'Free: %s (cap %s%%). Forecast: %s. Contract: %s\n\n' "$FREE_TXT" "$CAP_PCT" "$FC_SUMMARY" "$(tilde "$CONTRACT")"
+    printf 'Free: %s (cap %s). Forecast: %s. Contract: %s\n\n' "$FREE_TXT" "$CAP_TXT" "$FC_SUMMARY" "$(tilde "$CONTRACT")"
     printf 'This seed is a diagnostic request, NOT authorization to delete, stop processes or alter services.\n'
     printf 'Each operation needs explicit operator selection and confirmation; preserve sessions, models, databases, credentials and VM/swap.\n\n'
     printf '%s\n' "$RENDERED_MD"
@@ -580,7 +590,7 @@ handle_seed() {  # dedupe: refresh the newest seed younger than SEED_TTL_H; expi
     if mv -fh "$f" "$STATE_DIR/consumed/" 2>/dev/null; then log "SEED-EXPIRED $(basename "$f")"; fi
   done < <(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | sort)
   if [ -n "$keep" ]; then
-    ( printf -- '\n- UPDATE %s level=%s free_gb=%s (deduped, no new seed)\n' "$(ts)" "$LEVEL" "$AVAIL_GB" ) >>"$keep" 2>/dev/null || true
+    ( printf -- '\n- UPDATE %s level=%s free_gb=%s (deduped, no new seed)\n' "$(ts)" "$LEVEL" "$FREE_GB_V" ) >>"$keep" 2>/dev/null || true
     log "SEED-DEDUPED $(basename "$keep")"; return 0
   fi
   write_seed
@@ -629,7 +639,14 @@ cfg_json() {
   printf '{%s}' "${s%,}"
 }
 build_contract() {
-  local sha snaps
+  local sha snaps pf pt=0 pn rc=0
+  # protected paths reach jq through a capped file, not argv (ARG_MAX); over the cap no recommendation is made
+  pf="$(mktemp "$STATE_DIR/.protected.XXXXXX" 2>/dev/null)" || pf=""
+  if [ -n "$pf" ]; then
+    { protected_paths || true; } | head -n $(( PROTECTED_MAX_PATHS + 1 )) >"$pf" 2>/dev/null || pt=1
+    pn="$(wc -l <"$pf" | tr -d ' ')"; [ "${pn:-0}" -le "$PROTECTED_MAX_PATHS" ] || pt=1
+  else pt=1; fi
+  [ "$pt" -eq 0 ] || log "PROTECTED-OVERSIZE more than $PROTECTED_MAX_PATHS protected paths, or the list could not be written; recommendations withheld"
   sha="$(bounded 10 shasum -a 256 "$SELF" 2>/dev/null | awk '{print $1}')"
   snaps="$(bounded 10 tmutil listlocalsnapshots / 2>/dev/null | grep -c 'com[.]apple' || true)"
   [ -e "$CENSUS_TSV" ] || put "$CENSUS_TSV" </dev/null; [ -e "$OFFENDER_TSV" ] || put "$OFFENDER_TSV" </dev/null
@@ -645,10 +662,13 @@ build_contract() {
     --arg level "$LEVEL" --arg prev "$PREV_LEVEL" --argjson pred "$PREDICTED" --arg ndec "$NOTIFY_DEC" \
     --argjson cran "$CENSUS_RAN" --argjson cmeas "${CENSUS_MEASURED:-0}" --argjson ctot "${CENSUS_TOTAL:-0}" --argjson cdur "${CENSUS_DURATION_S:-0}" --argjson ctrunc "${CENSUS_TRUNCATED:-0}" \
     --argjson anom "$ANOMALY_MB_PER_H" --argjson seeds "$(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | wc -l | tr -d ' ')" \
-    --arg protcfg "$(protected_paths)" --rawfile census "$cf" --rawfile off "$of" "$CONTRACT_JQ"
+    --rawfile protcfg "${pf:-/dev/null}" --argjson ptrunc "$pt" --rawfile census "$cf" --rawfile off "$of" "$CONTRACT_JQ" || rc=$?
+  rm -f ${pf:+"$pf"}; return "$rc"
 }
 CONTRACT_JQ='
-def tl: if startswith($home + "/") then "~/" + .[($home | length) + 1:] else . end;
+def tl: if . == $home then "~" elif startswith($home + "/") then "~/" + .[($home | length) + 1:] else . end;
+def lc: ascii_downcase;
+def anc: split("/") as $s | [range(1; ($s | length) + 1) as $i | $s[:$i] | join("/")];   # the path and its ancestors
 def num: tonumber? // null;
 def nn: if . == "" then null else (tonumber? // null) end;
 def weight: {"regenerable": 1, "gated-live-holder": 0.5, "operator-decision": 0.25}[.] // 0;
@@ -675,23 +695,28 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
     holders: (if .[10] == "-" or .[10] == "" then [] else (.[10] | split(",")) end),
     lsof_open: (.[11] | num), app_state: .[12], growth_kb: (.[13] | num), growth_mb_per_h: (.[14] | num) }
   | .anomaly = ((.growth_mb_per_h // 0) >= $anom))) as $entries
-# protected wins by path, under the current config: an entry at or under a protected path is protected (rows keep
-# the class of their last measurement, so a new `protected` line applies at once); an entry above one is operator-decision
-| ((($entries | map(select(.class == "protected") | .path)) + ($protcfg | split("\n") | map(select(length > 0) | tl))) | unique) as $prot
-| ($entries | map(. as $e
-    | if any($prot[]; . as $q | $e.path == $q or ($e.path | startswith($q + "/"))) then .class = "protected"
-      elif any($prot[]; startswith($e.path + "/")) then .class = "operator-decision" | .contains_protected = true
+# protected wins by path, under the current config and case-insensitively (APFS): an entry at or under a protected
+# path is protected (rows keep the class of their last measurement, so a new `protected` line applies at once); an
+# entry above one is operator-decision. Lookups go through objects, so the cost grows with path depth, not list size.
+| ((($entries | map(select(.class == "protected") | .path)) + ($protcfg | split("\n") | map(select(length > 0) | tl))) | map(lc) | unique) as $pl
+| ($pl | map({key: ., value: true}) | from_entries) as $pset
+| ($pl | map(anc | .[:-1][]) | map({key: ., value: true}) | from_entries) as $panc
+| ($entries | map(. as $e | ($e.path | lc) as $k
+    | if any($k | anc[]; $pset[.] // false) then .class = "protected"
+      elif ($panc[$k] // false) then .class = "operator-decision" | .contains_protected = true
       else . end)) as $entries
 | ($off | split("\n") | map(select(length > 0) | split("\t") | select(length >= 5)
-    | {name: .[0], matches: (.[1] | num), allocated_kb: (.[2] | num), live_producers: (.[3] | num), note: .[4], partial: (.[5] == "1")})) as $offs
+    | {name: .[0], matches: (.[1] | num), allocated_kb: (.[2] | num), live_producers: (.[3] | num), note: .[4], partial: (.[5] == "1"), dir: ((.[6] // "") | tl)})) as $offs
 | (($entries | map(select(.class != "protected" and (.allocated_kb // 0) > 0)
       | {path, class, reclaimable_kb_upper_bound: .allocated_kb, partial, anomaly, action: action(.), who_decides: (.class | who),
          why: why(.), score: ((.allocated_kb // 0) * (.class | weight) * (if .anomaly then 2 else 1 end))}))
    + ($offs | map(select((.matches // 0) > 0)
+      | select((.dir | lc) as $d | ($d != "" and (any($d | anc[]; $pset[.] // false) or ($panc[$d] // false))) | not)   # a producer at, under or above a protected path is not recommended
       | {path: ("pattern:" + .name), class: "operator-decision", reclaimable_kb_upper_bound: .allocated_kb, partial: .partial,
          anomaly: ((.live_producers // 0) > 0), action: ("known producer: " + .note + "; stop the producer before any cleanup"),
          who_decides: "operator", why: "matches=\(.matches) live_producers=\(.live_producers)", score: ((.allocated_kb // 0) * 0.25)}))
   | sort_by(-.score) | .[:10] | to_entries | map(.value + {rank: (.key + 1)} | del(.score))) as $recs
+| (if $ptrunc == 1 then [] else $recs end) as $recs
 | { schema: $schema, guardian_version: $ver, script_sha256: $sha, generated: $gen, epoch: $epoch, dry_run: ($dry == 1),
     config: $cfg, config_errors: ($cerr | if . == "" then [] else split(" ") end),
     disk: { df_ok: ($dfok == 1), avail_kb: (if $dfok == 1 then $akb else null end), avail_gb: (if $dfok == 1 then $agb else null end),
@@ -702,6 +727,7 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
     forecast: $fc, burn_rate: $burn,
     alert: { level: $level, previous_level: $prev, predicted_breach: ($pred == 1), notification: $ndec },
     census: { ran: ($cran == 1), measured_this_tick: $cmeas, entries_total: $ctot, duration_s: $cdur, truncated_at_max_entries: ($ctrunc == 1),
+              protected_list_truncated: ($ptrunc == 1),
               anomaly_mb_per_h: $anom, entries: $entries },
     offenders: $offs, recommendations: $recs, seeds_unconsumed: $seeds,
     invariants: { deletes_outside_state_dir: false, signals_other_processes: false, network: false, sudo: false } }
@@ -737,7 +763,7 @@ esac
 # leftovers of a killed run: this run holds the lock, so none of these is live
 rm -f "$STATE_DIR"/.put.?????? "$STATE_DIR"/.diskutil.?????? "$STATE_DIR"/.lsof.?????? "$STATE_DIR"/.census-new.?????? \
   "$STATE_DIR"/.census-order.?????? "$STATE_DIR"/.census.?????? "$STATE_DIR"/.offenders.?????? "$STATE_DIR"/.contract.?????? \
-  "$STATE_DIR"/.seed.?????? "$STATE_DIR"/.selftest.?????? "$STATE_DIR"/.census-prev.?????? "$STATE_DIR"/.find-err.?????? 2>/dev/null \
+  "$STATE_DIR"/.seed.?????? "$STATE_DIR"/.selftest.?????? "$STATE_DIR"/.census-prev.?????? "$STATE_DIR"/.find-err.?????? "$STATE_DIR"/.protected.?????? 2>/dev/null \
   || log "CLEANUP-FAILED a leftover temp name in the state dir could not be removed (a directory?)"
 if [ -f "$LOG" ] && [ "$(stat -f %z "$LOG" 2>/dev/null || echo 0)" -gt "$LOG_MAX_BYTES" ]; then   # size from stat
   # tail -c reads at most LOG_MAX_BYTES from the end; the first, possibly cut, line is dropped
@@ -746,7 +772,8 @@ fi
 [ -z "$CONFIG_ERRORS" ] || log "CONFIG-INVALID${CONFIG_ERRORS} (invalid keys use defaults)"
 NOW=$(date +%s)
 sample_disk; sample_vm
-FREE_TXT="${AVAIL_GB} GiB"; [ "$DF_OK" -eq 1 ] || FREE_TXT="unknown (df failed)"   # never "0 GiB" when nothing was measured
+FREE_TXT="${AVAIL_GB} GiB"; FREE_GB_V="$AVAIL_GB"; CAP_PCT_V="$CAP_PCT"; CAP_TXT="${CAP_PCT}%"   # never "0 GiB" when nothing was measured
+[ "$DF_OK" -eq 1 ] || { FREE_TXT="unknown (df failed)"; FREE_GB_V=unknown; CAP_PCT_V=unknown; CAP_TXT=unknown; }
 # warm start: migrate v1 free-samples ("epoch gb") once, swap unknown. Only a single-link regular
 # file of at most 1 MiB is read (v1 keeps ~2000 short lines), so a FIFO or a huge file is skipped.
 if [ ! -s "$SAMPLES_V2" ] && regular_single "$STATE_DIR/free-samples" \

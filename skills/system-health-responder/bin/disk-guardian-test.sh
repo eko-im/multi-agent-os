@@ -85,6 +85,7 @@ ck "open files unknown but app running -> gated" "$(cl auto com.example.app unkn
 ck "unknown spec class -> operator-decision" "$(cl weird x 0 n/a)" "operator-decision"
 ck "unknown spec class beats a live holder" "$(cl weird x 1 n/a)" "operator-decision"
 ck "failed bundle lookup beats a live holder" "$(cl auto com.foo.bar 1 unknown)" "operator-decision"
+ck "sensitive app anywhere in the path -> protected" "$(cl auto Cache 0 n/a "Library/Application Support/1Password/Cache")" "protected"
 
 echo "-- argument parsing terminates"
 /bin/bash "$G" --bogus >/dev/null 2>&1; ck "unknown option -> exit 2" "$?" "2"
@@ -187,6 +188,7 @@ ck "unparsable df -> no free= sample logged" "$(grep -c 'free=[0-9]*G' "$S/guard
 DF=rcfail run --dry-run; ck "df exit != 0 with a valid row -> level unknown" "$(cj .alert.level)" "unknown"
 ck "df exit != 0 -> no free= sample logged" "$(grep -c 'free=[0-9]*G' "$S/guardian.log")" "$NFREE"
 : >"$NL"; DF=bad run; ck "df failed -> notification says unknown, not 0 GiB" "$(grep -c 'Free unknown (df failed)' "$NL") $(grep -c 'Free 0 GiB' "$NL")" "1 0"
+DF=bad run --escalate-now; ck "df failed -> seed says free_gb unknown, not 0" "$(grep -h '^free_gb:' "$S"/NEEDS-AGENT-*.md | head -1)" "free_gb: unknown"
 rm -f "$S"/NEEDS-AGENT-*.md "$S/alert-state"; : >"$NL"
 rm -f "$S/alert-state"; AV=7340032 run --dry-run; DF=bad run --dry-run; AV=9437184 run --dry-run
 ck "df failure between ticks keeps the hysteresis (crit stays crit at 9 GiB)" "$(cj .alert.level)" "crit"
@@ -214,8 +216,8 @@ printf 'path protected|%s/Library/Caches/com.example.installed/blob|mine\n' "$H"
 EXTRA="DHG_CONFIG=$TMP/r24a.conf" run --dry-run --census
 ck "entry containing a protected path -> operator-decision, flagged" "$(ent '~/Library/Caches/com.example.installed' '"\(.class) \(.contains_protected)"')" "operator-decision true"
 printf 'path protected|%s/.npm|mine\n' "$H" >"$TMP/r24b.conf"
-EXTRA="DHG_CONFIG=$TMP/r24b.conf" run --dry-run
-ck "entry under a protected path -> protected at once (no new census)" "$(ent '~/.npm/_npx' .class)" "protected"
+EXTRA="DHG_CONFIG=$TMP/r24b.conf DHG_CENSUS_EVERY=997" run --dry-run
+ck "entry under a protected path -> protected at once (no new census)" "$(cj '"\(.census.ran) \([.census.entries[] | select(.path == "~/.npm/_npx") | .class][0])"')" "false protected"
 ck "entry under a protected path is never recommended" "$(cj '[.recommendations[] | select(.path | startswith("~/.npm"))] | length')" "0"
 printf 'path protected|%s/.cache/huggingface/|mine\nexclude ~/.cache/x\n' "$H" >"$TMP/r24c.conf"
 EXTRA="DHG_CONFIG=$TMP/r24c.conf" run --dry-run --census
@@ -227,6 +229,19 @@ ck "holder path ended by ':' -> gated-live-holder" "$(ent '~/Library/Caches/com.
 printf '5151 tool %s/Library/Caches/com.example.installed-extra/y\n' "$H" >"$TMP/psx-sib"
 EXTRA="T_PSX=$TMP/psx-sib" run --dry-run --census
 ck "sibling path with a longer name is not a holder" "$(ent '~/Library/Caches/com.example.installed' .class)" "regenerable"
+printf 'path protected|%s/.codex|x\n' "$H" >"$TMP/r25a.conf"
+EXTRA="DHG_CONFIG=$TMP/r25a.conf" run --dry-run --census
+ck "producer pattern under a protected path is not recommended" "$(cj '[.recommendations[] | select(.path | startswith("pattern:codex"))] | length')" "0"
+printf 'path protected|%s//.cache/huggingface/./|x\n' "$H" >"$TMP/r25b.conf"
+EXTRA="DHG_CONFIG=$TMP/r25b.conf" run --dry-run --census
+ck "'//' and '/./' in a config path -> one entry, protected" "$(cj '[.census.entries[] | select(.path | test("huggingface")) | .class] | join(",")')" "protected"
+printf 'path protected|%s/.cache/huggingface|x\r\n' "$H" >"$TMP/r25c.conf"
+EXTRA="DHG_CONFIG=$TMP/r25c.conf" run --dry-run --census
+ck "CRLF config line still protects" "$(ent '~/.cache/huggingface' .class)" "protected"
+printf 'EARLY_FREE_GB=20\n' >"$TMP/r25d.conf"; chmod 000 "$TMP/r25d.conf"; _L0="$(wc -l <"$S/guardian.log" | tr -d ' ')"
+EXTRA="DHG_CONFIG=$TMP/r25d.conf" run --dry-run; ck "unreadable config -> tick exits 0" "$?" "0"
+ck "unreadable config -> listed, free= still logged" "$(cj '.config_errors | index("config-unreadable") != null') $(tail -n +"$(( _L0 + 1 ))" "$S/guardian.log" | grep -c 'free=')" "true 1"
+chmod 600 "$TMP/r25d.conf"
 EXTRA="DHG_LOG_MAX_BYTES=60" run --dry-run; ck "LOG_MAX_BYTES below 64 KiB -> default" "$(cj '.config.log_max_bytes')" "4194304"
 ck "regenerable spec with unknown app state -> operator-decision" "$(cl regenerable com.example.app 0 unknown)" "operator-decision"
 EXTRA="T_LSAPP=fail" run --dry-run --census
