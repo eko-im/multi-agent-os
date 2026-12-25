@@ -123,6 +123,11 @@ DEF_HYSTERESIS_GB=2 DEF_FORECAST_MIN_SAMPLES=6 DEF_FORECAST_WINDOW=36 DEF_RECLAI
 DEF_CENSUS_EVERY=3 DEF_CENSUS_BUDGET_S=50 DEF_CENSUS_PATH_TIMEOUT_S=15 DEF_ANOMALY_MB_PER_H=1024 \
 DEF_PRED_ALERT_H=3 DEF_PRED_MIN_CONF_PCT=50 DEF_NOTIFY_REPEAT_S=21600 DEF_SEED_TTL_H=24 DEF_LOG_MAX_BYTES=4194304
 CFG_PATHS=(); CFG_OFFENDERS=(); CFG_EXCLUDES=(); CONFIG_ERRORS=""
+CFG_ERR_N=0
+cfg_err() {  # config error list, capped: many bad lines must not make each tick slower (bash copies the string per append)
+  CFG_ERR_N=$(( CFG_ERR_N + 1 ))
+  if [ "$CFG_ERR_N" -le 50 ]; then CONFIG_ERRORS="$CONFIG_ERRORS $1"; elif [ "$CFG_ERR_N" -eq 51 ]; then CONFIG_ERRORS="$CONFIG_ERRORS more-errors-not-listed"; fi
+}
 load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB|ARGS_ERE|NOTE" · "exclude GLOB"
   local line k v
   [ -f "$CONFIG_FILE" ] || return 0
@@ -133,17 +138,17 @@ load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB
     case "$line" in
       ''|'#'*) continue ;;
       'path '*) v="${line#path }"; k="${v#*|}"   # globs must be absolute: a relative one could hand find a name such as -delete
-        case "${k%%|*}" in /*) CFG_PATHS+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:path" ;; esac; continue ;;
+        case "${k%%|*}" in /*) CFG_PATHS+=("$v") ;; *) cfg_err relative-glob:path ;; esac; continue ;;
       'offender '*) v="${line#offender }"; k="${v#*|}"
-        case "${k%%|*}" in /*) CFG_OFFENDERS+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:offender" ;; esac; continue ;;
+        case "${k%%|*}" in /*) CFG_OFFENDERS+=("$v") ;; *) cfg_err relative-glob:offender ;; esac; continue ;;
       'exclude '*) v="${line#exclude }"; while [ "${#v}" -gt 1 ] && [ "${v%/}" != "$v" ]; do v="${v%/}"; done   # census paths carry no trailing slash
-        case "$v" in /*) CFG_EXCLUDES+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:exclude" ;; esac; continue ;;
+        case "$v" in /*) CFG_EXCLUDES+=("$v") ;; *) cfg_err relative-glob:exclude ;; esac; continue ;;
       *=*) ;;
-      *) CONFIG_ERRORS="$CONFIG_ERRORS bad-line"; continue ;;
+      *) cfg_err bad-line; continue ;;
     esac
     k="${line%%=*}"; v="${line#*=}"
-    case "$k" in ''|*[!A-Z0-9_]*) CONFIG_ERRORS="$CONFIG_ERRORS bad-key"; continue ;; esac
-    case " $NUM_KEYS " in *" $k "*) printf -v "CFG_$k" '%s' "$v" ;; *) CONFIG_ERRORS="$CONFIG_ERRORS unknown-key:$k" ;; esac
+    case "$k" in ''|*[!A-Z0-9_]*) cfg_err bad-key; continue ;; esac
+    case " $NUM_KEYS " in *" $k "*) printf -v "CFG_$k" '%s' "$v" ;; *) cfg_err "unknown-key:$k" ;; esac
   done <"$CONFIG_FILE"
 }
 resolve_config() {  # validate: numeric, CRIT<LOW<EARLY, bounded census; errors fail closed
@@ -306,7 +311,8 @@ core_classify() {  # $1=spec-class $2=name $3=holders (count, or "unknown" when 
   case "$h" in unknown) ;; ''|*[!0-9]*) h=0 ;; esac
   case "$fp" in *1password*|*openclaw*|*omniroute*|*keychain*|*gnupg*|*op-service*) echo protected; return 0 ;; esac   # anywhere in the path: 1Password/Cache too
   case "$1" in protected) echo protected; return 0 ;; operator-decision) echo operator-decision; return 0 ;; auto|regenerable) ;; *) echo operator-decision; return 0 ;; esac   # an unknown spec class fails closed first
-  case "$n" in lm-studio|whisper|qmd|huggingface|codex-runtimes|claude*) echo operator-decision; return 0 ;; esac
+  # model data and agent state, by any component of the path (a `path auto` line on ~/.codex or ~/.claude/projects/* too)
+  case "/$fp/" in */lm-studio/*|*/whisper/*|*/qmd/*|*/huggingface/*|*/codex-runtimes/*|*/claude*|*/.claude/*|*/.codex/*) echo operator-decision; return 0 ;; esac
   [ "$4" != unknown ] || { echo operator-decision; return 0; }   # a failed bundle-ID lookup outranks a live holder, as the contract orders them
   if { [ "$h" != unknown ] && [ "$h" -gt 0 ]; } || [ "$4" = running ]; then echo gated-live-holder; return 0; fi
   [ "$h" != unknown ] || { echo operator-decision; return 0; }   # open files not proven absent
@@ -427,6 +433,20 @@ protected_paths() {  # every existing path a `protected` spec names under the cu
       printf '%s\n' "$p"
     done; unset IFS
   done
+  # directories named for a sensitive app (the names core_classify protects) count as protected paths too, so an
+  # entry containing one is operator-decision and a producer pattern inside one is never recommended
+  local r nm
+  for r in "$HOME" "$HOME/.config" "$HOME/.cache" "$HOME/Library" "$HOME/Library/Application Support" \
+           "$HOME/Library/Group Containers" "$HOME/Library/Containers" "$HOME/Library/Caches"; do
+    [ -d "$r" ] || continue
+    for p in "$r"/* "$r"/.*; do
+      [ -e "$p" ] || continue
+      nm="$(printf '%s' "${p##*/}" | tr '[:upper:]' '[:lower:]')"
+      case "$nm" in .|..) continue ;; *1password*|*openclaw*|*omniroute*|*keychain*|*gnupg*|*op-service*) ;; *) continue ;; esac
+      case "$p" in *$'\t'*|*$'\n'*) continue ;; esac
+      printf '%s\n' "$p"
+    done
+  done
 }
 census_offenders() {  # known producer patterns: match count, allocated KB, live producer processes, partial flag
   local spec name rest glob re note p cnt kb live rem ot ob IFS
@@ -434,6 +454,7 @@ census_offenders() {  # known producer patterns: match count, allocated KB, live
   ot="$(mktemp "$STATE_DIR/.offenders.XXXXXX")" || return 1
   for spec in "${DEFAULT_OFFENDERS[@]}" ${CFG_OFFENDERS[@]+"${CFG_OFFENDERS[@]}"}; do
     name="${spec%%|*}"; rest="${spec#*|}"; glob="${rest%%|*}"; rest="${rest#*|}"; re="${rest%%|*}"; note="${rest#*|}"
+    name="${name//$'\t'/ }"; note="${note//$'\t'/ }"   # a tab would shift the offenders.tsv columns
     ob="${glob%%[*?[]*}"; [ "$ob" = "$glob" ] || ob="${ob%/*}"; normp "$ob"; ob="$NP"   # the fixed dir above the wildcards (the contract checks it against protected paths)
     hits=(); IFS=$'\n'
     for p in $glob; do
@@ -667,6 +688,7 @@ build_contract() {
 }
 CONTRACT_JQ='
 def tl: if . == $home then "~" elif startswith($home + "/") then "~/" + .[($home | length) + 1:] else . end;
+def tlp: tl, (if . == "/" or (. as $q | $home | startswith($q + "/")) then "~" else empty end);   # a protected path above HOME protects all of HOME too
 def lc: ascii_downcase;
 def anc: split("/") as $s | [range(1; ($s | length) + 1) as $i | $s[:$i] | join("/")];   # the path and its ancestors
 def num: tonumber? // null;
@@ -698,7 +720,7 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
 # protected wins by path, under the current config and case-insensitively (APFS): an entry at or under a protected
 # path is protected (rows keep the class of their last measurement, so a new `protected` line applies at once); an
 # entry above one is operator-decision. Lookups go through objects, so the cost grows with path depth, not list size.
-| ((($entries | map(select(.class == "protected") | .path)) + ($protcfg | split("\n") | map(select(length > 0) | tl))) | map(lc) | unique) as $pl
+| ((($entries | map(select(.class == "protected") | .path)) + ($protcfg | split("\n") | map(select(length > 0) | tlp))) | map(lc) | unique) as $pl
 | ($pl | map({key: ., value: true}) | from_entries) as $pset
 | ($pl | map(anc | .[:-1][]) | map({key: ., value: true}) | from_entries) as $panc
 | ($entries | map(. as $e | ($e.path | lc) as $k
@@ -714,7 +736,7 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
       | select((.dir | lc) as $d | ($d != "" and (any($d | anc[]; $pset[.] // false) or ($panc[$d] // false))) | not)   # a producer at, under or above a protected path is not recommended
       | {path: ("pattern:" + .name), class: "operator-decision", reclaimable_kb_upper_bound: .allocated_kb, partial: .partial,
          anomaly: ((.live_producers // 0) > 0), action: ("known producer: " + .note + "; stop the producer before any cleanup"),
-         who_decides: "operator", why: "matches=\(.matches) live_producers=\(.live_producers)", score: ((.allocated_kb // 0) * 0.25)}))
+         who_decides: "operator", why: "matches=\(.matches) live_producers=\(.live_producers)", score: ((.allocated_kb // 0) * 0.25 * (if (.live_producers // 0) > 0 then 2 else 1 end))}))
   | sort_by(-.score) | .[:10] | to_entries | map(.value + {rank: (.key + 1)} | del(.score))) as $recs
 | (if $ptrunc == 1 then [] else $recs end) as $recs
 | { schema: $schema, guardian_version: $ver, script_sha256: $sha, generated: $gen, epoch: $epoch, dry_run: ($dry == 1),

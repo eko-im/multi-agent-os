@@ -86,6 +86,8 @@ ck "unknown spec class -> operator-decision" "$(cl weird x 0 n/a)" "operator-dec
 ck "unknown spec class beats a live holder" "$(cl weird x 1 n/a)" "operator-decision"
 ck "failed bundle lookup beats a live holder" "$(cl auto com.foo.bar 1 unknown)" "operator-decision"
 ck "sensitive app anywhere in the path -> protected" "$(cl auto Cache 0 n/a "Library/Application Support/1Password/Cache")" "protected"
+ck "agent state by any path component -> operator-decision" "$(cl auto projects 0 n/a ".claude/projects/x")" "operator-decision"
+ck "~/.codex itself -> operator-decision" "$(cl auto .codex 0 n/a ".codex")" "operator-decision"
 
 echo "-- argument parsing terminates"
 /bin/bash "$G" --bogus >/dev/null 2>&1; ck "unknown option -> exit 2" "$?" "2"
@@ -235,13 +237,24 @@ ck "producer pattern under a protected path is not recommended" "$(cj '[.recomme
 printf 'path protected|%s//.cache/huggingface/./|x\n' "$H" >"$TMP/r25b.conf"
 EXTRA="DHG_CONFIG=$TMP/r25b.conf" run --dry-run --census
 ck "'//' and '/./' in a config path -> one entry, protected" "$(cj '[.census.entries[] | select(.path | test("huggingface")) | .class] | join(",")')" "protected"
-printf 'path protected|%s/.cache/huggingface|x\r\n' "$H" >"$TMP/r25c.conf"
+printf 'path protected|%s/.cache/huggingface\r\n' "$H" >"$TMP/r25c.conf"   # no hint: the \r would end the glob itself
 EXTRA="DHG_CONFIG=$TMP/r25c.conf" run --dry-run --census
-ck "CRLF config line still protects" "$(ent '~/.cache/huggingface' .class)" "protected"
+ck "CRLF config line without a hint still protects" "$(ent '~/.cache/huggingface' .class)" "protected"
 printf 'EARLY_FREE_GB=20\n' >"$TMP/r25d.conf"; chmod 000 "$TMP/r25d.conf"; _L0="$(wc -l <"$S/guardian.log" | tr -d ' ')"
 EXTRA="DHG_CONFIG=$TMP/r25d.conf" run --dry-run; ck "unreadable config -> tick exits 0" "$?" "0"
 ck "unreadable config -> listed, free= still logged" "$(cj '.config_errors | index("config-unreadable") != null') $(tail -n +"$(( _L0 + 1 ))" "$S/guardian.log" | grep -c 'free=')" "true 1"
 chmod 600 "$TMP/r25d.conf"
+mkdir -p "$H/.openclaw/logs/run1"; dd if=/dev/zero of="$H/.openclaw/logs/run1/blob" bs=1024 count=64 2>/dev/null
+printf 'offender oc-logs|%s/.openclaw/logs/*||openclaw logs\n' "$H" >"$TMP/r26a.conf"
+EXTRA="DHG_CONFIG=$TMP/r26a.conf" run --dry-run --census
+ck "producer pattern inside a sensitive app dir is not recommended" "$(cj '[.recommendations[] | select(.path == "pattern:oc-logs")] | length')" "0"
+printf 'path protected|%s|x\n' "$(dirname "$H")" >"$TMP/r26b.conf"
+EXTRA="DHG_CONFIG=$TMP/r26b.conf" run --dry-run --census
+ck "protected path above HOME -> nothing recommended" "$(cj '.recommendations | length')" "0"
+{ for _i in $(seq 1 60); do echo "bogus line $_i"; done; } >"$TMP/r26c.conf"
+EXTRA="DHG_CONFIG=$TMP/r26c.conf" run --dry-run
+ck "config errors capped at 50 plus a marker" "$(cj '"\(.config_errors | length) \(.config_errors[-1])"')" "51 more-errors-not-listed"
+rm -rf "$H/.openclaw"
 EXTRA="DHG_LOG_MAX_BYTES=60" run --dry-run; ck "LOG_MAX_BYTES below 64 KiB -> default" "$(cj '.config.log_max_bytes')" "4194304"
 ck "regenerable spec with unknown app state -> operator-decision" "$(cl regenerable com.example.app 0 unknown)" "operator-decision"
 EXTRA="T_LSAPP=fail" run --dry-run --census
