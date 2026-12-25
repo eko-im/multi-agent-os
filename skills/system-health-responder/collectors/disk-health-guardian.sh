@@ -134,7 +134,8 @@ load_config() {  # lines: KEY=N · "path CLASS|GLOB|HINT" · "offender NAME|GLOB
         case "${k%%|*}" in /*) CFG_PATHS+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:path" ;; esac; continue ;;
       'offender '*) v="${line#offender }"; k="${v#*|}"
         case "${k%%|*}" in /*) CFG_OFFENDERS+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:offender" ;; esac; continue ;;
-      'exclude '*) CFG_EXCLUDES+=("${line#exclude }"); continue ;;
+      'exclude '*) v="${line#exclude }"; while [ "${#v}" -gt 1 ] && [ "${v%/}" != "$v" ]; do v="${v%/}"; done   # census paths carry no trailing slash
+        case "$v" in /*) CFG_EXCLUDES+=("$v") ;; *) CONFIG_ERRORS="$CONFIG_ERRORS relative-glob:exclude" ;; esac; continue ;;
       *=*) ;;
       *) CONFIG_ERRORS="$CONFIG_ERRORS bad-line"; continue ;;
     esac
@@ -301,8 +302,9 @@ core_classify() {  # $1=spec-class $2=name $3=holders (count, or "unknown" when 
   local n h="${3:-0}"; n="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
   case "$h" in unknown) ;; ''|*[!0-9]*) h=0 ;; esac
   case "$n" in *1password*|*openclaw*|*omniroute*|*keychain*|*gnupg*|*op-service*) echo protected; return 0 ;; esac
-  case "$1" in protected) echo protected; return 0 ;; operator-decision) echo operator-decision; return 0 ;; esac
+  case "$1" in protected) echo protected; return 0 ;; operator-decision) echo operator-decision; return 0 ;; auto|regenerable) ;; *) echo operator-decision; return 0 ;; esac   # an unknown spec class fails closed first
   case "$n" in lm-studio|whisper|qmd|huggingface|codex-runtimes|claude*) echo operator-decision; return 0 ;; esac
+  [ "$4" != unknown ] || { echo operator-decision; return 0; }   # a failed bundle-ID lookup outranks a live holder, as the contract orders them
   if { [ "$h" != unknown ] && [ "$h" -gt 0 ]; } || [ "$4" = running ]; then echo gated-live-holder; return 0; fi
   [ "$h" != unknown ] || { echo operator-decision; return 0; }   # open files not proven absent
   case "$1:$4" in *:unknown) echo operator-decision ;; auto:*|regenerable:*) echo regenerable ;; *) echo operator-decision ;; esac
@@ -322,7 +324,7 @@ holders() {  # $1=path $2=extra ERE → "count|pid:comm,..." (comm = executable 
   # paths and EREs reach awk through ENVIRON: awk -v would interpret backslashes in them
   # a holder's args name the path itself or something under it ("~/.cache/uv-extra" is not under "~/.cache/uv")
   pids="$(printf '%s\n' "$PS_ARGS" | DHG_PRE="$1" DHG_RE="$2" awk -v me="$$" 'function under(s, p,   i, c) { while ((i = index(s, p)) > 0) {
-             c = substr(s, i + length(p), 1); if (c == "" || c == "/" || c == " " || c == "\"" || c == "'"'"'") return 1; s = substr(s, i + 1) } return 0 }
+             c = substr(s, i + length(p), 1); if (c !~ /[A-Za-z0-9._+@%-]/ || substr(p, length(p)) == "/") return 1; s = substr(s, i + 1) } return 0 }
            BEGIN { pre = ENVIRON["DHG_PRE"]; re = ENVIRON["DHG_RE"] } $1 != me { a = $0; sub(/^ *[0-9]+ /, "", a)
            if (under(a, pre) || (re != "" && a ~ re)) print $1 }')"
   for p in $pids; do
@@ -378,11 +380,12 @@ excluded() { local x; for x in ${CFG_EXCLUDES[@]+"${CFG_EXCLUDES[@]}"}; do case 
 census_expand_raw() {  # → E_P E_C E_H, deterministic glob order; paths with a tab are skipped
   local spec cls rest glob hint p IFS
   E_P=(); E_C=(); E_H=()
-  for spec in "${DEFAULT_PATHS[@]}" ${CFG_PATHS[@]+"${CFG_PATHS[@]}"}; do
+  for spec in ${CFG_PATHS[@]+"${CFG_PATHS[@]}"} "${DEFAULT_PATHS[@]}"; do   # config lines first: the entry cap must not drop them
     cls="${spec%%|*}"; rest="${spec#*|}"; glob="${rest%%|*}"; hint="${rest#*|}"
     IFS=$'\n'
     for p in $glob; do
       [ -e "$p" ] || continue
+      while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done   # "dir/" and "dir" are one path
       case "$p" in *$'\t'*|*$'\n'*) continue ;; esac
       excluded "$p" && continue
       E_P+=("$p"); E_C+=("$cls"); E_H+=("$hint")
@@ -400,7 +403,21 @@ census_expand() {  # one entry per path: a path listed twice (a config `path` li
       function rk(x) { return x == "protected" ? 3 : x == "operator-decision" ? 2 : x == "regenerable" ? 1 : x == "auto" ? 0 : 2 }
       { if (!($1 in c)) { o[++n] = $1; c[$1] = $2; h[$1] = $3 } else if (rk($2) > rk(c[$1])) { c[$1] = $2; h[$1] = $3 } }
       END { for (i = 1; i <= n; i++) printf "%s\t%s\t%s\n", o[i], c[o[i]], h[o[i]] }')
+  [ "${#P[@]}" -gt 0 ] || return 1   # the merge failed: the caller logs CENSUS-FAILED and keeps the tick
   E_P=("${P[@]}"); E_C=("${C[@]}"); E_H=("${H[@]}")
+}
+protected_paths() {  # every existing path a `protected` spec names under the current config, one per line (for the contract)
+  local spec glob rest p IFS
+  for spec in ${CFG_PATHS[@]+"${CFG_PATHS[@]}"} "${DEFAULT_PATHS[@]}"; do
+    [ "${spec%%|*}" = protected ] || continue
+    rest="${spec#*|}"; glob="${rest%%|*}"; IFS=$'\n'
+    for p in $glob; do
+      [ -e "$p" ] || continue
+      case "$p" in *$'\t'*|*$'\n'*) continue ;; esac
+      while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+      printf '%s\n' "$p"
+    done; unset IFS
+  done
 }
 census_offenders() {  # known producer patterns: match count, allocated KB, live producer processes, partial flag
   local spec name rest glob re note p cnt kb live rem ot IFS
@@ -432,7 +449,7 @@ census_abort() {  # removes what a census tick left: its temp files, the unset o
   rm -f ${cn:+"$cn"} ${co:+"$co"} ${ct:+"$ct"} ${cb:+"$cb"} ${OFF_NEW:+"$OFF_NEW"} ${LSOF_SNAP:+"$LSOF_SNAP"}; OFF_NEW=""; LSOF_SNAP=""; }
 run_census() {  # round-robin, budget-bounded; unmeasured entries keep their previous row
   local n i j cur rem pt p m kb nm files rc dm hold hn hl lo app cls pa gk gr done_n=0 now base cn="" co="" ct="" cb="" hc ar ok off_ok=1
-  CENSUS_T0=$SECONDS; now=$(date +%s); census_expand; n=${#E_P[@]}; [ -e "$CENSUS_TSV" ] || put "$CENSUS_TSV" </dev/null
+  CENSUS_T0=$SECONDS; now=$(date +%s); census_expand || return 1; n=${#E_P[@]}; [ -e "$CENSUS_TSV" ] || put "$CENSUS_TSV" </dev/null
   # ucomm is the kernel's executable name; comm can show a title the process rewrote (argv, secrets)
   PS_OK=0; PS_ARGS=""; PS_COMM=""
   if PS_ARGS="$(bounded "$(brem 5)" env LC_ALL=en_US.UTF-8 ps -Ao pid=,args= 2>/dev/null)" && PS_COMM="$(bounded "$(brem 5)" env LC_ALL=en_US.UTF-8 ps -Ao pid=,ucomm= 2>/dev/null)"; then PS_OK=1; else PS_ARGS=""; PS_COMM=""; fi   # UTF-8: without a locale ps escapes non-ASCII bytes
@@ -544,7 +561,7 @@ write_seed() {
   ( printf -- '---\nkind: disk-cleanup-agent-delegation-seed\ncreated: %s\nfree_gb: %s\ncap_pct: %s\nlevel: %s\nguardian_version: %s\n---\n\n' \
       "$(ts)" "$AVAIL_GB" "$CAP_PCT" "$LEVEL" "$DHG_VERSION"
     printf '# Disk reserve %s: diagnose with a macOS specialist\n\n' "$LEVEL"
-    printf 'Free: %s GiB (cap %s%%). Forecast: %s. Contract: %s\n\n' "$AVAIL_GB" "$CAP_PCT" "$FC_SUMMARY" "$(tilde "$CONTRACT")"
+    printf 'Free: %s (cap %s%%). Forecast: %s. Contract: %s\n\n' "$FREE_TXT" "$CAP_PCT" "$FC_SUMMARY" "$(tilde "$CONTRACT")"
     printf 'This seed is a diagnostic request, NOT authorization to delete, stop processes or alter services.\n'
     printf 'Each operation needs explicit operator selection and confirmation; preserve sessions, models, databases, credentials and VM/swap.\n\n'
     printf '%s\n' "$RENDERED_MD"
@@ -628,7 +645,7 @@ build_contract() {
     --arg level "$LEVEL" --arg prev "$PREV_LEVEL" --argjson pred "$PREDICTED" --arg ndec "$NOTIFY_DEC" \
     --argjson cran "$CENSUS_RAN" --argjson cmeas "${CENSUS_MEASURED:-0}" --argjson ctot "${CENSUS_TOTAL:-0}" --argjson cdur "${CENSUS_DURATION_S:-0}" --argjson ctrunc "${CENSUS_TRUNCATED:-0}" \
     --argjson anom "$ANOMALY_MB_PER_H" --argjson seeds "$(bounded 10 find "$STATE_DIR" -maxdepth 1 -type f -links 1 -name "$SEED_GLOB" 2>/dev/null | wc -l | tr -d ' ')" \
-    --rawfile census "$cf" --rawfile off "$of" "$CONTRACT_JQ"
+    --arg protcfg "$(protected_paths)" --rawfile census "$cf" --rawfile off "$of" "$CONTRACT_JQ"
 }
 CONTRACT_JQ='
 def tl: if startswith($home + "/") then "~/" + .[($home | length) + 1:] else . end;
@@ -658,9 +675,13 @@ def why($e): "class=\($e.class) holders=\($e.holders_count) lsof_open=\($e.lsof_
     holders: (if .[10] == "-" or .[10] == "" then [] else (.[10] | split(",")) end),
     lsof_open: (.[11] | num), app_state: .[12], growth_kb: (.[13] | num), growth_mb_per_h: (.[14] | num) }
   | .anomaly = ((.growth_mb_per_h // 0) >= $anom))) as $entries
-| ($entries | map(select(.class == "protected") | .path)) as $prot
-| ($entries | map(. as $e | if $e.class != "protected" and any($prot[]; startswith($e.path + "/"))
-      then .class = "operator-decision" | .contains_protected = true else . end)) as $entries
+# protected wins by path, under the current config: an entry at or under a protected path is protected (rows keep
+# the class of their last measurement, so a new `protected` line applies at once); an entry above one is operator-decision
+| ((($entries | map(select(.class == "protected") | .path)) + ($protcfg | split("\n") | map(select(length > 0) | tl))) | unique) as $prot
+| ($entries | map(. as $e
+    | if any($prot[]; . as $q | $e.path == $q or ($e.path | startswith($q + "/"))) then .class = "protected"
+      elif any($prot[]; startswith($e.path + "/")) then .class = "operator-decision" | .contains_protected = true
+      else . end)) as $entries
 | ($off | split("\n") | map(select(length > 0) | split("\t") | select(length >= 5)
     | {name: .[0], matches: (.[1] | num), allocated_kb: (.[2] | num), live_producers: (.[3] | num), note: .[4], partial: (.[5] == "1")})) as $offs
 | (($entries | map(select(.class != "protected" and (.allocated_kb // 0) > 0)
@@ -725,6 +746,7 @@ fi
 [ -z "$CONFIG_ERRORS" ] || log "CONFIG-INVALID${CONFIG_ERRORS} (invalid keys use defaults)"
 NOW=$(date +%s)
 sample_disk; sample_vm
+FREE_TXT="${AVAIL_GB} GiB"; [ "$DF_OK" -eq 1 ] || FREE_TXT="unknown (df failed)"   # never "0 GiB" when nothing was measured
 # warm start: migrate v1 free-samples ("epoch gb") once, swap unknown. Only a single-link regular
 # file of at most 1 MiB is read (v1 keeps ~2000 short lines), so a FIFO or a huge file is skipped.
 if [ ! -s "$SAMPLES_V2" ] && regular_single "$STATE_DIR/free-samples" \
@@ -784,7 +806,7 @@ fi
 if [ "$DRY_RUN" -eq 0 ]; then
   SEED_DUE=0; { [ "$LEVEL" = crit ] || [ "$ESCALATE_NOW" -eq 1 ] || { [ "$LEVEL" = low ] && [ "$PREDICTED" -eq 1 ]; }; } && SEED_DUE=1
   case "$NOTIFY_DEC" in notify*)
-    notify "Free ${AVAIL_GB} GiB (level ${LEVEL}); forecast ${FC_STATE}, low in ${FC_LOW} h. Review disk-health.json; nothing was deleted." "Disk ${LEVEL}"
+    notify "Free ${FREE_TXT} (level ${LEVEL}); forecast ${FC_STATE}, low in ${FC_LOW} h. Review disk-health.json; nothing was deleted." "Disk ${LEVEL}"
     N_EPOCH=$NOW; N_GB=$AVAIL_GB; N_LEVEL=$LEVEL
     if [ "$SEED_DUE" -eq 1 ]; then handle_seed; fi; SEED_DUE=0 ;;
   esac
@@ -793,7 +815,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
   # moving a seed to consumed/ does not bring one back each tick
   if [ "$SEED_DUE" -eq 1 ] && ! recent_seed; then handle_seed; fi
   [ "$LEVEL" != healthy ] || [ "$ESCALATE_NOW" -eq 1 ] || resolve_seeds   # a forced seed must survive its own tick
-  { printf '# Disk Health — Suggestions (%s)\n\nFree %s GiB, level %s. Forecast: %s\n\n%s\n' "$(ts)" "$AVAIL_GB" "$LEVEL" "$FC_SUMMARY" "$RENDERED_MD"; } | put "$STATE_DIR/SUGGESTIONS.md" 2>/dev/null || true
+  { printf '# Disk Health — Suggestions (%s)\n\nFree %s, level %s. Forecast: %s\n\n%s\n' "$(ts)" "$FREE_TXT" "$LEVEL" "$FC_SUMMARY" "$RENDERED_MD"; } | put "$STATE_DIR/SUGGESTIONS.md" 2>/dev/null || true
 fi
 # a tick whose df failed keeps the last known level for the hysteresis of the next tick; the notify state records the failure
 SAVE_LEVEL="$LEVEL"; [ "$LEVEL" != unknown ] || SAVE_LEVEL="$PREV_LEVEL"

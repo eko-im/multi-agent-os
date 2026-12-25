@@ -110,9 +110,9 @@ Top level: `schema`, `guardian_version`, `script_sha256`, `generated`, `epoch`, 
 
 | Class | When | Who decides |
 |---|---|---|
-| `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`); a path listed twice (a config `path` line under a default glob) keeps its most restrictive class, and an entry that contains a protected path becomes `operator-decision` (`contains_protected: true`) | nobody automatically; listed for visibility, never recommended |
-| `operator-decision` | holders or running apps not proven absent (`ps`, `lsof` or `lsappinfo` failed, timed out, or `lsof` reached the 16 MiB cap; `lsof` runs with `LC_ALL=en_US.UTF-8` so non-ASCII paths are not escaped) and no holder proven, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*`, a failed bundle-ID lookup, an unknown spec class | operator |
-| `gated-live-holder` | a live holder: `ps` args naming the path or something under it (uv/uvx, npx/npm by pattern), an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
+| `protected` | sensitive app names (1password, openclaw, omniroute, keychain, gnupg, op-service) or spec `protected` (`~/.omp/wt`). Applied by path under the current config when the contract is built, so a new `protected` line applies at once: an entry at or under a protected path is `protected`, an entry that contains one becomes `operator-decision` (`contains_protected: true`); a path listed twice (also with a trailing slash) is one entry with its most restrictive class; config `path` lines expand before the defaults, so the entry cap never drops them | nobody automatically; listed for visibility, never recommended |
+| `operator-decision` | an unknown spec class or a failed bundle-ID lookup (both outrank a live holder); holders or running apps not proven absent (`ps`, `lsof` or `lsappinfo` failed, timed out, or `lsof` reached the 16 MiB cap; `lsof` runs with `LC_ALL=en_US.UTF-8` so non-ASCII paths are not escaped) and no holder proven, spec `operator-decision` (`~/.codex/.tmp`, `$TMPDIR`, OrbStack image), model caches (`lm-studio whisper qmd huggingface codex-runtimes`), `claude*` | operator |
+| `gated-live-holder` | a live holder: `ps` args naming the path or something under it, where the path ends at any character that cannot continue a file name (`/`, space, quote, `:`, `,`, `;`, `=`; so `docker -v ~/.cache/pip:/x` counts and `~/.cache/uv-extra` does not count for `~/.cache/uv`), uv/uvx and npx/npm by pattern, an open file under it (`lsof`), or a running app with that bundle ID (`lsappinfo`) | operator, after the holders exit |
 | `regenerable` | spec `regenerable` or `auto` with no holder and a known app state | operator; an agent may propose and run it after explicit confirmation |
 
 App liveness uses the bundle ID only (`lsappinfo` for running apps, `mdfind kMDItemCFBundleIdentifier`
@@ -138,7 +138,7 @@ patterns (`offenders[]`): the Codex marketplace `.staging/marketplace-*` clone l
 
 Defaults < `guardian.conf` (`DHG_CONFIG`, default `~/.config/disk-health-guardian/guardian.conf`, parsed
 as `KEY=N`, never sourced) < `DHG_<KEY>` env. Extra lines: `path CLASS|GLOB|HINT`,
-`offender NAME|GLOB|ARGS_ERE|NOTE`, `exclude GLOB`; a `path` or `offender` glob must be absolute (a relative one is listed as `relative-glob:*` and ignored). Every key must be a plain integer; `LOG_MAX_BYTES` must be at least 65536; the order
+`offender NAME|GLOB|ARGS_ERE|NOTE`, `exclude GLOB`; a `path`, `offender` or `exclude` glob must be absolute (a relative one, such as `~/...`, is listed as `relative-glob:*` and ignored; a trailing slash is dropped). Every key must be a plain integer; `LOG_MAX_BYTES` must be at least 65536; the order
 `CRIT < LOW < EARLY` and `PATH_TIMEOUT ≤ CENSUS_BUDGET ≤ 60` are enforced. Invalid values are listed in
 `config_errors` and fall back to defaults.
 
