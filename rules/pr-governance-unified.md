@@ -380,14 +380,17 @@ Reviewers: Copilot, Qodo, CodeRabbit (bots) | GitHub UI (human) | Claude agent (
 
 > **Veredito vinculado ao head (comando mecanizado):** `bin/verdict-at-head --repo OWNER/REPO --pr N [--primary LOGIN,...] [--json]` executa, de forma determinística e fail-closed, a parte de *veredito por revisor* desta auditoria: lê todas as revisões (paginado), toma a mais recente de cada revisor, compara o `commit_id` **completo** com o `headRefOid` **completo** e marca cada um como `CURRENT`/`STALE`/`NONE`. Também lê a descrição dos status/check-runs do head — um bot que estourou a cota pode reportar `success` com "Review rate limited", um tique verde **sem** veredito. Exit `0` só quando todo revisor exigido tem `APPROVED`/`COMMENTED` no head atual e não há `CHANGES_REQUESTED` ativo nem sinal de rate limit; `3` bloqueia; `2` é erro de uso/API (nunca vira `0`). Ele **não** substitui (b)/(c): ler os corpos e os comentários inline continua obrigatório — o script responde *"o veredito descreve este commit?"*, não *"os achados foram dispostos?"*.
 >
-> **`--primary` só com quem revisou o head atual.** Bot que não respondeu não é primário: exigi-lo
-> transforma o teto em espera. Sem nenhuma review no head, o script devolve `BLOCKED` e isso está
-> certo: ele não lê a revisão DIY, cujo registro no PR é a evidência. **Exit `0` não prova
-> independência**: uma review `COMMENTED` de qualquer login, até do autor, basta para `CONVERGED`.
+> **`--primary`: omita só BOT que não revisou o head atual.** Bot que não respondeu não é primário:
+> exigi-lo transforma o teto em espera. Liste **sempre** toda pessoa que já revisou ou cuja revisão
+> foi pedida: fora da lista, o script esconde o `stale:` ou o `none:` dela. Sem nenhuma
+> review no head, o script devolve `BLOCKED` e isso está certo: ele não lê a revisão DIY, cujo
+> registro no PR é a evidência. **Exit `0` não prova independência**: uma review `COMMENTED` de qualquer login, até do autor, basta para `CONVERGED`.
 > Confira quem revisou. Leia `reasons`:
 >
-> - **Ausência de bot** (`none:` e `stale:` com login de **bot**, `no-required-reviewer`,
->   `rate-limited-…`): resolve-se com a DIY no head atual.
+> - **Ausência de bot** (`none:` e `stale:` com login de **bot**, `rate-limited-…`): resolve-se com
+>   a DIY no head atual.
+> - **`no-required-reviewer`**: resolve-se com a DIY só quando nenhuma revisão de pessoa ou time está
+>   pendente (`reviewRequests` do PR).
 > - **`none:` ou `stale:` de pessoa**: a DIY **não** substitui. Só essa pessoa, revisando o head
 >   atual, ou o mantenedor resolve. O script mostra os dois casos igual e tira o sufixo `[bot]`:
 >   confira `user.type` na API e, na dúvida, trate como pessoa.
@@ -416,7 +419,8 @@ só nele deixa o defeito entrar.
 > per-finding 7-way disposition (+ the teach-the-bot edict when the bot is verifiably wrong).
 > See § Bot-Config Correction Discipline below for the binding policy.
 > Snyk is **DISCONTINUED since 2026-11-27** (subscription cancelled): `code/snyk` ERROR/quota does not
-> block merge and does not count toward convergence; do not reinstall without an operator decision.
+> block merge, unless it is a required check, and does not count toward convergence;
+> do not reinstall without an operator decision.
 > SSOT: `eko-im/akasha-claude` `docs/rules-full/pr-review-protocol.md` §0 (PR #470).
 > CodeRabbit and Qodo run on **free plans with rate limits**: use them when they answer, never await
 > them (Step 7). Their rate-limit, skipped, neutral or error status does not block the merge, unless it
