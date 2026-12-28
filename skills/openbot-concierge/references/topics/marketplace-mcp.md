@@ -12,7 +12,7 @@
 | An outside app **uses** OpenBot agents | Server settings → **MCP access → New connection** (off by default) |
 
 ## Facts
-- An MCP server that an owner or admin adds goes to every agent by default, also to future ones. One that a member adds goes only to the agents that the member manages at that time. An owner or admin limits it to chosen agents on the app's Marketplace page (`docs/architecture/integrations.md`, Who gets each MCP server).
+- An MCP server that an owner or admin adds goes to every agent by default, also to future ones. One that a member adds goes only to the agents that the member manages at that time. Exception: one that an **agent** adds for a member goes to every agent (same file, "Not covered"), so check the list after it. An owner or admin limits it to chosen agents on the app's Marketplace page (`docs/architecture/integrations.md`, Who gets each MCP server).
 - A server keeps up to 100 MCP servers; disabled ones count (`docs/architecture/integrations.md`).
 - An app that signs in with a browser on a fixed address can have more than one account (same file).
 - An MCP access key is shown **once**. To change its permissions, revoke it and create another (`docs/openbot-mcp.md`).

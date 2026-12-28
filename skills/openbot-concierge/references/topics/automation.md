@@ -14,7 +14,7 @@
 | a script on the same computer wakes an agent | Local scripts (agent settings → Permissions, off by default) |
 
 ## Facts
-- **To create one:** ask the agent in its chat, with the time and the time zone (`create_routine` has hourly, daily, weekdays, weekly, monthly, interval, custom and once), or open the agent settings → **Routines**.
+- **To create one:** ask the agent in its chat, with the time and the time zone (`create_routine` has hourly, daily, weekdays, weekly, monthly, interval, advanced, custom and once), or open the agent settings → **Routines**.
 - The computer that runs OpenBot must be available when a routine runs (`guides/openbot-101`). A run that came due while OpenBot was closed is **skipped** by default; a one-time routine runs when OpenBot opens (`openbot.create_routine`, `missedPolicy`).
 - A **scheduled** run can start with a **check script** that ends it with no model turn when nothing is new. Manual, test and webhook runs skip the script. Only the agent sets it; an owner or admin can remove it (`docs/architecture/agents.md`, Routine check scripts).
 - After three provider failures in a row, the chat gets a warning. The routine stays on (`docs/architecture/agents.md`, Failed routine runs).
