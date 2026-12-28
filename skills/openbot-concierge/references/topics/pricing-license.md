@@ -10,7 +10,7 @@
 - Noncommercial use is free, and that includes work in a charity, a school or university, a public research group or a government body. Use by a company, or in the course of a business, needs a commercial license (`guides/is-openbot-open-source`).
 - A seat is one **person**. AI agents do not count (`guides/is-openbot-open-source`).
 - Selling a fork, or offering it as a paid service, is not allowed by the free license (`guides/is-openbot-open-source`).
-- Four separate costs, often mixed up: the license, a hosted server, the AI provider's plan, and OpenBot **credits** for pictures, videos and voices. Chats do not use credits (`CHANGELOG.md`).
+- Four separate costs, often mixed up: the license, a hosted server, the AI provider's plan, and OpenBot **credits**. Credits pay for pictures, videos and voices, and for Gmail, Google Calendar and Google Drive calls above a free monthly amount. Chats do not use credits (`CHANGELOG.md`; read `https://openbot.run/credits` live for prices and the free amount).
 
 ## Traps
 - A hosted server does not include AI models, and it does not include the commercial license.
