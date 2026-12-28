@@ -138,7 +138,7 @@ intake eisenhower-matrix --scope/--sort → maps to:
 🧭 work-compass — Eisenhower pendency queue
 scope: repo  include: pending  rows: 49
 Q1 Do (2)
-  ├─ pr:ekson73/multi-agent-os#368  feat(eisenhower-matrix): …  · PR-no-ticket  [0d]
+  ├─ pr:eko-im/multi-agent-os#368  feat(eisenhower-matrix): …  · PR-no-ticket  [0d]
   ├─ worktree:…/.worktrees/eisenhower-impl  eisenhower-impl · worktree-dirty-wip  [?]
 Q2 Schedule (45) …
 next: Q1 pr:…#368 — disposition per row; writes are operator-gated (…)
