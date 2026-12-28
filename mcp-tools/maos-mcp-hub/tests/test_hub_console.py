@@ -42,9 +42,9 @@ def registry() -> HubRegistry:
     """A small synthetic registry covering every tier + one conflict edge."""
     reg = HubRegistry()
     reg._add(_mk_record("guard", activation="always-on", category="substrate",
-                        owner_repo="ekson73/multi-agent-os"))
+                        owner_repo="eko-im/multi-agent-os"))
     reg._add(_mk_record("memory", activation="default-on-for-context", category="substrate",
-                        owner_repo="ekson73/multi-agent-os"))
+                        owner_repo="eko-im/multi-agent-os"))
     reg._add(_mk_record("alpha", activation="opt-in", conflicts_with=("beta",)))
     reg._add(_mk_record("beta", activation="opt-in", conflicts_with=("alpha",),
                         category="third-party"))
@@ -143,8 +143,8 @@ def test_golden_safe_mode_fixture(console: HubConsole) -> None:
     out = console.render("safe-mode")
     lines = [ln for ln in out.splitlines() if ln.startswith("  guard") or ln.startswith("  memory")]
     assert lines == [
-        "  guard                        always-on                MIT          ekson73/multi-agent-os",
-        "  memory                       default-on-for-context   MIT          ekson73/multi-agent-os",
+        "  guard                        always-on                MIT          eko-im/multi-agent-os",
+        "  memory                       default-on-for-context   MIT          eko-im/multi-agent-os",
     ]
 
 

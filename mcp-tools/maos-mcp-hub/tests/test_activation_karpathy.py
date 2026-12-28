@@ -66,7 +66,7 @@ def test_native_skill_derives_first_party_default_on(registry: HubRegistry) -> N
     license-clean MIT, default-on-for-context (the native floor)."""
     rec = registry.get("deliberate-coding")
     assert rec is not None
-    assert rec.owner_repo == "ekson73/multi-agent-os"
+    assert rec.owner_repo == "eko-im/multi-agent-os"
     assert rec.activation == "default-on-for-context"
     assert rec.license_spdx == "MIT"
     assert rec.security_status == "first-party"
