@@ -243,7 +243,7 @@ if [ "$DECISION" = "CHANGES_REQUESTED" ]; then
 fi
 REVIEWS=$(gh pr view --json reviews -q '.reviews | length')
 if [ "${REVIEWS:-0}" -eq 0 ]; then
-  echo '{"jsonrpc":"2.0","error":{"code":-32015,"message":"Review pending","data":{"instructions":"Wait for review or delegate to code-reviewer agent"}}}' >&2
+  echo '{"jsonrpc":"2.0","error":{"code":-32015,"message":"Review pending","data":{"instructions":"Do not wait for a bot: run a DIY review and record it on the PR (pr-governance-unified Step 7). It does not open this gate; the maintainer then decides"}}}' >&2
   exit 1
 fi
 
@@ -321,7 +321,7 @@ gh pr merge --"$MERGE_METHOD" --match-head-commit "$REVIEWED_OID"
 - Verify PR exists before merge
 - Verify reviews received
 - Verify CI passed
-- Respect TTL (30min default)
+- Bot review ceiling: below 5 min, once for all bots. Then run and record a DIY review; it does not open this gate, the maintainer decides
 
 ## Error Codes
 
@@ -332,7 +332,7 @@ gh pr merge --"$MERGE_METHOD" --match-head-commit "$REVIEWED_OID"
 | -32012 | Conflict detected | Resolve manually |
 | -32013 | Uncommitted changes | Commit or stash |
 | -32014 | PR not found | Create PR first |
-| -32015 | Review pending | Wait or delegate |
+| -32015 | Review pending | Run and record a DIY review; the maintainer then decides |
 | -32016 | CI failed | Fix failures |
 
 ## Integration Notes
@@ -344,9 +344,9 @@ gh pr merge --"$MERGE_METHOD" --match-head-commit "$REVIEWED_OID"
 
 ### With C07 (PR Review Protocol)
 - Create PR after push (never merge direct)
-- Wait for review with TTL
+- Bots are advisory: stop waiting before 5 min, once for all bots
 - Analyze review feedback
-- Auto-delegate if timeout
+- No bot review: delegate a DIY review and record it on the PR
 
 ## Examples
 
@@ -360,7 +360,7 @@ git add .
 sync-to-git commit "feat(auth): add JWT validation"
 sync-to-git push
 sync-to-git pr create "feat(auth): add JWT validation"
-# ... wait for review ...
+# ... bot review (< 5 min) or DIY review recorded on the PR; the maintainer decides ...
 sync-to-git pr status
 sync-to-git merge
 ```
