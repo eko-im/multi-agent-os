@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `openbot-concierge` skill `0.1.0`
+
+- New skill `skills/openbot-concierge/`: front desk for OpenBot (openbot.run). It answers how-to, limits,
+  errors and release news from the running installation, the repository at the installed tag and the official
+  site, cites the source with its version, and says NOT VERIFIED when there is no proof. It only guides.
+- One reference for each of 13 topics, `CANON.md` with the decisions and their sunset, and 12 acceptance
+  questions plus 4 boundary checks.
+- `scripts/check_sources.py` (standard library, read-only by default) compares the official sources with the
+  version and sha256 in `references/state.json`, and names the topics to check again.
+
 ## [1.25.0] - 2026-12-24
 
 ### Added — `agentic-mind-seed` skill `0.1.0`
