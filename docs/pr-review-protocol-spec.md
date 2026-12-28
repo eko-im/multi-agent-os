@@ -167,11 +167,14 @@ START_TIME=$(date +%s)
 TTL_SECONDS=$((PR_REVIEW_TTL_MINUTES * 60))
 
 while true; do
-  # Só conta revisão do head ATUAL feita por quem não é o autor. Comentário não conta:
-  # pode ser aviso de limite do bot.
+  # Só conta revisão enviada (não PENDING nem DISMISSED), do head ATUAL, de autor conhecido
+  # que não é o autor do PR. Comentário não conta: pode ser aviso de limite do bot.
   REVIEWS=$(gh pr view <numero> --json author,headRefOid,reviews --jq \
-    '.author.login as $a | .headRefOid as $h
-     | [.reviews[] | select(.commit.oid == $h and .author.login != $a)] | length') || REVIEWS=0
+    '(.author.login | sub("^app/"; "")) as $a | .headRefOid as $h
+     | [.reviews[] | (.author.login // "") as $r
+        | select(.commit.oid == $h and $r != "" and $r != $a
+                 and (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED")))]
+     | length') || REVIEWS=0
 
   if [ "$REVIEWS" -gt 0 ]; then
     echo "Revisão recebida!"

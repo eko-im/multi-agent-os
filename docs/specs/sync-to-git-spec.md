@@ -190,7 +190,8 @@ SYNC_GIT_PR_REVIEWERS=@team/devs
 SYNC_GIT_PR_LABELS=ai-generated
 
 # Review Protocol (C07)
-SYNC_GIT_REVIEW_TTL_MINUTES=30
+# Teto de espera por bots, sempre < 5
+SYNC_GIT_REVIEW_TTL_MINUTES=4
 SYNC_GIT_AUTO_DELEGATE_REVIEWER=true
 SYNC_GIT_REVIEWER_AGENT=code-reviewer
 
@@ -305,7 +306,7 @@ Seguindo padrão C06:
 | -32012 | Conflict detected | Resolver conflitos manualmente |
 | -32013 | Uncommitted changes | Commit ou stash antes |
 | -32014 | PR not found | Criar PR primeiro |
-| -32015 | Review pending | Aguardar revisão ou delegar |
+| -32015 | Review pending | Fazer e registrar a revisão DIY; depois o mantenedor decide |
 | -32016 | CI failed | Corrigir falhas de CI |
 | -32017 | Remote unavailable | Verificar conexão/credenciais |
 
@@ -342,9 +343,9 @@ Cada operação gera entrada no manifest:
 ### C07 (PR Review Protocol)
 
 - Cria PR automaticamente após push
-- Aguarda revisão com TTL
+- Não espera bot além do TTL (sempre < 5 min)
 - Analisa feedback de reviewers
-- Delega para code-reviewer se timeout
+- Sem revisão de bot: delega a revisão DIY ao code-reviewer e registra no PR
 
 ## Implementação
 

@@ -80,9 +80,14 @@ bot_review() {
 }
 
 # DIY ja executada para ESTE head: teste ANTES de tudo, sem chamar nem esperar bot.
-if [ "${DIY_REVIEW_DONE:-0}" = 1 ]; then
-  echo "revisao DIY ja executada: nenhum bot sera chamado (registro no PR: passo 5)" >&2
+# `DIY_REVIEWED_SHA` guarda o SHA completo que o revisor leu. SHA de outro commit ou de
+# outra branch nao vale: os bots sao chamados de novo.
+HEAD_SHA=$(git rev-parse HEAD) || exit 1
+if [ "${DIY_REVIEWED_SHA:-}" = "$HEAD_SHA" ]; then
+  echo "revisao DIY ja executada em $HEAD_SHA: nenhum bot sera chamado (registro: passo 5)" >&2
 else
+  [ -z "${DIY_REVIEWED_SHA:-}" ] ||
+    echo "DIY_REVIEWED_SHA nao e o head atual ($HEAD_SHA): revisao antiga ignorada" >&2
   REVIEW_DEADLINE=$(( $(date +%s) + 290 ))
   BOT_OUT=$(mktemp) || exit 1
 
@@ -109,10 +114,9 @@ else
   # para impedir. Regra completa: pr-governance-unified Step 7.
   [ "$REVIEW_OK" -eq 1 ] || {
     echo "fail-closed: nenhum bot revisou no teto. Execute a revisao DIY deste head" >&2
-    echo "  e rode de novo com DIY_REVIEW_DONE=1" >&2
+    echo "  e rode de novo com DIY_REVIEWED_SHA=<SHA completo que o revisor leu>" >&2
     exit 1; }
 fi
-# DIY_REVIEW_DONE=1 vale so para o head revisado. Commit novo: `unset DIY_REVIEW_DONE`.
 ```
 
 ### CodeRabbit CLI aliases
@@ -132,7 +136,6 @@ fi
 # Fix P0/P1/P2 issues from review
 git add <fixed-files>
 git commit -m "fix: address review findings"
-unset DIY_REVIEW_DONE   # a DIY anterior nao cobre o commit novo
 # Re-run review (step 3) until clean
 ```
 

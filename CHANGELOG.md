@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before the push and is recorded on the PR. It never replaces an approval or a required check.
 - An active `CHANGES_REQUESTED` blocks the merge on any commit. An agent never dismisses a review.
 - `skills/quiesce`: agentic convergence follows the same gate instead of "all bots GREEN".
+- `skills/sync-to-git`: the review wait drops from 30 minutes to the same ceiling, followed by a
+  recorded DIY review. The merge gate itself is unchanged: without a GitHub review it still blocks.
 
 ## [1.25.0] - 2026-12-24
 

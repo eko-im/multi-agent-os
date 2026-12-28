@@ -169,9 +169,14 @@ bot_review() {
 }
 
 # DIY já executada para ESTE head: teste ANTES de tudo, sem chamar nem esperar bot.
-if [ "${DIY_REVIEW_DONE:-0}" = 1 ]; then
-  echo "ℹ️  revisão DIY já executada: nenhum bot será chamado (registro no PR: Step 7)" >&2
+# `DIY_REVIEWED_SHA` guarda o SHA completo que o revisor leu. SHA de outro commit ou de
+# outra branch não vale: os bots são chamados de novo.
+HEAD_SHA=$(git rev-parse HEAD) || exit 1
+if [ "${DIY_REVIEWED_SHA:-}" = "$HEAD_SHA" ]; then
+  echo "ℹ️  revisão DIY já executada em $HEAD_SHA: nenhum bot será chamado (registro: Step 7)" >&2
 else
+  [ -z "${DIY_REVIEWED_SHA:-}" ] ||
+    echo "⚠️  DIY_REVIEWED_SHA não é o head atual ($HEAD_SHA): revisão antiga ignorada" >&2
   REVIEW_DEADLINE=$(( $(date +%s) + 290 ))
   BOT_OUT=$(mktemp) || exit 1
 
@@ -205,10 +210,9 @@ else
   # ele existe, e sempre antes do merge.
   [ "$REVIEW_OK" -eq 1 ] || {
     echo "⛔ fail-closed: nenhum bot revisou dentro do teto. Execute a revisão DIY deste" >&2
-    echo "   head e rode de novo com DIY_REVIEW_DONE=1." >&2
+    echo "   head e rode de novo com DIY_REVIEWED_SHA=<SHA completo que o revisor leu>." >&2
     exit 1; }
 fi
-# ⚠️ `DIY_REVIEW_DONE=1` vale só para o head revisado. Commit novo: `unset DIY_REVIEW_DONE`.
 # A DIY substitui o bot que não revisou, só no papel de REVISOR. Ela não descarta achado
 # publicado, não anula `CHANGES_REQUESTED` e não cria aprovação exigida pelo repo (Step 7).
 ```
@@ -245,7 +249,6 @@ PR_BASE=$(gh pr view <N> --json baseRefName -q .baseRefName)
 # Fix P0/P1/P2 issues found in review
 git add <fixed-files>
 git commit -m "fix: address local review findings"
-unset DIY_REVIEW_DONE   # a DIY anterior não cobre o commit novo
 # Repeat Step 3 until clean
 ```
 
@@ -297,10 +300,9 @@ no head **atual**: a de um bot que de fato revisou, ou a revisão própria (DIY)
   depois do merge, vira follow-up.
 - ⛔ `CHANGES_REQUESTED` ativo **bloqueia em qualquer commit**, não só no head atual:
   - **de pessoa**: até ela mesma liberar, mesmo que o pedido seja de um commit antigo;
-  - **de bot, no head atual**: bloqueia;
-  - **de bot, em commit antigo**: até cada achado ser corrigido ou refutado com evidência **e** a
-    revisão DIY confirmar isso no head atual. Aí o mantenedor decide: bot sem cota não vira
-    espera eterna.
+  - **de bot, no head atual ou em commit antigo**: até cada achado ser corrigido ou refutado com
+    evidência **e** a revisão DIY confirmar isso no head atual. Aí o mantenedor decide: bot sem
+    cota não vira espera eterna.
   - O agente **nunca** dispensa a revisão, em nenhum dos casos.
 
 ### Revisão própria (DIY)
@@ -382,8 +384,15 @@ Reviewers: Copilot, Qodo, CodeRabbit (bots) | GitHub UI (human) | Claude agent (
 > transforma o teto em espera. Sem nenhuma review no head, o script devolve `BLOCKED` e isso está
 > certo: ele não lê a revisão DIY, cujo registro no PR é a evidência. **Exit `0` não prova
 > independência**: uma review `COMMENTED` de qualquer login, até do autor, basta para `CONVERGED`.
-> Confira quem revisou. Leia `reasons`: motivos de ausência (`none:`, `stale:`, `no-required-reviewer`, `rate-limited-…`) se resolvem com a DIY no
-> head atual; `changes-requested:` (siga a regra de `CHANGES_REQUESTED` acima), `dismissed:`,
+> Confira quem revisou. Leia `reasons`:
+>
+> - **Ausência de bot** (`none:` e `stale:` com login de **bot**, `no-required-reviewer`,
+>   `rate-limited-…`): resolve-se com a DIY no head atual.
+> - **`none:` ou `stale:` de pessoa**: a DIY **não** substitui. Só essa pessoa, revisando o head
+>   atual, ou o mantenedor resolve. O script mostra os dois casos igual e tira o sufixo `[bot]`:
+>   confira `user.type` na API e, na dúvida, trate como pessoa.
+>
+> `changes-requested:` (siga a regra de `CHANGES_REQUESTED` acima), `dismissed:`,
 > `no-verdict-state:` e `head-moved:` **não**. Exit `2` é desconhecido e também bloqueia.
 
 ## Step 8: Analyze Review + Decide
@@ -410,8 +419,8 @@ só nele deixa o defeito entrar.
 > block merge and does not count toward convergence; do not reinstall without an operator decision.
 > SSOT: `eko-im/akasha-claude` `docs/rules-full/pr-review-protocol.md` §0 (PR #470).
 > CodeRabbit and Qodo run on **free plans with rate limits**: use them when they answer, never await
-> them (Step 7). Their rate-limit, skipped, neutral or error status does not block the merge and is
-> not an approval. A finding that they did publish is routed like any other.
+> them (Step 7). Their rate-limit, skipped, neutral or error status does not block the merge, unless it
+> is a required check, and is not an approval. A finding that they did publish is routed like any other.
 
 ## Step 9: Merge
 

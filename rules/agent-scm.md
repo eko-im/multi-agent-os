@@ -191,7 +191,8 @@ EXECUCAO:
      sobrevive entre operacoes, entao leia do arquivo do OP-1.
        BASE_REF=$(cat "$(git rev-parse --git-dir)/BASE_REF" 2>/dev/null) || BASE_REF=""
        [ -n "$BASE_REF" ] || { echo "fail-closed: BASE_REF nao persistida -- recrie pelo OP-1" >&2; exit 1; }
-     DIY ja executada para ESTE head? Pule 1 e 2: nenhum bot e chamado.
+     DIY ja executada para ESTE head (SHA revisado = `git rev-parse HEAD`)?
+     Pule 1 e 2: nenhum bot e chamado.
   1. 1a OPCAO: cr review --base "$BASE_REF" --config {config_file}
      (rode com `timeout`, como no pr-governance-unified Step 3. Aviso de rate
       limit, 429, cota, falta de login, "no files to review" ou saida vazia =
@@ -319,7 +320,7 @@ EXECUCAO:
      Silencio, rate limit ou check verde sem revisao NAO e aprovacao.
   4. Classificar findings (mesma tabela de OP-3). Achado ja publicado sempre
      se trata. CHANGES_REQUESTED ativo bloqueia em QUALQUER commit: de pessoa,
-     ate ela liberar; de bot em commit antigo, ate cada achado ser corrigido ou
+     ate ela liberar; de bot, ate cada achado ser corrigido ou
      refutado com evidencia e a DIY confirmar no head (ai o mantenedor decide).
      O agente NUNCA dispensa a revisao.
 
@@ -347,7 +348,7 @@ DECISION MATRIX:
   | Inconclusive | ESCALAR ao user (NUNCA merge) |
 
 ANTI-PATTERNS:
-  ✗ Merge sem nenhum review (local ou bot)
+  ✗ Merge sem review independente no head atual (bot que revisou ou DIY)
   ✗ Merge com P0 unresolved
   ✗ Merge sem user confirmation em caso de duvida
 ```
