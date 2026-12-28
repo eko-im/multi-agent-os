@@ -1,0 +1,18 @@
+# Topic: providers, models, accounts and quota
+
+> Facts checked on **0.96.9** (2026-12-28). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+
+**Look first:** `openbot.list_models` (models, efforts, accounts), `openbot.read_usage`, `openbot.show_setting` with "backup models".
+**Docs:** `docs/architecture/providers.md`, `docs/provider-terms.md`, `README.md` (Agent setup), `https://openbot.run/llms.txt` (Providers).
+
+## Facts
+- OpenBot sells no model. Each agent uses a plan or a key that the user already has, or an own OpenAI-compatible endpoint (`llms.txt`).
+- **Backup models:** an ordered list of at most 8. When it is automatic, the agent moves on a usage limit, or on an early provider error, and returns when the hold ends (`docs/architecture/providers.md`, Backup models and failover).
+- "Switch at" (1 to 50 percent left) moves the agent before the limit. It works only with the automatic list, and it is checked between turns, so one long turn can still reach the limit (same section).
+- A provider can keep up to 100 accounts. A pool uses **Fill first** by default, or **Spread** (`docs/architecture/providers.md`, account pool).
+- Gemini: a Google sign-in is for interactive sessions; automated tasks need a Gemini API key (`llms.txt`).
+
+## Traps
+- On Windows and Linux, a Workspace only agent skips a backup on a provider that the host cannot confine (`docs/architecture/providers.md`).
+- Whether a subscription may be used this way is decided by the **provider**, not by OpenBot. `docs/provider-terms.md` says that Anthropic has not confirmed subscription sign-in through OpenBot, and rates team use of one person's plan as high risk. Quote that status; do not give legal advice.
+- Do not list model names from memory or from this file.
