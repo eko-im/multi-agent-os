@@ -330,7 +330,7 @@ só nele deixa o defeito entrar.
 > See § Bot-Config Correction Discipline below for the binding policy.
 > Snyk is **DISCONTINUED since 2026-11-27** (subscription cancelled): `code/snyk` ERROR/quota does not
 > block merge and does not count toward convergence; do not reinstall without an operator decision.
-> SSOT: `ekson73/akasha-claude` `docs/rules-full/pr-review-protocol.md` §0 (PR #470).
+> SSOT: `eko-im/akasha-claude` `docs/rules-full/pr-review-protocol.md` §0 (PR #470).
 
 ## Step 9: Merge
 
