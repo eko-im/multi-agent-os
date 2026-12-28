@@ -1,4 +1,4 @@
-# Instincts generated from https://github.com/ekson73/multi-agent-os
+# Instincts generated from https://github.com/eko-im/multi-agent-os
 # Generated: 2026-05-26T20:45:56.548Z
 # Version: 2.0
 # NOTE: This file supplements (does not replace) any existing curated instincts.
@@ -10,7 +10,7 @@ trigger: "when writing a commit message"
 confidence: 0.85
 domain: git
 source: repo-analysis
-source_repo: https://github.com/ekson73/multi-agent-os
+source_repo: https://github.com/eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Commit Conventional
@@ -31,7 +31,7 @@ trigger: "when writing a commit message"
 confidence: 0.6
 domain: git
 source: repo-analysis
-source_repo: https://github.com/ekson73/multi-agent-os
+source_repo: https://github.com/eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Commit Length
@@ -51,7 +51,7 @@ trigger: "when creating a new file"
 confidence: 0.8
 domain: code-style
 source: repo-analysis
-source_repo: https://github.com/ekson73/multi-agent-os
+source_repo: https://github.com/eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Naming Files
@@ -71,7 +71,7 @@ trigger: "when importing modules"
 confidence: 0.75
 domain: code-style
 source: repo-analysis
-source_repo: https://github.com/ekson73/multi-agent-os
+source_repo: https://github.com/eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Import Relative
@@ -91,7 +91,7 @@ trigger: "when exporting from a module"
 confidence: 0.7
 domain: code-style
 source: repo-analysis
-source_repo: https://github.com/ekson73/multi-agent-os
+source_repo: https://github.com/eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Export Style
@@ -111,7 +111,7 @@ trigger: "when writing tests"
 confidence: 0.8
 domain: testing
 source: repo-analysis
-source_repo: https://github.com/ekson73/multi-agent-os
+source_repo: https://github.com/eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Test Separate
@@ -131,7 +131,7 @@ trigger: "When creating a new file"
 confidence: 0.8
 domain: code-style
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct File Naming
@@ -150,7 +150,7 @@ trigger: "When defining a new function"
 confidence: 0.8
 domain: code-style
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Function Naming
@@ -169,7 +169,7 @@ trigger: "When defining a new class"
 confidence: 0.8
 domain: code-style
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Class Naming
@@ -188,7 +188,7 @@ trigger: "When defining a new constant"
 confidence: 0.8
 domain: code-style
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Constant Naming
@@ -207,7 +207,7 @@ trigger: "When importing modules"
 confidence: 0.7
 domain: code-style
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Import Style
@@ -226,7 +226,7 @@ trigger: "When exporting modules or functions"
 confidence: 0.7
 domain: code-style
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Export Style
@@ -245,7 +245,7 @@ trigger: "When adding new tests"
 confidence: 0.8
 domain: testing
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Test Location
@@ -264,7 +264,7 @@ trigger: "When writing a commit message"
 confidence: 0.9
 domain: git
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Git Commit Prefix
@@ -284,7 +284,7 @@ trigger: "When writing a commit message"
 confidence: 0.9
 domain: git
 source: repo-analysis
-source_repo: ekson73/multi-agent-os
+source_repo: eko-im/multi-agent-os
 ---
 
 # Multi Agent Os Instinct Git Commit Format
