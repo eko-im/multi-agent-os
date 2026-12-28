@@ -150,10 +150,14 @@ main (root)
 
 **Pré-condição**: PR criado.
 
+Bots são consultivos: a espera fica **abaixo de 5 minutos**, uma vez para todos. Head que já tem
+revisão independente pula para a Fase 5. Aviso de limite ou cota encerra a espera na hora (Fase 4a).
+Regra completa: `rules/pr-governance-unified.md` § Step 7.
+
 **Configuração**:
 | Parâmetro | Default | Descrição |
 |-----------|---------|-----------|
-| `PR_REVIEW_TTL_MINUTES` | 30 | Timeout máximo |
+| `PR_REVIEW_TTL_MINUTES` | 4 | Timeout máximo (sempre < 5) |
 | `PR_CHECK_INTERVAL_SECONDS` | 60 | Intervalo de verificação |
 
 **Ação**:
@@ -163,8 +167,11 @@ START_TIME=$(date +%s)
 TTL_SECONDS=$((PR_REVIEW_TTL_MINUTES * 60))
 
 while true; do
-  # Verificar se há revisão
-  REVIEWS=$(gh pr view <numero> --json reviews,comments --jq '.reviews | length + (.comments | length)')
+  # Só conta revisão do head ATUAL feita por quem não é o autor. Comentário não conta:
+  # pode ser aviso de limite do bot.
+  REVIEWS=$(gh pr view <numero> --json author,headRefOid,reviews --jq \
+    '.author.login as $a | .headRefOid as $h
+     | [.reviews[] | select(.commit.oid == $h and .author.login != $a)] | length') || REVIEWS=0
 
   if [ "$REVIEWS" -gt 0 ]; then
     echo "Revisão recebida!"
@@ -185,7 +192,7 @@ done
 
 ### 2.5 Fase 4a: Timeout (Delegação)
 
-**Pré-condição**: TTL atingido sem revisão.
+**Pré-condição**: TTL atingido sem revisão, ou aviso de limite do bot. Silêncio não é aprovação.
 
 **Ação**:
 ```markdown
@@ -201,6 +208,9 @@ Via Task tool:
            potenciais bugs, aderência a padrões, documentação.
            Poste sua análise como comentário no PR."
 ```
+
+O revisor não pode ser o autor e começa com contexto novo. O comentário registra o SHA completo do
+head, qual bot não revisou e por quê, e o grau de independência.
 
 Após revisão do agente delegado, retomar fluxo na Fase 5.
 
@@ -533,13 +543,13 @@ Está dentro de bloco `if (process.env.DEBUG)`.
 
 ### 4.5 Cenário: Timeout (TTL)
 
-**Situação**: 30 minutos sem revisão.
+**Situação**: 4 minutos sem revisão, ou aviso de limite do bot.
 
 **Ação**:
 ```markdown
 ## Delegação: Code Review PR #152
 
-**Contexto**: PR criado há 30 minutos sem revisão
+**Contexto**: PR criado há 4 minutos sem revisão
 **Objetivo**: Obter análise técnica
 **Tarefa**: Revisar código e postar feedback
 
@@ -554,7 +564,7 @@ Está dentro de bloco `if (process.env.DEBUG)`.
 
 | Variável | Tipo | Default | Descrição |
 |----------|------|---------|-----------|
-| `PR_REVIEW_TTL_MINUTES` | int | 30 | Tempo máximo de espera por revisão |
+| `PR_REVIEW_TTL_MINUTES` | int | 4 | Tempo máximo de espera por bot revisor (sempre < 5) |
 | `PR_CHECK_INTERVAL_SECONDS` | int | 60 | Intervalo entre verificações |
 | `PR_AUTO_DELEGATE_REVIEWER` | bool | true | Delegar automaticamente após TTL |
 | `PR_REQUIRE_HUMAN_APPROVAL` | bool | false | Sempre exigir humano |
@@ -567,7 +577,7 @@ Criar `.claude/config/pr-review.json` no repositório:
 ```json
 {
   "version": "1.0",
-  "ttl_minutes": 30,
+  "ttl_minutes": 4,
   "check_interval_seconds": 60,
   "auto_delegate": true,
   "require_human": false,
@@ -713,7 +723,8 @@ cat .github/coderabbit.yaml
 
 **Sintoma**: Delegação frequente antes de revisão humana.
 
-**Solução**: Aumentar `PR_REVIEW_TTL_MINUTES` ou `PR_REQUIRE_HUMAN_APPROVAL=true`.
+**Solução**: `PR_REQUIRE_HUMAN_APPROVAL=true`. Não aumente `PR_REVIEW_TTL_MINUTES`: ele limita a
+espera por bot, não a aprovação humana.
 
 ### 8.3 "Merge bloqueado por CI"
 

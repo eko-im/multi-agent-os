@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
+
+- Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
+  the current head, a DIY review (reviewer is not the author, fresh context) takes its place, runs
+  before the push and is recorded on the PR. It never replaces an approval or a required check.
+- An active `CHANGES_REQUESTED` blocks the merge on any commit. An agent never dismisses a review.
+- `skills/quiesce`: agentic convergence follows the same gate instead of "all bots GREEN".
+
 ## [1.25.0] - 2026-12-24
 
 ### Added — `agentic-mind-seed` skill `0.1.0`

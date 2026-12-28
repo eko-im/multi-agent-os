@@ -61,8 +61,7 @@ BASE_REF=$(cat "$(git rev-parse --git-dir)/BASE_REF" 2>/dev/null) || BASE_REF=""
 
 # TETO DE 5 MIN, SOMADO, para todos os bots. Eles sao consultivos: nunca aguardados.
 # Sem `timeout`/`gtimeout` (padrao no macOS) a CLI nao roda: sem teto, nao se espera.
-REVIEW_DEADLINE=$(( $(date +%s) + 290 ))
-BOT_OUT=$(mktemp) || exit 1
+NO_REVIEW='rate.?limit|usage limit|limit reached|quota|too many requests|(^|[^0-9])429([^0-9]|$)|not logged in|not authenticated|review skipped|no files to review'
 bot_review() {
   local left t
   left=$(( REVIEW_DEADLINE - $(date +%s) ))
@@ -72,36 +71,48 @@ bot_review() {
   cat "$BOT_OUT"
   # Sair com 0 nao prova revisao: saida vazia ou aviso de limite = NAO revisou.
   [ -s "$BOT_OUT" ] || return 1
-  ! grep -qiE 'rate.?limit|usage limit|limit reached|quota|review skipped' "$BOT_OUT"
+  # Na duvida (achado real que cita cota), conta como NAO revisou: falha segura.
+  # Achado impresso, porem, SEMPRE se trata: nao contar como revisao nao o descarta.
+  if grep -qiE "$NO_REVIEW" "$BOT_OUT"; then
+    echo "a saida acima parece aviso, nao revisao. Se houver achado nela, trate-o" >&2
+    return 1
+  fi
 }
 
-# 1a opcao: CodeRabbit CLI (`--plain` foi REMOVIDO na 0.7.8; texto plano e o default)
-if bot_review cr review --base "$BASE_REF" --config CLAUDE.md; then
-  PRIMARY_OK=1
+# DIY ja executada para ESTE head: teste ANTES de tudo, sem chamar nem esperar bot.
+if [ "${DIY_REVIEW_DONE:-0}" = 1 ]; then
+  echo "revisao DIY ja executada: nenhum bot sera chamado (registro no PR: passo 5)" >&2
 else
-  PRIMARY_OK=0
-fi
+  REVIEW_DEADLINE=$(( $(date +%s) + 290 ))
+  BOT_OUT=$(mktemp) || exit 1
 
-# FALLBACK: so quando o primario falha (`qodo --ci -y` NAO EXISTE MAIS; use `review`).
-# Rodar incondicionalmente derruba um review bom com `repo_not_connected`.
-REVIEW_OK=$PRIMARY_OK
-if [ "$PRIMARY_OK" -eq 0 ]; then
-  # --base tambem aqui: sem ele o Qodo usa a default do repo.
-  if bot_review qodo review --base "$BASE_REF"; then REVIEW_OK=1; else REVIEW_OK=0; fi
-fi
-rm -f "$BOT_OUT"
+  # 1a opcao: CodeRabbit CLI (`--plain` foi REMOVIDO na 0.7.8; texto plano e o default)
+  if bot_review cr review --base "$BASE_REF" --config CLAUDE.md; then
+    PRIMARY_OK=1
+  else
+    PRIMARY_OK=0
+  fi
 
-# NENHUM bot revisou (ausente, limitado ou alem do teto): nao espere e nao siga
-# sem revisao. So a revisao DIY EXECUTADA e REGISTRADA no PR (revisor, SHA, qual
-# bot faltou e por que, grau de independencia, achados) libera o push. Registrar
-# o erro e seguir seria o fail-open que a politica DIY-review existe para impedir.
-# Regra completa: pr-governance-unified Step 7.
-if [ "$REVIEW_OK" -eq 0 ]; then
-  [ "${DIY_REVIEW_DONE:-0}" -eq 1 ] || {
-    echo "fail-closed: nenhum bot revisou no teto e sem revisao DIY executada/registrada" >&2
-    echo "  execute a revisao DIY e exporte DIY_REVIEW_DONE=1" >&2
+  # FALLBACK: so quando o primario falha (`qodo --ci -y` NAO EXISTE MAIS; use `review`).
+  # Rodar incondicionalmente derruba um review bom com `repo_not_connected`.
+  REVIEW_OK=$PRIMARY_OK
+  if [ "$PRIMARY_OK" -eq 0 ]; then
+    # --base tambem aqui: sem ele o Qodo usa a default do repo.
+    if bot_review qodo review --base "$BASE_REF"; then REVIEW_OK=1; else REVIEW_OK=0; fi
+  fi
+  rm -f "$BOT_OUT"
+
+  # NENHUM bot revisou (ausente, limitado ou alem do teto): nao espere e nao siga
+  # sem revisao. EXECUTE a DIY antes do push e REGISTRE no PR logo depois de abri-lo
+  # (revisor, SHA, qual bot faltou e por que, grau de independencia, achados).
+  # Registrar o erro e seguir seria o fail-open que a politica DIY-review existe
+  # para impedir. Regra completa: pr-governance-unified Step 7.
+  [ "$REVIEW_OK" -eq 1 ] || {
+    echo "fail-closed: nenhum bot revisou no teto. Execute a revisao DIY deste head" >&2
+    echo "  e rode de novo com DIY_REVIEW_DONE=1" >&2
     exit 1; }
 fi
+# DIY_REVIEW_DONE=1 vale so para o head revisado. Commit novo: `unset DIY_REVIEW_DONE`.
 ```
 
 ### CodeRabbit CLI aliases
@@ -121,6 +132,7 @@ fi
 # Fix P0/P1/P2 issues from review
 git add <fixed-files>
 git commit -m "fix: address review findings"
+unset DIY_REVIEW_DONE   # a DIY anterior nao cobre o commit novo
 # Re-run review (step 3) until clean
 ```
 
@@ -144,6 +156,8 @@ gh pr create --base "$BASE_REF" \
 - Independent review: {bot or DIY reviewer} @ {head SHA} ({why no bot}, {independence grade})
 EOF
 )"
+# Revisao do passo 3 foi DIY? Registre-a AGORA em comentario do PR.
+# Head ja revisado (bot ou DIY): nao espere bot de novo depois do push.
 ```
 
 ## 6. Merge + Pull

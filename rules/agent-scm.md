@@ -191,9 +191,11 @@ EXECUCAO:
      sobrevive entre operacoes, entao leia do arquivo do OP-1.
        BASE_REF=$(cat "$(git rev-parse --git-dir)/BASE_REF" 2>/dev/null) || BASE_REF=""
        [ -n "$BASE_REF" ] || { echo "fail-closed: BASE_REF nao persistida -- recrie pelo OP-1" >&2; exit 1; }
+     DIY ja executada para ESTE head? Pule 1 e 2: nenhum bot e chamado.
   1. 1a OPCAO: cr review --base "$BASE_REF" --config {config_file}
      (rode com `timeout`, como no pr-governance-unified Step 3. Aviso de rate
-      limit, cota ou saida vazia = NAO revisou, mesmo com exit 0.)
+      limit, 429, cota, falta de login, "no files to review" ou saida vazia =
+      NAO revisou, mesmo com exit 0. Achado impresso sempre se trata.)
      (`--plain` foi REMOVIDO na 0.7.x; texto plano ja e o modo default.
       Para saida estruturada por agente use `--agent`.)
   2. Se o passo 1 falhar e restar tempo no teto: FALLBACK `qodo review --base "$BASE_REF" [pathspec...]`
@@ -205,8 +207,9 @@ EXECUCAO:
       Rode SOMENTE quando o primario falhar -- em sequencia incondicional
       um review bom do CodeRabbit e derrubado pelo erro do Qodo.)
   3. Se nenhum revisou dentro do teto: NAO espere e NAO pule a revisao. Execute
-     a revisao DIY (revisor != autor, contexto novo) e REGISTRE no PR: revisor,
-     SHA, motivo (qual bot faltou e por que), grau de independencia e achados.
+     a revisao DIY (revisor != autor, contexto novo) ANTES do push e REGISTRE no
+     PR logo depois de abri-lo (OP-5): revisor, SHA, motivo (qual bot faltou e
+     por que), grau de independencia e achados.
      Regra completa: pr-governance-unified Step 7.
 
 CLASSIFICACAO DE FINDINGS:
@@ -276,6 +279,7 @@ EXECUCAO:
        --body "$(cat <<'EOF' ... EOF)"
      (--base OBRIGATORIO: sem ele o gh usa a branch DEFAULT do repo e um PR
       empilhado seria aberto contra a base errada.)
+  3. Revisao do OP-3 foi DIY: registre-a agora em comentario do PR.
 
 TEMPLATE PR BODY:
   ## Summary
@@ -308,12 +312,16 @@ INPUT:
 
 EXECUCAO:
   1. gh pr view {pr_number} --json comments,reviews,statusCheckRollup
-  2. Se ttl > 0: olhar os bots ate ttl. Aviso de rate limit ou cota encerra a
+  2. Head ja tem revisao independente (OP-3): NAO espere de novo.
+     Senao, se ttl > 0: olhar os bots ate ttl. Aviso de rate limit ou cota encerra a
      espera na hora. (CI obrigatorio nao entra no teto: tem de ficar verde.)
   3. Sem revisao de bot no head atual: revisao DIY registrada no PR.
      Silencio, rate limit ou check verde sem revisao NAO e aprovacao.
   4. Classificar findings (mesma tabela de OP-3). Achado ja publicado sempre
-     se trata; CHANGES_REQUESTED ativo no head bloqueia.
+     se trata. CHANGES_REQUESTED ativo bloqueia em QUALQUER commit: de pessoa,
+     ate ela liberar; de bot em commit antigo, ate cada achado ser corrigido ou
+     refutado com evidencia e a DIY confirmar no head (ai o mantenedor decide).
+     O agente NUNCA dispensa a revisao.
 
 OUTPUT:
   - checks_status: passing|failing|pending
