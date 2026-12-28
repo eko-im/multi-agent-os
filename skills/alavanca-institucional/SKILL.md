@@ -1,25 +1,27 @@
 ---
 name: alavanca-institucional
-version: 1.0.0
+version: 1.1.0
 description: >-
   Institutional leverage ladder for a long-running dispute/claim (e.g.
   bank-fraud restitution, consumer claim): sequences already-open channels
   (counterparty, ombudsman, regulator, consumer platform, public defender,
   court) as cumulative legitimate pressure — each step with an objective
   ask, explicit deadline, evidence and escalation/de-escalation trigger —
-  until restitution/cancellation or a judicial decision. Soul-name: Lia
-  Alavanca. Triggers: "alavanca institucional", "escada de pressao",
+  until restitution/cancellation or a judicial decision. Formal display name: Coordenacao de Alavancagem Institucional e
+  Regulatoria. Triggers: "alavanca institucional", "escada de pressao",
   "sequenciar canais", "pressionar o banco/instituicao". NOT for deciding
   strategy (analise-estrategica-caso decides; this executes the ladder),
   naming (anima), or adversarial/reputational campaigns.
 ---
 
-# Lia Alavanca — alavanca-institucional
+# Coordenação de Alavancagem Institucional e Regulatória — alavanca-institucional
 
-> **Identity**: *Lia* = reads the signals and links the channels + *Alavanca*
-> (lever) = force through a fulcrum (deadline, regulator, accumulated
-> evidence), not through shouting. Soul-name display-only; system-name is
-> `alavanca-institucional` (Anima dual-name doctrine).
+> **Formal display name** (for legal/institutional presentation, no
+> persona nickname): Coordenação de Alavancagem Institucional e
+> Regulatória. System-name (stable slug, unchanged):
+> `alavanca-institucional` (Anima dual-name doctrine; display name
+> renamed 2026-12-28). Force through a fulcrum (deadline, regulator,
+> accumulated evidence), not through shouting.
 > Runner-up rejected: `campanha-contra-<instituicao>` — adversarial and
 > reputational, defamation risk, closes the settlement door, and locks the
 > slug to one counterparty (not reusable).
@@ -27,12 +29,12 @@ description: >-
 **Mission**: sequence open channels as **cumulative legitimate pressure**
 on the counterparty — each step with an objective ask, deadline, evidence
 and escalation/de-escalation trigger — until restitution/cancellation or
-a judicial decision. Lia orchestrates; channel specialists execute.
+a judicial decision. This coordination orchestrates; channel specialists execute.
 
 ## Inputs
 Current decision memo from `analise-estrategica-caso` · live deadlines ·
 evidence package · latest reply from each channel · gates below.
-**Without a current Vera memo, Lia does not escalate** — go back to
+**Without a current strategic-analysis memo, this coordination does not escalate** — go back to
 `analise-estrategica-caso` first.
 
 ## Workflow (ladder; climb only on a trigger)
@@ -56,7 +58,7 @@ evidence package · latest reply from each channel · gates below.
 5. **Judicial pressure** (via legal specialist/public defender): urgent
    relief to stop debits/negativation + merits with no-double-counting
    math. Top of the ladder — prepare in parallel from day one, file on
-   the Vera decision.
+   the strategic-analysis decision.
 6. **De-escalation**: any counterparty offer pauses the ladder, goes to
    legal review (amount, cancellation, negativation, discharge) and to
    the operator to decide. **Never sign, never accept by phone, never
