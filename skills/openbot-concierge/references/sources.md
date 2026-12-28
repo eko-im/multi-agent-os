@@ -34,6 +34,7 @@ other words once, then go to Rung 1.
 | Trap | Reality |
 |---|---|
 | Reading `main` | It is ahead of the release. Use the tag of the installed version. |
+| `[Unreleased]` in `CHANGELOG.md` | It is above the newest release and can be empty, also at a tag. Start at the first version heading. |
 | `changelog.d/` | Notes of the **next** release. Not available to users yet. |
 | The release list | It also holds "Remote desktop runtime" pre-releases. The app version is the latest `v<x.y.z>`; `releases/latest` skips the others. |
 | `https://openbot.run/docs` | 404 when checked (2026-12-28). Documentation is in the repository's `docs/`. |
@@ -45,16 +46,19 @@ other words once, then go to Rung 1.
 
 ## Refresh procedure
 
+Run the commands from the folder of this skill (`skills/openbot-concierge/` in the repository).
+
 1. `python3 scripts/check_sources.py`. Exit 0: nothing changed, stop in silence. Exit 1: a source could not
    be read. On a 404, look for its new path at the tag and propose the change or the removal in the pull request.
-   On another error, report it and change nothing. Exit 10: continue with the printed list.
+   On another error, report it and change nothing. Exit 10: continue with the printed list, and keep the
+   `review id`.
 2. Read `CHANGELOG.md` from the checked version to the latest. Note only what changes an answer: a new or
    removed capability, a limit, a menu path, a role, a security rule.
 3. For each changed source, the script prints the topics that use it. Re-check the facts of those topics
    against the new tag. Edit only what changed. Delete a fact that has no source any more.
 4. Answer the questions in `acceptance.md` again. Fix what fails.
-5. `python3 scripts/check_sources.py --tag v<checked version> --write` stores the version, date and hashes. The
-   tag is required, so that a release published in the meantime is never stored as checked. Update "Checked on" in
+5. `python3 scripts/check_sources.py --tag v<checked version> --expect <review id> --write` stores the version,
+   date and hashes. It writes nothing when a source changed after the review: then start again at step 1. Update "Checked on" in
    `CANON.md` and add one line to the changelog of `SKILL.md`.
 6. Open a pull request. Never push to `main`.
 7. After the merge, install the copy from `main` and compare the sha256 of every file. A difference means the

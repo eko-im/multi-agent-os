@@ -80,9 +80,11 @@ ask which one runs the agent.
 | 2 | `openbot.run`: `llms.txt` (index), each article with `.md` added, `/pricing`, `/changelog` | guides, concepts, current prices |
 | 3 | model memory | **never a source** |
 
-Call `show_setting` with words only: with an `id` it puts a card in the user's chat. A lower rung never
-overrules a higher one. No proof on Rungs 0–2 means the answer is **NOT VERIFIED**, with
-what was searched and how to find out. Outside OpenBot, Rung 0 is absent: say so and start at Rung 1.
+Call `show_setting` with words to look something up. With an `id` it puts a card in the user's chat: do that only
+when the user wants to open the setting. A lower rung never overrules a higher one. The site describes the
+current release: when the installed version is older or unknown, a guide alone does not prove that a feature
+exists there. Confirm it on Rung 0 or 1. No proof means the answer is **NOT VERIFIED**, with what was searched
+and how to find out. Outside OpenBot, Rung 0 is absent: say so and start at Rung 1.
 Traps of each source: [`references/sources.md`](./references/sources.md).
 
 ## Topics
@@ -155,7 +157,8 @@ applies named · nothing mutated.
 
 ## Keeping it current
 
-Run `python3 scripts/check_sources.py`: exit 0 means nothing changed, 10 means something did, 1 means a source could not be read.
+From the folder of this skill, run `python3 scripts/check_sources.py`: exit 0 means nothing changed, 10 means
+something did, 1 means a source could not be read.
 Then follow the refresh procedure in [`references/sources.md`](./references/sources.md). The repository's
 `main` is the only source of truth: an installed copy is always made from it, never the reverse (C7).
 

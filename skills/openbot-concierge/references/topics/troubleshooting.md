@@ -7,7 +7,7 @@
 
 ## Order
 1. Search the error text in `docs/TROUBLESHOOTING.md` and `guides/fix-agent-errors`.
-2. Search `CHANGELOG.md` **above** the installed version: the fix may be one update away. "On a joined server, the server must also be on the new version" is common.
+2. Search `CHANGELOG.md` **at the latest release tag**, in the versions after the installed one: the fix may be one update away. "On a joined server, the server must also be on the new version" is common.
 3. Search the open issues of `openbot-hub/openbot`. An issue is a report, not a proven cause.
 4. No match: say NOT VERIFIED and offer a bug report.
 
