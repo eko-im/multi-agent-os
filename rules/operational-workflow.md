@@ -59,8 +59,24 @@ BASE_REF=$(cat "$(git rev-parse --git-dir)/BASE_REF" 2>/dev/null) || BASE_REF=""
 [ -n "$BASE_REF" ] || BASE_REF=$(gh pr view --json baseRefName -q .baseRefName 2>/dev/null) || BASE_REF=""
 [ -n "$BASE_REF" ] || { echo "fail-closed: base indeterminada" >&2; exit 1; }
 
-# PRIMARY: CodeRabbit CLI (`--plain` foi REMOVIDO na 0.7.8; texto plano e o default)
-if cr review --base "$BASE_REF" --config CLAUDE.md; then
+# TETO DE 5 MIN, SOMADO, para todos os bots. Eles sao consultivos: nunca aguardados.
+# Sem `timeout`/`gtimeout` (padrao no macOS) a CLI nao roda: sem teto, nao se espera.
+REVIEW_DEADLINE=$(( $(date +%s) + 290 ))
+BOT_OUT=$(mktemp) || exit 1
+bot_review() {
+  local left t
+  left=$(( REVIEW_DEADLINE - $(date +%s) ))
+  [ "$left" -gt 0 ] || return 124
+  t=$(command -v timeout || command -v gtimeout) || return 127
+  "$t" -k 5 "$left" "$@" >"$BOT_OUT" 2>&1 || { cat "$BOT_OUT" >&2; return 1; }
+  cat "$BOT_OUT"
+  # Sair com 0 nao prova revisao: saida vazia ou aviso de limite = NAO revisou.
+  [ -s "$BOT_OUT" ] || return 1
+  ! grep -qiE 'rate.?limit|usage limit|limit reached|quota|review skipped' "$BOT_OUT"
+}
+
+# 1a opcao: CodeRabbit CLI (`--plain` foi REMOVIDO na 0.7.8; texto plano e o default)
+if bot_review cr review --base "$BASE_REF" --config CLAUDE.md; then
   PRIMARY_OK=1
 else
   PRIMARY_OK=0
@@ -71,16 +87,18 @@ fi
 REVIEW_OK=$PRIMARY_OK
 if [ "$PRIMARY_OK" -eq 0 ]; then
   # --base tambem aqui: sem ele o Qodo usa a default do repo.
-  if qodo review --base "$BASE_REF"; then REVIEW_OK=1; else REVIEW_OK=0; fi
+  if bot_review qodo review --base "$BASE_REF"; then REVIEW_OK=1; else REVIEW_OK=0; fi
 fi
+rm -f "$BOT_OUT"
 
-# AMBOS indisponiveis e ESTADO BLOQUEANTE, nao aviso: so a passagem DIY
-# EXECUTADA e DIVULGADA no corpo do PR (qual primario faltou e por que)
-# libera o push. Registrar o erro e seguir seria o fail-open que a politica
-# DIY-review existe para impedir.
+# NENHUM bot revisou (ausente, limitado ou alem do teto): nao espere e nao siga
+# sem revisao. So a revisao DIY EXECUTADA e REGISTRADA no PR (revisor, SHA, qual
+# bot faltou e por que, grau de independencia, achados) libera o push. Registrar
+# o erro e seguir seria o fail-open que a politica DIY-review existe para impedir.
+# Regra completa: pr-governance-unified Step 7.
 if [ "$REVIEW_OK" -eq 0 ]; then
   [ "${DIY_REVIEW_DONE:-0}" -eq 1 ] || {
-    echo "fail-closed: sem reviewer local e sem passagem DIY executada/divulgada" >&2
+    echo "fail-closed: nenhum bot revisou no teto e sem revisao DIY executada/registrada" >&2
     echo "  execute a revisao DIY e exporte DIY_REVIEW_DONE=1" >&2
     exit 1; }
 fi
@@ -123,7 +141,7 @@ gh pr create --base "$BASE_REF" \
 - ...
 
 ## Review
-- Local review: CodeRabbit/Qodo CLI (pre-push)
+- Independent review: {bot or DIY reviewer} @ {head SHA} ({why no bot}, {independence grade})
 EOF
 )"
 ```
@@ -211,8 +229,8 @@ commitado de outra sessao. So execute sob TODAS as guardas do procedimento canon
 
 | Tool | Binary | Purpose | Rate Limits |
 |------|--------|---------|-------------|
-| CodeRabbit CLI | `cr` / `coderabbit` | Local code review (primary) | ~1/25min free |
-| Qodo CLI | `qodo` | Local code review (fallback) | Server-side limits |
+| CodeRabbit CLI | `cr` / `coderabbit` | Local code review (advisory) | ~1/25min free |
+| Qodo CLI | `qodo` | Local code review (advisory, fallback) | Free plan limits |
 | GitHub CLI | `gh` | PR ops, review audit | None |
 | gog CLI | `gog` | Email search + archive | None |
 | Gmail MCP | MCP server | Email read (fallback) | @gmail.com only |
