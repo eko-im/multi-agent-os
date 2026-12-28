@@ -49,7 +49,7 @@ record — append ONE naming/creation decision:
   --alias "<a>"        a rejected runner-up / synonym (repeatable) — improves future dedup
   --location <loc>     where it lives, e.g. multi-agent-os (default: git-toplevel basename / PWD)
   --rationale "<text>" one-line why (<=240 chars)
-  --ref <ref>          provenance, e.g. github:ekson73/multi-agent-os/pull/248 · session:<sid>
+  --ref <ref>          provenance, e.g. github:eko-im/multi-agent-os/pull/248 · session:<sid>
   --session <sid>      (default: \$CLAUDE_CODE_SESSION_ID)
   --project <name>     (default: git-toplevel basename / PWD)
   --dry-run            print the event JSON, do NOT append
@@ -67,7 +67,7 @@ EXAMPLES
   # Anima, after deciding a name:
   $(basename "$0") record --kind name --slug praxis-audit --type skill \\
     --purpose "audit the session's own enacted methods for theater/gaps" \\
-    --alias session-method-audit --ref github:ekson73/multi-agent-os/pull/248
+    --alias session-method-audit --ref github:eko-im/multi-agent-os/pull/248
   # Forge, after creating:
   $(basename "$0") record --kind create --slug praxis-audit --type skill \\
     --purpose "self-referential session-method audit" --location multi-agent-os
