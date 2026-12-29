@@ -41,6 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/check_sources.py` (standard library, read-only by default) compares the official sources with the
   version and sha256 in `references/state.json`, and names the topics to check again.
 
+### Added — `bin/find-old-names.py`
+
+- Reports retired names left in a text file or folder, with file, line, old name and new name. The
+  list is a local CSV (`old_name,new_name`) that stays out of the repository. Standard library only.
+- Exit 0 means clean, 1 means old names found, 2 means the check failed or was incomplete.
+- `scripts/check-name-hygiene.py` is still the check for identifiers that must not enter this tree.
+
 ### Fixed — PII linter: `--exclude "**/..."` now also matches at the repository root
 
 - `skills/pii-masking/linter_pii.py`: a leading `**/` in an exclude pattern also means "zero folders",
