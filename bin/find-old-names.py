@@ -4,8 +4,9 @@
 The name list is a local CSV with the columns old_name,new_name. Keep it out of
 the repository when the names are private.
 
-In a folder only .md .txt .csv .json .yaml .yml files are read, and linked
-folders are listed as not checked. Not found: a name broken across two lines,
+In a folder only .md .txt .csv .json .yaml .yml files are read. Linked folders
+and broken links are listed as not checked. An old name counts wherever it
+stands, also inside its own new name. Not found: a name broken across two lines,
 written with escapes (JSON "\\u00e9"), or glued to other letters, as in text
 without spaces between words.
 
@@ -57,13 +58,31 @@ def list_files(folder, name_list):
         blocked += [(Path(base, name), "linked folder")
                     for name in folders if os.path.islink(os.path.join(base, name))]
         for path in (Path(base, name) for name in names):
-            if (path.suffix.lower() not in TEXT_SUFFIXES
+            if os.path.islink(path) and not os.path.exists(path):
+                blocked.append((path, "broken link"))  # could be a folder
+            elif (path.suffix.lower() not in TEXT_SUFFIXES
                     or os.path.realpath(path) == os.path.realpath(name_list)):
                 continue
-            # A path that cannot be examined is kept, so that reading it fails aloud.
-            if os.path.isfile(path) or not os.path.exists(path):
+            elif os.path.exists(path) and not os.path.isfile(path):
+                blocked.append((path, "not a regular file"))
+            else:  # also a path that cannot be examined: reading it fails aloud
                 files.append(path)
     return sorted(files), sorted(blocked)
+
+
+def fail(error):
+    """Report the error and return 2, also when the output itself is broken."""
+    try:
+        print(f"error: {error!r}", file=sys.stderr, flush=True)
+    except OSError:
+        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream:
+                stream.close()  # or Python retries a failed write at exit and returns 120
+        except OSError:
+            pass
+    return 2
 
 
 def main():
@@ -75,12 +94,17 @@ def main():
                         help="file or folder to skip (repeatable)")
     args = parser.parse_args()
     try:
+        if sys.stdout is None:
+            raise OSError("standard output is closed")
         names, blocked = load_names(args.names), []
         if args.target.is_dir():
             files, blocked = list_files(args.target, args.names)
         else:
             files = [args.target]
-        ignore = [os.path.realpath(p, strict=True) for p in args.ignore]
+        for path in args.ignore:
+            if not os.path.lexists(path):
+                raise FileNotFoundError(f"--ignore path does not exist: {path}")
+        ignore = [os.path.realpath(p) for p in args.ignore]
         skipped = [p for p in files if is_ignored(p, ignore)]
         for path in skipped:
             print(f"IGNORED: {path}")
@@ -116,8 +140,7 @@ def main():
             print("INCOMPLETE: some files or folders were not checked")
         sys.stdout.flush()  # a full disk or closed pipe must fail here, not at exit
     except (OSError, ValueError, KeyError, csv.Error) as error:
-        print(f"error: {error!r}", file=sys.stderr)
-        return 2
+        return fail(error)
     if unchecked:
         return 2
     return 1 if hits else 0

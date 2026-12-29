@@ -115,18 +115,42 @@ class FindOldNames(unittest.TestCase):
         code, out = self.run_script()
         self.assertEqual(code, 2, out)
         self.assertIn("files=1 hits=1 distinct_old_names=1 ignored=0 unchecked=2", out)
-        self.assertEqual(self.run_script(None, "--ignore", self.docs / "loop.md")[0], 2)
+        code, out = self.run_script(None, "--ignore", self.docs / "loop.md", "--ignore", self.docs / "gone.md")
+        self.assertEqual(code, 1, out)
+
+    def test_broken_link_without_a_text_suffix_does_not_pass_as_clean(self):
+        self.write("a.md", "clean\n")
+        (self.docs / "shared").symlink_to(self.root / "unmounted")
+        code, out = self.run_script()
+        self.assertEqual(code, 2, out)
+        self.assertIn("shared: broken link", out)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs mkfifo")
+    def test_special_file_is_listed_as_not_checked(self):
+        self.write("a.md", "clean\n")
+        os.mkfifo(self.docs / "pipe.md")
+        code, out = self.run_script()
+        self.assertEqual(code, 2, out)
+        self.assertIn("pipe.md: not a regular file", out)
+
+    def test_punctuation_and_accents_in_the_list_are_literal(self):
+        self.names.write_text("old_name,new_name\nMr. Bolt (old),Bolt\nCafe\u0301 Clerk,Clerk\n", encoding="utf-8")
+        self.write("a.md", "Mr. Bolt (old)\nCaf\u00e9 Clerk\nMrs Bolt old\n")
+        code, out = self.run_script()
+        self.assertEqual(code, 1, out)
+        self.assertIn("hits=2", out)
 
     @unittest.skipUnless(os.path.exists("/dev/full"), "needs /dev/full")
     def test_failed_output_is_not_a_result(self):
         self.write("a.md", "clean\n")
+        command = f'"{sys.executable}" "{SCRIPT}" "{self.docs}" --names "{self.names}"'
         for unbuffered in ("", "1"):
-            with self.subTest(unbuffered=unbuffered), open("/dev/full", "w") as full:
-                done = subprocess.run(
-                    [sys.executable, str(SCRIPT), str(self.docs), "--names", str(self.names)],
-                    stdout=full, stderr=subprocess.PIPE, text=True, check=False,
-                    env={**os.environ, "PYTHONUNBUFFERED": unbuffered})
-                self.assertNotIn(done.returncode, (0, 1), done.stderr)
+            for redirect in (">/dev/full", ">/dev/full 2>&1", ">&-", ">&- 2>&-"):
+                with self.subTest(unbuffered=unbuffered, redirect=redirect):
+                    done = subprocess.run(["sh", "-c", f"{command} {redirect}"], check=False,
+                                          stderr=subprocess.DEVNULL,
+                                          env={**os.environ, "PYTHONUNBUFFERED": unbuffered})
+                    self.assertEqual(done.returncode, 2)
 
     def test_every_text_suffix_in_any_case_and_byte_order_mark(self):
         self.names.write_text(NAMES, encoding="utf-8-sig")
