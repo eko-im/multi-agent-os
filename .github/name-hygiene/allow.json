@@ -65,13 +65,13 @@
     },
     {
       "id": "sentinel-pr-515",
-      "expires": "2026-12-31",
-      "tracking": "#515 (remove when it merges; expiry review in #639)",
+      "expires": "2027-01-31",
+      "tracking": "#515 (remove when it merges; renewed 2026-12-29 in #639)",
       "paths": [
         "skills/git-cycle-sentinel/*",
         "commands/git-cycle-sentinel.md"
       ],
-      "reason": "temporary: files owned by the open git-cycle-sentinel PR #515, which applies the same substitution map. Name detectors only. Remove after it merges.",
+      "reason": "temporary: files owned by the open git-cycle-sentinel PR #515, which applies the same substitution map. Name detectors only. Remove after it merges. Renewed once on 2026-12-29: #515 still open. If #515 is closed without merging, remove this rule and clean the files.",
       "detectors": [
         "d1",
         "d2",
@@ -87,12 +87,12 @@
     },
     {
       "id": "signed-wacli-fixture",
-      "expires": "2026-12-31",
+      "expires": "2027-01-31",
       "tracking": "#638",
       "paths": [
         "agents/fixtures/wacli-*-almanac/*"
       ],
-      "reason": "temporary: integrity-hashed fixture (manifest digests and embedded identity hashes); editing it breaks verification. Regenerate with synthetic accounts, then remove this rule.",
+      "reason": "temporary: integrity-hashed fixture (manifest digests and embedded identity hashes); editing it breaks verification. Regenerate with synthetic accounts, then remove this rule. Renewed once on 2026-12-29: #638 still open.",
       "detectors": [
         "d1",
         "d2",
@@ -108,7 +108,7 @@
     },
     {
       "id": "signed-wacli-fixture-refs",
-      "expires": "2026-12-31",
+      "expires": "2027-01-31",
       "tracking": "#638",
       "paths": [
         "*"
@@ -117,7 +117,7 @@
         "d2"
       ],
       "context": "wacli-{T}-almanac",
-      "reason": "temporary: path references to the signed fixture directory above. Removed together with signed-wacli-fixture."
+      "reason": "temporary: path references to the signed fixture directory above. Removed together with signed-wacli-fixture. Renewed once on 2026-12-29: #638 still open."
     },
     {
       "id": "pii-linter-fixtures",
