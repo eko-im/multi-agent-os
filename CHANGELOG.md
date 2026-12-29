@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skills/sync-to-git`: the review wait drops from 30 minutes to the same ceiling, followed by a
   recorded DIY review. The merge gate itself is unchanged: without a GitHub review it still blocks.
 
+### Fixed — `session-end.sh` printed invalid JSON when no entry failed
+
+- The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
+  failed entry, so its output was not valid JSON. It now prints one count. New test:
+  `tests/governance/test-session-end.sh` (#412).
+
 ### Added — `openbot-concierge` skill `0.1.0`
 
 - New skill `skills/openbot-concierge/`: front desk for OpenBot (openbot.run). It answers how-to, limits,

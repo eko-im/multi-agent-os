@@ -22,7 +22,8 @@ HEALTH_SCORE=100
 
 # Check if session log exists before counting errors
 if [ -f "$SESSION_LOG" ]; then
-ERROR_COUNT=$(grep -c '"success":false' "$SESSION_LOG" 2>/dev/null || echo 0)
+  # grep -c already prints 0 (and exits 1) when nothing matches, so never append another "0".
+  ERROR_COUNT=$(grep -c '"success":false' "$SESSION_LOG" 2>/dev/null) || ERROR_COUNT=${ERROR_COUNT:-0}
 else
   ERROR_COUNT=0
 fi
