@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `openbot-concierge` `0.1.1`
+
+- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
+  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
+  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
+- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
+  changelog entry that renamed it from "Roles".
+
 ### Added — every `bin/tests` file is listed and runs in CI
 
 - `bin/run-tests.sh` runs the tests listed in `bin/tests.manifest`, and the new `bin tests` workflow
@@ -15,14 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
   in CI start as `observe`: a failure is a warning. That list is fixed in the runner and only shrinks.
 - `tests/validate-plugin.sh` still makes its own calls to the five tests.
-
-### Fixed — `openbot-concierge` `0.1.1`
-
-- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
-  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
-  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
-- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
-  changelog entry that renamed it from "Roles".
 
 ### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
 
