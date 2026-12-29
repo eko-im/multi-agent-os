@@ -270,6 +270,85 @@ def test_globs_skip_dot_git_dir(tmp_path):
     assert "111.***.***-35" not in result.stdout
 
 
+# ── Paths flag: hidden folders and patterns that leave the root ────────────
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [".github/*.yml", "./.github/*.yml", "././/.github/*.yml", "./**/*.yml", "**/*.yml"],
+)
+def test_paths_reads_hidden_folder(tmp_path, pattern):
+    hidden = tmp_path / ".github"
+    hidden.mkdir()
+    (hidden / "a.yml").write_text(f"cpf: {VALID_CPF_FORMATTED}\n", encoding="utf-8")
+    result = _run_cli(["--paths", pattern, "--fail-on-match"], cwd=tmp_path)
+    assert result.returncode == 1
+    assert "111.***.***-35" in result.stdout
+    assert "warning" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "../outside/*.yml",
+        "./../outside/*.yml",
+        "sub/../../outside/*.yml",
+        "sub/..",
+        "{outside}/*.yml",
+        "/*.yml",
+    ],
+)
+def test_paths_outside_root_is_refused(tmp_path, pattern):
+    root = tmp_path / "repo"
+    outside = tmp_path / "outside"
+    (root / "sub").mkdir(parents=True)
+    outside.mkdir()
+    for leaky in (root / "in.md", outside / "out.yml"):
+        leaky.write_text(f"cpf: {VALID_CPF_FORMATTED}\n", encoding="utf-8")
+
+    # A valid pattern first: nothing is reported when another one is refused.
+    result = _run_cli(
+        ["--paths", "*.md", "--paths", pattern.format(outside=outside)], cwd=root
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "linter_pii: --paths pattern must" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("pattern", ["", ".", "./", "./."])
+def test_paths_empty_pattern_is_refused(tmp_path, pattern):
+    result = _run_cli(["--paths", pattern], cwd=tmp_path)
+    assert result.returncode == 2
+    assert "linter_pii: --paths pattern must" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_paths_two_dots_inside_a_name_are_allowed(tmp_path):
+    (tmp_path / "a..b.md").write_text(f"{VALID_CPF_FORMATTED}\n", encoding="utf-8")
+    result = _run_cli(["--paths", "a..b.md", "--fail-on-match"], cwd=tmp_path)
+    assert result.returncode == 1
+
+
+def test_paths_without_files_warns_and_keeps_exit_0(tmp_path):
+    (tmp_path / "a.md").write_text("clean\n", encoding="utf-8")
+    result = _run_cli(
+        [
+            "--paths", "*.md",
+            "--paths", "./a.*",  # same file again: not a typo, no warning
+            "--paths", "*.mdd",
+            "--paths", ".git/*",
+            "--fail-on-match",
+        ],
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == (
+        "linter_pii: warning: no file to scan for --paths '*.mdd', '.git/*'\n"
+    )
+
+
 # ── Exclude flag ───────────────────────────────────────────────────────────
 
 
