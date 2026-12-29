@@ -38,7 +38,8 @@ def load_names(path):
         raise ValueError("name list is empty or has blank cells")
     return [(old, new, re.compile(
         # Underscores around a name are markup; glued to a word they are not.
-        r"(?<!\w)_*" + r"\s+".join(map(re.escape, old.split())) + r"_*(?!\w)",
+        # In JSON and YAML strings a name may follow an escape such as \n.
+        r"(?:(?<!\w)|(?<=\\[nrt]))_*" + r"\s+".join(map(re.escape, old.split())) + r"_*(?!\w)",
         re.IGNORECASE)) for old, new in rows]
 
 

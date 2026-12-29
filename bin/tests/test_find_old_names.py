@@ -34,7 +34,7 @@ class FindOldNames(unittest.TestCase):
         done = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), str(target or self.docs),
              "--names", str(self.names), *map(str, extra)],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, timeout=60)
         self.assertNotIn("Traceback", done.stderr)
         return done.returncode, done.stdout + done.stderr
 
@@ -136,6 +136,14 @@ class FindOldNames(unittest.TestCase):
     def test_punctuation_and_accents_in_the_list_are_literal(self):
         self.names.write_text("old_name,new_name\nMr. Bolt (old),Bolt\nCafe\u0301 Clerk,Clerk\n", encoding="utf-8")
         self.write("a.md", "Mr. Bolt (old)\nCaf\u00e9 Clerk\nMrs Bolt old\n")
+        code, out = self.run_script()
+        self.assertEqual(code, 1, out)
+        self.assertIn("a.md:1: Mr. Bolt (old) -> Bolt", out)
+        self.assertIn("a.md:2: ", out)
+        self.assertNotIn("a.md:3: ", out)
+
+    def test_name_after_a_string_escape(self):
+        self.write("a.json", '{"t": "Hello\\nRusty Robot\\tPaper Pilot"}\n')
         code, out = self.run_script()
         self.assertEqual(code, 1, out)
         self.assertIn("hits=2", out)
