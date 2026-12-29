@@ -4,7 +4,8 @@
 Read-only unless --write is given. Standard library only. It downloads text and hashes it;
 it never runs or interprets what it downloads.
 
-Exit: 0 nothing changed · 10 something changed · 1 a source could not be read or bad input.
+Exit: 0 nothing changed · 10 something changed · 1 a source could not be read, state.json is
+invalid, or the review id does not match · 2 wrong arguments.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import argparse
 import concurrent.futures
 import datetime
 import hashlib
+import http.client
 import json
 import pathlib
 import re
@@ -46,10 +48,16 @@ def fetch(url: str) -> bytes:
     if not url.startswith(ALLOWED):
         raise ValueError(f"not an official OpenBot source: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": "openbot-concierge-check"})
-    with OPENER.open(request, timeout=TIMEOUT) as response:
-        data = response.read(MAX_BYTES + 1)
+    try:
+        with OPENER.open(request, timeout=TIMEOUT) as response:
+            expected = response.length  # None when the server does not announce a size
+            data = response.read(MAX_BYTES + 1)
+    except http.client.HTTPException as error:
+        raise ValueError(f"broken HTTP answer ({type(error).__name__}): {error}") from error
     if len(data) > MAX_BYTES:
         raise ValueError("larger than the size limit")
+    if expected is not None and len(data) < expected:
+        raise ValueError(f"incomplete download: {len(data)} of {expected} bytes")
     if not data:
         raise ValueError("empty answer")
     return data

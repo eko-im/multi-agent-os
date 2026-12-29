@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `openbot-concierge` `0.1.1`
+
+- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
+  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
+  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
+- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
+  changelog entry that renamed it from "Roles".
+
 ### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
 
 - Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
@@ -16,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skills/quiesce`: agentic convergence follows the same gate instead of "all bots GREEN".
 - `skills/sync-to-git`: the review wait drops from 30 minutes to the same ceiling, followed by a
   recorded DIY review. The merge gate itself is unchanged: without a GitHub review it still blocks.
+
+### Fixed — `session-end.sh` printed invalid JSON when no entry failed
+
+- The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
+  failed entry, so its output was not valid JSON. It now prints one count. New test:
+  `tests/governance/test-session-end.sh` (#412).
 
 ### Added — `openbot-concierge` skill `0.1.0`
 
