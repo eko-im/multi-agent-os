@@ -31,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed entry, so its output was not valid JSON. It now prints one count. New test:
   `tests/governance/test-session-end.sh` (#412).
 
+### Fixed — a count of zero was read as two lines in three places
+
+- `agentic-decide`: with an empty staging file, the first decision was saved without an `id`. It now
+  gets `DEC-1`.
+- `bin/dogfood-tally`: an empty ledger no longer prints an error on stderr.
+- `skills/sync-to-git`: the status lines print one number each in a clean repository. New test:
+  `tests/governance/test-zero-counts.sh` (#702).
+
 ### Added — `openbot-concierge` skill `0.1.0`
 
 - New skill `skills/openbot-concierge/`: front desk for OpenBot (openbot.run). It answers how-to, limits,
