@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `openbot-concierge` `0.1.1`
+
+- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
+  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
+  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
+- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
+  changelog entry that renamed it from "Roles".
+
 ### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
 
 - Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
@@ -17,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skills/sync-to-git`: the review wait drops from 30 minutes to the same ceiling, followed by a
   recorded DIY review. The merge gate itself is unchanged: without a GitHub review it still blocks.
 
+### Fixed — `session-end.sh` printed invalid JSON when no entry failed
+
+- The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
+  failed entry, so its output was not valid JSON. It now prints one count. New test:
+  `tests/governance/test-session-end.sh` (#412).
+
 ### Added — `openbot-concierge` skill `0.1.0`
 
 - New skill `skills/openbot-concierge/`: front desk for OpenBot (openbot.run). It answers how-to, limits,
@@ -26,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   questions plus 4 boundary checks.
 - `scripts/check_sources.py` (standard library, read-only by default) compares the official sources with the
   version and sha256 in `references/state.json`, and names the topics to check again.
+
+### Fixed — PII linter: `--exclude "**/..."` now also matches at the repository root
+
+- `skills/pii-masking/linter_pii.py`: a leading `**/` in an exclude pattern also means "zero folders",
+  so `**/tests/**` skips `tests/` at the root and `**/README.md` skips the root `README.md`. An
+  existing `**/` exclude can therefore skip more files than before (#384).
 
 ## [1.25.0] - 2026-12-24
 

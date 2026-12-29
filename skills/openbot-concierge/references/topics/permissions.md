@@ -10,7 +10,7 @@
 - Workspace only limits **file changes** to the workspace, the shared folder, temporary folders and folders that the user allowed. It does not block all reads, and it does not block the network (`guides/openbot-101`).
 - Computer Use has its own switch. Computer Use and the OpenBot browser are not limited to the workspace (`guides/openbot-101`).
 - An agent can only restrict access. Only the user widens it, or moves an agent between Ask first and Full access (`docs/architecture/agents.md`).
-- **People:** Server settings → Permissions gives each role No access, Can view, Can chat or Can manage for each agent. Only the owner or an admin sets it. Owners and admins always have Can manage, and a new agent is open to every member until an admin closes it (`docs/architecture/servers.md`, `agent-access-v1`).
+- **People:** Server settings → Permissions gives each role No access, Can view, Can chat or Can manage for each agent. Only the owner or an admin sets it. Owners and admins always have Can manage, and a new agent is open to every member until an admin closes it (`docs/architecture/servers.md`, `agent-access-v1`). That file still calls the page "Roles"; it was renamed to Permissions in 0.66.0 (`CHANGELOG.md`).
 
 ## Traps
 - OpenBot is not a sandbox. `SECURITY.md` says that full local access is documented behavior. For real isolation, use a separate OS account or a separate computer (`docs/openbot-mcp.md`).

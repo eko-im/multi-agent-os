@@ -352,6 +352,13 @@ def scan_file(path: pathlib.Path) -> list[Finding]:
 # ── Glob expansion ─────────────────────────────────────────────────────────
 
 
+def _is_excluded(rel_path: str, pattern: str) -> bool:
+    """fnmatch, but a leading `**/` also means "zero folders" (repo root)."""
+    if fnmatch.fnmatch(rel_path, pattern):
+        return True
+    return pattern.startswith("**/") and _is_excluded(rel_path, pattern[3:])
+
+
 def _expand_globs(
     globs: Iterable[str],
     root: pathlib.Path,
@@ -383,7 +390,7 @@ def _expand_globs(
             if any(seg in rel.parts for seg in skip_segments):
                 continue
             rel_path = rel.as_posix()
-            if any(fnmatch.fnmatch(rel_path, exc) for exc in exclude_patterns):
+            if any(_is_excluded(rel_path, exc) for exc in exclude_patterns):
                 continue
             resolved = match.resolve()
             if resolved in seen:
