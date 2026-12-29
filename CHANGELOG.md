@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — every `bin/tests` file is listed and runs in CI
+
+- `bin/run-tests.sh` runs the tests listed in `bin/tests.manifest`, and the new `bin tests` workflow
+  calls it. A file in `bin/tests` that is not listed fails the job, so a new test cannot stay out of
+  CI unnoticed.
+- The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
+  in CI start as `observe`: a failure is a warning. That list is fixed in the runner and only shrinks.
+- `tests/validate-plugin.sh` still makes its own calls to the five tests.
+
 ### Fixed — `openbot-concierge` `0.1.1`
 
 - `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
