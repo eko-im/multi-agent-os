@@ -3,6 +3,7 @@
 
 Run: python3 bin/tests/test_find_old_names.py
 """
+import os
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,31 @@ class FindOldNames(unittest.TestCase):
         self.assertIn("Paper Pilot -> Cloud Pilot", out)
         self.assertIn("INCOMPLETE", out)
 
+    def test_utf16_without_mark_does_not_pass_as_clean(self):
+        self.write("a.md", "Rusty Robot\n".encode("utf-16-le"))
+        code, out = self.run_script()
+        self.assertEqual(code, 2, out)
+        self.assertIn("NOT CHECKED", out)
+
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root POSIX user")
+    def test_unreadable_folder_does_not_pass_as_clean(self):
+        self.write("a.md", "clean\n")
+        closed = self.write("closed/b.md", "Rusty Robot\n").parent
+        self.addCleanup(closed.chmod, 0o700)
+        for mode in (0o000, 0o400):  # cannot list; can list but not open
+            with self.subTest(mode=oct(mode)):
+                closed.chmod(mode)
+                code, out = self.run_script()
+                self.assertEqual(code, 2, out)
+                self.assertIn("files=1 hits=0 distinct_old_names=0 ignored=0 unchecked=1", out)
+        closed.chmod(0)
+        self.assertEqual(self.run_script(None, "--ignore", closed)[0], 0)
+
+    def test_name_list_inside_the_folder_is_not_reported(self):
+        self.names = self.write("names.csv", NAMES)
+        self.write("a.md", "clean\n")
+        self.assertEqual(self.run_script()[0], 0)
+
     def test_ignore_file_and_folder(self):
         self.write("current.md", "Rusty Robot\n")
         self.write("old/log.md", "Paper Pilot\n")
@@ -95,7 +121,8 @@ class FindOldNames(unittest.TestCase):
 
     def test_bad_name_lists_are_errors(self):
         self.write("a.md", "clean\n")
-        for content in ("", "old_name,new_name\n", "old_name,new_name\nRusty Robot,\n", "old,new\na,b\n"):
+        for content in ("", "old_name,new_name\n", "old_name,new_name\nRusty Robot,\n",
+                        "old_name,new_name\nRusty Robot\n", "old,new\na,b\n"):
             with self.subTest(content=content):
                 self.names.write_text(content, encoding="utf-8")
                 self.assertEqual(self.run_script()[0], 2)
