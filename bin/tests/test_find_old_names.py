@@ -97,6 +97,46 @@ class FindOldNames(unittest.TestCase):
         closed.chmod(0)
         self.assertEqual(self.run_script(None, "--ignore", closed)[0], 0)
 
+    def test_linked_folder_is_listed_as_not_checked(self):
+        self.write("a.md", "clean\n")
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "b.md").write_text("Rusty Robot\n", encoding="utf-8")
+        (self.docs / "link").symlink_to(outside, target_is_directory=True)
+        code, out = self.run_script()
+        self.assertEqual(code, 2, out)
+        self.assertIn("link: linked folder", out)
+        self.assertEqual(self.run_script(None, "--ignore", self.docs / "link")[0], 0)
+
+    def test_link_loop_and_broken_link_are_listed_as_not_checked(self):
+        self.write("a.md", "Rusty Robot\n")
+        (self.docs / "loop.md").symlink_to("loop.md")
+        (self.docs / "gone.md").symlink_to("nowhere.md")
+        code, out = self.run_script()
+        self.assertEqual(code, 2, out)
+        self.assertIn("files=1 hits=1 distinct_old_names=1 ignored=0 unchecked=2", out)
+        self.assertEqual(self.run_script(None, "--ignore", self.docs / "loop.md")[0], 2)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "needs /dev/full")
+    def test_failed_output_is_not_a_result(self):
+        self.write("a.md", "clean\n")
+        for unbuffered in ("", "1"):
+            with self.subTest(unbuffered=unbuffered), open("/dev/full", "w") as full:
+                done = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(self.docs), "--names", str(self.names)],
+                    stdout=full, stderr=subprocess.PIPE, text=True, check=False,
+                    env={**os.environ, "PYTHONUNBUFFERED": unbuffered})
+                self.assertNotIn(done.returncode, (0, 1), done.stderr)
+
+    def test_every_text_suffix_in_any_case_and_byte_order_mark(self):
+        self.names.write_text(NAMES, encoding="utf-8-sig")
+        for suffix in ("md", "txt", "csv", "json", "yaml", "yml", "MD"):
+            self.write(f"{suffix}/file.{suffix}", b"\xef\xbb\xbfRusty Robot\n")
+        self.write("file.py", "Rusty Robot\n")
+        code, out = self.run_script()
+        self.assertEqual(code, 1, out)
+        self.assertIn("files=7 hits=7", out)
+
     def test_name_list_inside_the_folder_is_not_reported(self):
         self.names = self.write("names.csv", NAMES)
         self.write("a.md", "clean\n")
@@ -122,7 +162,9 @@ class FindOldNames(unittest.TestCase):
     def test_bad_name_lists_are_errors(self):
         self.write("a.md", "clean\n")
         for content in ("", "old_name,new_name\n", "old_name,new_name\nRusty Robot,\n",
-                        "old_name,new_name\nRusty Robot\n", "old,new\na,b\n"):
+                        "old_name,new_name\nRusty Robot\n", "old,new\na,b\n",
+                        "old_name,new_name\nRobot, Rusty,Shiny Robot\n",
+                        'old_name,new_name\nRusty Robot,"Shiny Robot\nPaper Pilot,Cloud Pilot\n'):
             with self.subTest(content=content):
                 self.names.write_text(content, encoding="utf-8")
                 self.assertEqual(self.run_script()[0], 2)

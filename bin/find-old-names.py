@@ -4,8 +4,10 @@
 The name list is a local CSV with the columns old_name,new_name. Keep it out of
 the repository when the names are private.
 
-In a folder only .md .txt .csv .json .yaml .yml files are read. A name broken
-across two lines is not found.
+In a folder only .md .txt .csv .json .yaml .yml files are read, and linked
+folders are listed as not checked. Not found: a name broken across two lines,
+written with escapes (JSON "\\u00e9"), or glued to other letters, as in text
+without spaces between words.
 
 Exit codes: 0 = clean, 1 = old names found, 2 = check failed or incomplete.
 """
@@ -26,9 +28,11 @@ def normalize(text):
 
 def load_names(path):
     with open(path, encoding="utf-8-sig", newline="") as handle:
-        # A short row leaves None in the missing column.
-        rows = [(normalize((r["old_name"] or "").strip()), (r["new_name"] or "").strip())
-                for r in csv.DictReader(handle)]
+        rows = []
+        for row in csv.DictReader(handle, strict=True):
+            if None in row or None in row.values():
+                raise ValueError(f"name list has a row with the wrong number of columns: {row}")
+            rows.append((normalize(row["old_name"].strip()), row["new_name"].strip()))
     if not rows or not all(old and new for old, new in rows):
         raise ValueError("name list is empty or has blank cells")
     return [(old, new, re.compile(
@@ -37,13 +41,29 @@ def load_names(path):
         re.IGNORECASE)) for old, new in rows]
 
 
-def list_files(folder, skip, errors):
-    """Text files under folder; folders that cannot be read go to errors."""
-    return sorted(path for base, _, names in os.walk(folder, onerror=errors.append)
-                  for path in (Path(base, name) for name in names)
-                  if path.suffix.lower() in TEXT_SUFFIXES
-                  # A path that cannot be examined is kept, so that reading it fails aloud.
-                  and (path.is_file() or not path.exists()) and path.resolve() != skip)
+def is_ignored(path, ignore):
+    # realpath, unlike Path.resolve, does not raise on a link loop.
+    return any(Path(os.path.realpath(path)).is_relative_to(i) for i in ignore)
+
+
+def list_files(folder, name_list):
+    """Return the text files under folder and the (path, reason) pairs that cannot be read."""
+    files, blocked = [], []
+
+    def failed(error):
+        blocked.append((Path(error.filename), error.strerror))
+
+    for base, folders, names in os.walk(folder, onerror=failed):
+        blocked += [(Path(base, name), "linked folder")
+                    for name in folders if os.path.islink(os.path.join(base, name))]
+        for path in (Path(base, name) for name in names):
+            if (path.suffix.lower() not in TEXT_SUFFIXES
+                    or os.path.realpath(path) == os.path.realpath(name_list)):
+                continue
+            # A path that cannot be examined is kept, so that reading it fails aloud.
+            if os.path.isfile(path) or not os.path.exists(path):
+                files.append(path)
+    return sorted(files), sorted(blocked)
 
 
 def main():
@@ -55,25 +75,22 @@ def main():
                         help="file or folder to skip (repeatable)")
     args = parser.parse_args()
     try:
-        names, folder_errors = load_names(args.names), []
+        names, blocked = load_names(args.names), []
         if args.target.is_dir():
-            files = list_files(args.target, args.names.resolve(), folder_errors)
+            files, blocked = list_files(args.target, args.names)
         else:
             files = [args.target]
-        ignore = [p.resolve(strict=True) for p in args.ignore]
-        skipped = [p for p in files
-                   if any(p.resolve().is_relative_to(i) for i in ignore)]
+        ignore = [os.path.realpath(p, strict=True) for p in args.ignore]
+        skipped = [p for p in files if is_ignored(p, ignore)]
         for path in skipped:
             print(f"IGNORED: {path}")
         files = [p for p in files if p not in skipped]
-        hits, found, unchecked = 0, set(), 0
-        for error in folder_errors:
-            if any(Path(error.filename).resolve().is_relative_to(i) for i in ignore):
-                continue
-            print(f"NOT CHECKED: {error.filename}: {error.strerror}")
-            unchecked += 1
-        if not files and not unchecked:
+        blocked = [(p, reason) for p, reason in blocked if not is_ignored(p, ignore)]
+        for path, reason in blocked:
+            print(f"NOT CHECKED: {path}: {reason}")
+        if not files and not blocked:
             raise ValueError("no text files to check")
+        hits, found, unchecked = 0, set(), len(blocked)
         checked = 0
         for path in files:
             try:
@@ -92,14 +109,16 @@ def main():
                         print(f"{path}:{number}: {old} -> {new}")
                         hits += 1
                         found.add(old)
+        print(f"files={checked} hits={hits} "
+              f"distinct_old_names={len(found)} ignored={len(skipped)} "
+              f"unchecked={unchecked}")
+        if unchecked:
+            print("INCOMPLETE: some files or folders were not checked")
+        sys.stdout.flush()  # a full disk or closed pipe must fail here, not at exit
     except (OSError, ValueError, KeyError, csv.Error) as error:
         print(f"error: {error!r}", file=sys.stderr)
         return 2
-    print(f"files={checked} hits={hits} "
-          f"distinct_old_names={len(found)} ignored={len(skipped)} "
-          f"unchecked={unchecked}")
     if unchecked:
-        print("INCOMPLETE: some files or folders were not checked")
         return 2
     return 1 if hits else 0
 
