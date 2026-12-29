@@ -25,6 +25,9 @@ fixture() {
 }
 add()  { mkdir -p "$(dirname "$T/tests/$1")"; printf '%s\n' "$2" > "$T/tests/$1"; }
 line() { printf '%s\n' "$1" >> "$T/manifest"; }
+# The names that the runner lets the manifest mark as `observe`.
+OBSERVED="$(bash -c "$(awk '/^OBSERVE_ALLOWED=\(/ {f=1} f {print} f && /\)/ {exit}' "$RUNNER")"'
+  [ "${#OBSERVE_ALLOWED[@]}" -eq 0 ] || printf "%s\n" "${OBSERVE_ALLOWED[@]}"' | sort)"
 # run: sets OUT and RC.
 run() { OUT="$(TESTS_DIR="$T/tests" TESTS_MANIFEST="$T/manifest" bash "$RUNNER" "$@" 2>&1)"; RC=$?; }
 
@@ -81,7 +84,7 @@ eq  "new test cannot be observed" 1 "$RC"
 has "observe refusal is explained" "new test must be 'run', not 'observe': new.test.sh" "$OUT"
 
 for name in brand-new.test.sh locus.test.sh sub/brand-new.test.sh sub/deeper/test_brand_new.py \
-  test-new.sh new_test.py new.test.py; do
+  test-new.sh NEW_TEST.sh new_test.py new.test.py; do
   fixture; add "$name" 'exit 1'; line "helper 0 $name"; run
   eq  "test cannot be a helper: $name" 1 "$RC"
   has "helper refusal is explained: $name" "test file cannot be 'helper': $name" "$OUT"
@@ -98,9 +101,13 @@ has "failure shows the exit code" "::error::bad.test.sh failed (exit 3)" "$OUT"
 has "later tests still run" "pass: z.test.sh" "$OUT"
 has "summary counts" "Ran 3: 2 passed, 1 blocking failures, 0 observed failures." "$OUT"
 
-fixture; add locus.test.sh 'exit 1'; line 'observe 2 locus.test.sh'; run
-eq  "failed observed test does not block" 0 "$RC"
-has "observed failure is a warning" "::warning::locus.test.sh failed (exit 1), not blocking yet" "$OUT"
+# Any observed name works here, so promoting a test does not break this case.
+name="$(grep -m1 '\.sh$' <<<"$OBSERVED")"
+if [ -n "$name" ]; then
+  fixture; add "$name" 'exit 1'; line "observe 2 $name"; run
+  eq  "failed observed test does not block" 0 "$RC"
+  has "observed failure is a warning" "::warning::$name failed (exit 1), not blocking yet" "$OUT"
+fi
 
 fixture; add slow.test.sh 'sleep 20'; line 'run 0 slow.test.sh'
 export TEST_TIMEOUT=1; run; unset TEST_TIMEOUT
@@ -136,9 +143,8 @@ echo "this repository"
 OUT="$(cd "$HERE/../.." && env -u TESTS_DIR -u TESTS_MANIFEST timeout 10 bash bin/run-tests.sh --check 2>&1)"; RC=$?
 eq  "bin/tests.manifest matches bin/tests" 0 "$RC"
 [ "$RC" -eq 0 ] || printf '%s\n' "$OUT"
-allowed="$(sed -n '/^OBSERVE_ALLOWED=(/,/^)/p' "$RUNNER" | sed '1d;$d' | tr -s ' ' '\n' | sed '/^$/d' | sort)"
-observed="$(awk '$1 == "observe" { print $3 }' "$HERE/../tests.manifest" | sort)"
-eq  "OBSERVE_ALLOWED matches the observe lines" "$observed" "$allowed"
+listed="$(awk '$1 == "observe" { print $3 }' "$HERE/../tests.manifest" | sort)"
+eq  "OBSERVE_ALLOWED matches the observe lines" "$listed" "$OBSERVED"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
