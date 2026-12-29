@@ -13,6 +13,6 @@
 - Agents from Grok Bot and Hermes can be imported. The Grok Bot import does not copy chat history (`README.md`, `guides/import-hermes-agents`).
 
 ## Traps
-- A transfer file is still private: it can hold instructions, memories, chats and workspace files, and OpenBot cannot know that someone pasted a secret there. Check the content and keep the file safe.
+- A transfer file is still private: it can hold instructions, memories, chats, workspace files and the shared folder, and OpenBot cannot know that someone pasted a secret there. Check the content and keep the file safe.
 - Deleting an agent also removes its workspace and the attachments it owns (`README.md`). Move what matters first.
 - A published agent shows its instructions, skills, routines and the creator's account name to anyone with the link. Check for secrets and private details first.

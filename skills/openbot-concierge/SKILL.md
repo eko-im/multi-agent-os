@@ -1,6 +1,6 @@
 ---
 name: openbot-concierge
-version: "0.1.0"
+version: "0.1.1"
 description: >-
   Front desk for OpenBot (openbot.run), the desktop and server app that runs AI agents as a team. Use for
   how-to, "can it do X?", limits, errors and release news on agents, providers, permissions, Vault, apps
@@ -164,4 +164,6 @@ Then follow the refresh procedure in [`references/sources.md`](./references/sour
 
 ## Changelog
 
+- 2026-12-29 — v0.1.1 — `check_sources.py` reports a cut download or a broken HTTP answer as an error (exit 1). Two
+  topic lines completed: the shared folder in a transfer file, and the source of the Permissions page name.
 - 2026-12-28 — v0.1.0 — First version. Checked on OpenBot 0.96.9.
