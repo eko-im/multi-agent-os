@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/check_sources.py` (standard library, read-only by default) compares the official sources with the
   version and sha256 in `references/state.json`, and names the topics to check again.
 
+### Fixed — PII linter: `--exclude "**/..."` now also matches at the repository root
+
+- `skills/pii-masking/linter_pii.py`: a leading `**/` in an exclude pattern also means "zero folders",
+  so `**/tests/**` skips `tests/` at the root and `**/README.md` skips the root `README.md`. An
+  existing `**/` exclude can therefore skip more files than before (#384).
+
 ## [1.25.0] - 2026-12-24
 
 ### Added — `agentic-mind-seed` skill `0.1.0`

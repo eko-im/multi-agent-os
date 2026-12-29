@@ -300,6 +300,45 @@ def test_exclude_glob_pattern_matches_nested_dirs(tmp_path):
     assert result.returncode == 0
 
 
+def test_exclude_leading_globstar_matches_root_level_dir(tmp_path):
+    """Regression for #384: `**/tests/**` also covers `tests/` at the root."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "fixture.md").write_text(
+        f"Test CPF: {VALID_CPF_FORMATTED}\n", encoding="utf-8"
+    )
+    args = ["--paths", "**/*.md", "--fail-on-match"]
+    assert _run_cli(args, cwd=tmp_path).returncode == 1  # control: the file is scanned
+    result = _run_cli([*args, "--exclude", "**/tests/**"], cwd=tmp_path)
+    assert result.returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "pattern", "excluded"),
+    [
+        ("tests/a.py", "**/tests/**", True),
+        ("tests/unit/a.py", "**/tests/**", True),
+        ("pkg/tests/a.py", "**/tests/**", True),
+        ("README.md", "**/README.md", True),
+        ("a.py", "**/**/*.py", True),
+        ("a.py", "*.py", True),
+        # A leading `**/` must not turn into a partial name match.
+        ("mytests/a.py", "**/tests/**", False),
+        ("pkg/mytests/a.py", "**/tests/**", False),
+        ("tests.py", "**/tests/**", False),
+        ("a.py", "**/tests/**", False),
+        # Known limit: only a leading `**/` can mean "zero folders".
+        ("src/tests/a.py", "src/**/tests/**", False),
+    ],
+)
+def test_exclude_pattern_semantics(tmp_path, rel_path, pattern, excluded):
+    target = tmp_path / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("x\n", encoding="utf-8")
+    assert list(linter_pii._expand_globs(["**/*"], tmp_path)) == [target]
+    kept = list(linter_pii._expand_globs(["**/*"], tmp_path, [pattern]))
+    assert kept == ([] if excluded else [target])
+
+
 def test_multiple_excludes_compose(tmp_path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "guide.md").write_text(f"Doc: {VALID_CPF_FORMATTED}\n", encoding="utf-8")
