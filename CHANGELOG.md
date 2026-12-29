@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls it. A file in `bin/tests` that is not listed fails the job, so a new test cannot stay out of
   CI unnoticed.
 - The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
-  in CI start as `observe`: a failure is a warning. That list is fixed in the runner and only shrinks.
+  in CI start as `observe`: a failure is a warning. The runner names them, so no other test can be
+  `observe`.
 - `tests/validate-plugin.sh` still makes its own calls to the five tests.
 
 ### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`

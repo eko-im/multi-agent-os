@@ -16,7 +16,8 @@ set -uo pipefail
 DIR=${TESTS_DIR:-bin/tests}
 MANIFEST=${TESTS_MANIFEST:-bin/tests.manifest}
 
-# Tests that existed before this runner and were not in CI. This list shrinks, it never grows.
+# Tests that existed before this runner and were not in CI. Only remove names, never add one.
+# run-tests.test.sh checks that this list and the `observe` lines of the manifest are the same.
 OBSERVE_ALLOWED=(
   artifact-registry.test.sh atomize-and-route.test.sh check-layer-purity.test.sh
   cmux-concierge.test.sh harness-mcp-sync.test.sh locus.test.sh scorecard-next-model.test.sh
@@ -44,13 +45,14 @@ while read -r state batch name extra <&3 || [ -n "${state:-}" ]; do
   if [ "$state" = observe ] && [[ " ${OBSERVE_ALLOWED[*]} " != *" $name "* ]]; then
     fail "new test must be 'run', not 'observe': $name"
   fi
-  # A file with a test name always runs: marking it 'helper' would drop it silently.
+  # A file with "test" in its name always runs: marking it 'helper' would drop it silently.
   if [ "$state" = helper ]; then
     case "${name##*/}" in
-      *.test.sh|test_*.py) fail "test file cannot be 'helper': $name" ;;
+      *[Tt][Ee][Ss][Tt]*) fail "test file cannot be 'helper': $name" ;;
     esac
   fi
   # Python tests run as scripts. One that only defines tests would exit 0 without running them.
+  # This looks for a __main__ block or a top-level exit; it cannot tell what the block does.
   if [ "$state" != helper ] && [[ "$name" = *.py ]] && [ -f "$DIR/$name" ] \
      && ! grep -Eq "^(if __name__ == ['\"]__main__['\"]|sys\.exit\(|raise SystemExit)" "$DIR/$name"; then
     fail "Python test does not run itself (no __main__ block): $name"
@@ -73,10 +75,10 @@ blocking=0 observed=0 passed=0
 for name in "${order[@]}"; do
   echo "::group::$name (${state_of[$name]})"
   case "$name" in
-    *.sh) timeout "${TEST_TIMEOUT:-300}" bash "$DIR/$name" </dev/null ;;
+    *.sh) timeout -k 10 "${TEST_TIMEOUT:-300}" bash "$DIR/$name" </dev/null ;;
     # Not pytest: some of these files count failures themselves and report them only through
     # their own exit code, so pytest shows green on a failed check.
-    *.py) PYTHONDONTWRITEBYTECODE=1 timeout "${TEST_TIMEOUT:-300}" python3 "$DIR/$name" </dev/null ;;
+    *.py) PYTHONDONTWRITEBYTECODE=1 timeout -k 10 "${TEST_TIMEOUT:-300}" python3 "$DIR/$name" </dev/null ;;
     *) echo "no runner for this file type"; false ;;
   esac
   rc=$?

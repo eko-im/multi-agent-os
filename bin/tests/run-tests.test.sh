@@ -80,7 +80,8 @@ fixture; add new.test.sh 'exit 1'; line 'observe 1 new.test.sh'; run
 eq  "new test cannot be observed" 1 "$RC"
 has "observe refusal is explained" "new test must be 'run', not 'observe': new.test.sh" "$OUT"
 
-for name in brand-new.test.sh locus.test.sh sub/brand-new.test.sh sub/deeper/test_brand_new.py; do
+for name in brand-new.test.sh locus.test.sh sub/brand-new.test.sh sub/deeper/test_brand_new.py \
+  test-new.sh new_test.py new.test.py; do
   fixture; add "$name" 'exit 1'; line "helper 0 $name"; run
   eq  "test cannot be a helper: $name" 1 "$RC"
   has "helper refusal is explained: $name" "test file cannot be 'helper': $name" "$OUT"
@@ -106,6 +107,15 @@ export TEST_TIMEOUT=1; run; unset TEST_TIMEOUT
 eq  "a hung test blocks" 1 "$RC"
 has "timeout is reported" "::error::slow.test.sh failed (exit 124)" "$OUT"
 
+fixture; add slow.py $'import sys, time\ntime.sleep(20)\nsys.exit(0)'; line 'run 0 slow.py'
+export TEST_TIMEOUT=1; run; unset TEST_TIMEOUT
+has "timeout also covers Python" "::error::slow.py failed (exit 124)" "$OUT"
+
+fixture; add stdin.test.sh '[ -z "$(cat)" ]'; line 'run 0 stdin.test.sh'
+add stdin.py $'import sys\nsys.exit(1 if sys.stdin.read() else 0)'; line 'run 0 stdin.py'
+OUT="$(echo typed | TESTS_DIR="$T/tests" TESTS_MANIFEST="$T/manifest" bash "$RUNNER" 2>&1)"
+has "tests get an empty stdin" "Ran 3: 3 passed" "$OUT"
+
 fixture; add notes.txt 'x'; line 'run 0 notes.txt'; run
 eq  "unknown file type blocks" 1 "$RC"
 
@@ -122,9 +132,13 @@ eq  "Python test that never runs itself is refused" 1 "$RC"
 has "idle Python test is explained" "does not run itself (no __main__ block): test_idle.py" "$OUT"
 
 echo "this repository"
-OUT="$(cd "$HERE/../.." && env -u TESTS_DIR -u TESTS_MANIFEST bash bin/run-tests.sh --check 2>&1)"; RC=$?
+# The time limit ends the loop that a broken --check would start: it would run this file again.
+OUT="$(cd "$HERE/../.." && env -u TESTS_DIR -u TESTS_MANIFEST timeout 10 bash bin/run-tests.sh --check 2>&1)"; RC=$?
 eq  "bin/tests.manifest matches bin/tests" 0 "$RC"
 [ "$RC" -eq 0 ] || printf '%s\n' "$OUT"
+allowed="$(sed -n '/^OBSERVE_ALLOWED=(/,/^)/p' "$RUNNER" | sed '1d;$d' | tr -s ' ' '\n' | sed '/^$/d' | sort)"
+observed="$(awk '$1 == "observe" { print $3 }' "$HERE/../tests.manifest" | sort)"
+eq  "OBSERVE_ALLOWED matches the observe lines" "$observed" "$allowed"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
