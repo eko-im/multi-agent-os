@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `openbot-concierge` `0.1.1`
+
+- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
+  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
+  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
+- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
+  changelog entry that renamed it from "Roles".
+
 ### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
 
 - Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
