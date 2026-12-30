@@ -98,7 +98,7 @@ other pieces are what it uses. One agent composes many pieces, and one piece can
 |---|---|---|
 | Someone who answers for a result, with their own judgment, limits and voice | **persona** (agent) | `agents/` |
 | Knowing how to do a procedure that repeats | **skill** | `skills/`, written once, bound to every agent that needs it |
-| An isolated job, or a review with a clean context | **subagent** | called on demand; not a new standing agent |
+| An isolated job with a clean context, or a second look at one's own work | **subagent** | called on demand; not a new standing agent |
 | Reaching a system, or computing something | **tool** (connector · MCP · script) | the host's tool surface |
 | Facts about one project, client or product | **knowledge** | that project's own repo or docs; the persona points to it |
 | A limit or norm that applies to more than one agent | **rule / hook** | `rules/` · `hooks/`; the persona cites it |
@@ -108,11 +108,14 @@ other pieces are what it uses. One agent composes many pieces, and one piece can
 1. Write each need of the intent on one line and mark its layer. One intent usually has more than one.
 2. For each piece, look for the one that already exists (step 1 of the pipeline) before you create it.
 3. **New-agent test:** take the skills, tools and knowledge out of the design. If no role with its own
-   responsibility is left, it is not an agent. Two projects under the same responsibility are one agent with
-   two sets of knowledge; split only on evidence (clients mixed up, or no capacity).
+   responsibility is left, it is not an agent. Two projects of the same
+   owner and the same trust domain, under one responsibility, are one agent with two sets of knowledge; split
+   on evidence of no capacity. Different clients or trust domains stay separate from the start.
 4. A reusable piece carries no agent, client or project name. Project facts go to the knowledge layer.
-5. A mind-set, tone or trait belongs to the persona, and only when it changes a decision the persona makes.
+5. A mind-set, tone or trait enters the persona when it changes a decision the persona makes. Lines the host
+   requires in every persona (language, safety limits) always stay in it.
 6. Binding a piece gives ability, never authority. Access, spend, sending and approval stay with the host's gates.
+7. A subagent of the author helps to find errors, but it is not an independent review or an approval.
 
 The router below then picks the artifact type for each piece that must be created. Knowledge, routine and
 workflow are not artifacts of this forge: name the owner and hand them to the host.
