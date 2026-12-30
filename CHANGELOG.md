@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now measures the text colours declared in the stylesheet.
 - Printing with the dark theme on now uses the light colours. Before, the title printed white on white.
 
+### Fixed — `synopsis-panel` HTML was hard to read in the light theme
+
+- Severity, item ID, code and badge text now reaches WCAG AA contrast (4.5:1) in the light and dark themes. Before,
+  urgent rows measured 3.35:1 and high rows 2.52:1 on the light background.
+- Each HITL row names its severity in a word next to the emoji. New test:
+  `skills/synopsis-panel/tests/test_html_legibility.py`.
+
+### Fixed — PII linter: `--paths` reads hidden folders and refuses patterns outside `--root`
+
+- `skills/pii-masking/linter_pii.py`: `.github/*.yml` and `./.github/*.yml` now find their files. Before,
+  the leading dot was removed, so they matched nothing and the check exited 0 without reading any file.
+  A pattern such as `.*` now matches only names that start with a dot; before, it matched every name.
+- A pattern that is empty, absolute or has a `..` segment now ends with exit 2 and a message. Before, a
+  leading `/` or `../` was dropped, and `sub/../../x` read files outside `--root`.
+- A pattern that leaves no file to scan prints a warning on stderr. The exit code does not change. The
+  scope check of `transcript-corrector` prints it for its patterns that match no file (#698).
+
 ### Fixed — `openbot-concierge` `0.1.1`
 
 - `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
