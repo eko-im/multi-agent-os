@@ -28,7 +28,8 @@ CLI:
 Exit codes:
     0 — no PII detected (or PII detected without --fail-on-match)
     1 — PII detected AND --fail-on-match set
-    2 — invocation / argument error
+    2 — invocation / argument error (includes a --paths pattern that is
+        empty, absolute or has a `..` segment)
 """
 
 from __future__ import annotations
@@ -352,6 +353,31 @@ def scan_file(path: pathlib.Path) -> list[Finding]:
 # ── Glob expansion ─────────────────────────────────────────────────────────
 
 
+def _is_excluded(rel_path: str, pattern: str) -> bool:
+    """fnmatch, but a leading `**/` also means "zero folders" (repo root)."""
+    if fnmatch.fnmatch(rel_path, pattern):
+        return True
+    return pattern.startswith("**/") and _is_excluded(rel_path, pattern[3:])
+
+
+def _relative_pattern(pattern: str) -> str:
+    """Return `pattern` without a leading `./`, or raise ValueError.
+
+    Absolute patterns and `..` segments are refused, so a pattern cannot point
+    outside `root`. Symbolic links inside `root` are still followed.
+    """
+    path = pathlib.PurePath(pattern)
+    if not path.parts:
+        raise ValueError(f"--paths pattern must name files: {pattern!r}")
+    if path.anchor:
+        raise ValueError(f"--paths pattern must be relative to --root: {pattern!r}")
+    if ".." in path.parts:
+        raise ValueError(f"--paths pattern must not contain '..': {pattern!r}")
+    while pattern.startswith("./"):
+        pattern = pattern[2:].lstrip("/")
+    return pattern
+
+
 def _expand_globs(
     globs: Iterable[str],
     root: pathlib.Path,
@@ -363,14 +389,17 @@ def _expand_globs(
     Skips paths under `.git/`, `.worktrees/`, `node_modules/`, and
     `__pycache__/`. Any path matching one of the `excludes` glob patterns
     (relative to `root`) is also skipped.
+
+    Raises ValueError for an unsafe pattern before any file is yielded, and
+    warns once on stderr about the patterns that left no file to scan.
     """
     skip_segments = (".git", ".worktrees", "node_modules", "__pycache__")
     exclude_patterns = tuple(excludes)
     seen: set[pathlib.Path] = set()
-    for pattern in globs:
-        # Reject absolute patterns by design — scope linter to the repo.
-        normalized = pattern.lstrip("./")
-        for match in root.glob(normalized):
+    unused: list[str] = []
+    for pattern in [_relative_pattern(glob) for glob in globs]:
+        selected = False
+        for match in root.glob(pattern):
             if not match.is_file():
                 continue
             # Skip-segment check is on the RELATIVE path so we do not refuse
@@ -383,13 +412,20 @@ def _expand_globs(
             if any(seg in rel.parts for seg in skip_segments):
                 continue
             rel_path = rel.as_posix()
-            if any(fnmatch.fnmatch(rel_path, exc) for exc in exclude_patterns):
+            if any(_is_excluded(rel_path, exc) for exc in exclude_patterns):
                 continue
+            selected = True
             resolved = match.resolve()
             if resolved in seen:
                 continue
             seen.add(resolved)
             yield match
+        if not selected:
+            unused.append(repr(pattern))
+    if unused:
+        sys.stderr.write(
+            f"linter_pii: warning: no file to scan for --paths {', '.join(unused)}\n"
+        )
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────
@@ -450,8 +486,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"linter_pii: --root is not a directory: {root}\n")
         return 2
 
+    try:
+        paths = list(_expand_globs(args.paths, root, args.exclude))
+    except ValueError as exc:
+        sys.stderr.write(f"linter_pii: {exc}\n")
+        return 2
+
     all_findings: list[Finding] = []
-    for path in _expand_globs(args.paths, root, args.exclude):
+    for path in paths:
         all_findings.extend(scan_file(path))
 
     if all_findings:

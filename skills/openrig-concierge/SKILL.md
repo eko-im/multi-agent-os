@@ -74,7 +74,7 @@ explain walkthrough, an optional audit panel), skip it, log `Skipped <step> — 
    `rig destroy`, `--delete`.
 7. **STOP: external crews are not supported.** External crews on a target repository (any seat, any role,
    attended or unattended) are not supported by this skill until the isolation design in
-   [#453](https://github.com/ekson73/multi-agent-os/issues/453) is validated. Do not launch them
+   [#453](https://github.com/eko-im/multi-agent-os/issues/453) is validated. Do not launch them
    (`references/external-crew.md` §0).
 8. **Already-running external-target crews are T0 / diagnosis-only.** No `rig send`, queue mutation, heal,
    fresh launch or relaunch. The only permitted mutation is containment teardown on a rig the delegation

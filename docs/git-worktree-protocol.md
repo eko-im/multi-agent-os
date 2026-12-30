@@ -674,7 +674,7 @@ git merge sprint/wave-3
 │  2. Desenvolver       ─────────►                                        │
 │  3. Commit            ─────────►                                        │
 │  4. Push branch       ─────────► 5. Criar PR                            │
-│                                  6. Aguardar revisão (TTL: 30min)       │
+│                                  6. Revisão: bot (< 5min) ou DIY        │
 │                                  7. Analisar revisão                    │
 │                                  8. Decidir (merge/fix/partial/escalar) │
 │  9. Cleanup worktree  ◄───────── (após merge)                           │

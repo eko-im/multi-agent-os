@@ -131,7 +131,7 @@ a hora local só aparece no parêntese do cabeçalho. Testes: [`tests/test_hitl_
 (`python3 -m unittest test_hitl_scorecard`, a partir de `tests/`).
 
 **Ativação depois do merge.** OMP e Claude Code rodam o plugin `maos@vek-claude-plugins`
-(marketplace `vek-im/vek-claude-plugins` → `ekson73/multi-agent-os` ref `main`). O cache é
+(marketplace `vek-im/vek-claude-plugins` → `eko-im/multi-agent-os` ref `main`). O cache é
 indexado pela `version` de `.claude-plugin/plugin.json` (hoje 1.22.1): sem bump, o merge
 não chega ao live. Passos: (1) PR separado `chore(release): maos 1.23.0` que muda só a
 `version` do `plugin.json` e acrescenta `## [1.23.0]` ao `CHANGELOG.md`
