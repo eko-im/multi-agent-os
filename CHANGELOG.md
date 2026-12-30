@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `agentic-tool-forge` `1.4.0` and `forge` `1.2.0`: layers before types
+
+- The forge now decides which layer is missing (persona, skill, subagent, tool, knowledge, rule, routine or
+  workflow) before it picks an artifact type. When the owner exists and only a piece is missing, it binds or
+  forges the piece and does not create an agent.
+- New-agent test, and the rule that a shared piece is written once, with no agent, client or project name.
+
 ### Fixed — `synopsis-panel` HTML was hard to read in the light theme
 
 - Severity, item ID, code and badge text now reaches WCAG AA contrast (4.5:1) in the light and dark themes. Before,
