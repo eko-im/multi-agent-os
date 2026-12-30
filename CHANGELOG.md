@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `synopsis-panel` HTML was hard to read in the light theme
+
+- Severity, item ID, code and badge text now reaches WCAG AA contrast (4.5:1) in the light and dark themes. Before,
+  urgent rows measured 3.35:1 and high rows 2.52:1 on the light background.
+- Each HITL row names its severity in a word next to the emoji. New test:
+  `skills/synopsis-panel/tests/test_html_legibility.py`.
+
 ### Fixed — PII linter: `--paths` reads hidden folders and refuses patterns outside `--root`
 
 - `skills/pii-masking/linter_pii.py`: `.github/*.yml` and `./.github/*.yml` now find their files. Before,

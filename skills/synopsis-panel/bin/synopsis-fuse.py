@@ -861,7 +861,7 @@ def render_html(fused: dict, title: str) -> str:
         kids = ""
         if n.get("hitl"):
             kids = "<ul>" + "".join(
-                f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["id"])} '
+                f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["sev"])} {e(h["id"])} '
                 f'<em>[{e(h["tipo"])}/{e(h["risk"])}]</em> {e(h["decidir"])}</li>'
                 for h in n["hitl"]) + "</ul>"
         return f"<li>{inner}{kids}</li>"
@@ -873,7 +873,7 @@ def render_html(fused: dict, title: str) -> str:
     orphan = fused.get("hitl_unattached", [])
     if orphan:
         lis = "".join(
-            f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["id"])} '
+            f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["sev"])} {e(h["id"])} '
             f'<em>[{e(h["tipo"])}/{e(h["risk"])}]</em> {e(h["decidir"])} '
             f'<small>pediu {e(h["pediu"] or "?")} · prazo {e(h["prazo"] or "-")}</small></li>'
             for h in orphan)
@@ -901,15 +901,15 @@ def render_html(fused: dict, title: str) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{e(title)}</title>
 <style>
- :root{{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--line:#21262d;--hitl:#f85149;--alta:#d29922;--flag:#58a6ff}}
- @media(prefers-color-scheme:light){{:root{{--bg:#fff;--fg:#1f2328;--mut:#656d76;--line:#d0d7de}}}}
+ :root{{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--line:#21262d;--hitl:#f85149;--alta:#d29922;--flag:#58a6ff;--on-badge:#0d1117}}
+ @media(prefers-color-scheme:light){{:root{{--bg:#fff;--fg:#1f2328;--mut:#656d76;--line:#d0d7de;--hitl:#cf222e;--alta:#9a6700;--flag:#0969da;--on-badge:#fff}}}}
  body{{background:var(--bg);color:var(--fg);font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;padding:2rem}}
  h1{{font-size:1.2rem;margin:0 0 .25rem}} .sub{{color:var(--mut);margin:0 0 1.5rem;font-size:.85rem}}
  details{{border:1px solid var(--line);border-radius:8px;margin:.5rem 0;padding:.5rem .75rem}}
  summary{{cursor:pointer;font-weight:600}} ul{{list-style:none;margin:.4rem 0;padding-left:1.1rem}}
  li{{margin:.2rem 0}} .id{{color:var(--flag);font-weight:600}}
  .b{{font-size:.72rem;padding:.05rem .4rem;border-radius:999px;margin-left:.3rem}}
- .b.hitl{{background:var(--hitl);color:#fff}} .b.flag{{background:var(--flag);color:#fff}}
+ .b.hitl{{background:var(--hitl);color:var(--on-badge)}} .b.flag{{background:var(--flag);color:var(--on-badge)}}
  .hl{{color:var(--mut)}} .hl.urgente{{color:var(--hitl)}} .hl.alta{{color:var(--alta)}}
  em{{color:var(--mut);font-style:normal}} small{{color:var(--mut)}}
  .warn{{border:1px solid var(--alta);border-left:4px solid var(--alta);border-radius:6px;
