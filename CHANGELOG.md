@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each HITL row names its severity in a word next to the emoji. New test:
   `skills/synopsis-panel/tests/test_html_legibility.py`.
 
+### Fixed — PII linter: `--paths` reads hidden folders and refuses patterns outside `--root`
+
+- `skills/pii-masking/linter_pii.py`: `.github/*.yml` and `./.github/*.yml` now find their files. Before,
+  the leading dot was removed, so they matched nothing and the check exited 0 without reading any file.
+  A pattern such as `.*` now matches only names that start with a dot; before, it matched every name.
+- A pattern that is empty, absolute or has a `..` segment now ends with exit 2 and a message. Before, a
+  leading `/` or `../` was dropped, and `sub/../../x` read files outside `--root`.
+- A pattern that leaves no file to scan prints a warning on stderr. The exit code does not change. The
+  scope check of `transcript-corrector` prints it for its patterns that match no file (#698).
+
 ### Fixed — `openbot-concierge` `0.1.1`
 
 - `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
@@ -21,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
 - Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
   changelog entry that renamed it from "Roles".
+
+### Added — every `bin/tests` file is listed and runs in CI
+
+- `bin/run-tests.sh` runs the tests listed in `bin/tests.manifest`, and the new `bin tests` workflow
+  calls it. A file in `bin/tests` that is not listed fails the job, so a new test cannot stay out of
+  CI unnoticed.
+- The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
+  in CI start as `observe`: a failure is a warning. The runner names them, so no other test can be
+  `observe`.
+- `tests/validate-plugin.sh` still makes its own calls to the five tests.
 
 ### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
 
@@ -37,6 +57,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
   failed entry, so its output was not valid JSON. It now prints one count. New test:
   `tests/governance/test-session-end.sh` (#412).
+
+### Fixed — a count of zero was read as two lines in three places
+
+- `agentic-decide`: with an empty staging file, the first decision was saved without an `id`. It now
+  gets `DEC-1`.
+- `bin/dogfood-tally`: an empty ledger no longer prints an error on stderr.
+- `skills/sync-to-git`: the status lines print one number each in a clean repository. New test:
+  `tests/governance/test-zero-counts.sh` (#702).
 
 ### Added — `openbot-concierge` skill `0.1.0`
 

@@ -85,8 +85,8 @@ else
 fi
 
 # Uncommitted changes
-UNCOMMITTED=$(git status --porcelain | grep -c "^[MADRC]" || echo "0")
-UNTRACKED=$(git status --porcelain | grep -c "^??" || echo "0")
+UNCOMMITTED=$(git status --porcelain | grep -c "^[MADRC]") || UNCOMMITTED=${UNCOMMITTED:-0}
+UNTRACKED=$(git status --porcelain | grep -c "^??") || UNTRACKED=${UNTRACKED:-0}
 
 # Remote info
 REMOTE_URL=$(git remote get-url $REMOTE 2>/dev/null || echo "none")
