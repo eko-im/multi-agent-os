@@ -59,29 +59,62 @@ BASE_REF=$(cat "$(git rev-parse --git-dir)/BASE_REF" 2>/dev/null) || BASE_REF=""
 [ -n "$BASE_REF" ] || BASE_REF=$(gh pr view --json baseRefName -q .baseRefName 2>/dev/null) || BASE_REF=""
 [ -n "$BASE_REF" ] || { echo "fail-closed: base indeterminada" >&2; exit 1; }
 
-# PRIMARY: CodeRabbit CLI (`--plain` foi REMOVIDO na 0.7.8; texto plano e o default)
-if cr review --base "$BASE_REF" --config CLAUDE.md; then
-  PRIMARY_OK=1
+# TETO DE 5 MIN, SOMADO, para todos os bots. Eles sao consultivos: nunca aguardados.
+# Sem `timeout`/`gtimeout` (padrao no macOS) a CLI nao roda: sem teto, nao se espera.
+NO_REVIEW='rate.?limit|usage limit|limit reached|quota|too many requests|(^|[^0-9])429([^0-9]|$)|not logged in|not authenticated|review skipped|no files to review'
+bot_review() {
+  local left t
+  left=$(( REVIEW_DEADLINE - $(date +%s) ))
+  [ "$left" -gt 0 ] || return 124
+  t=$(command -v timeout || command -v gtimeout) || return 127
+  "$t" -k 5 "$left" "$@" >"$BOT_OUT" 2>&1 || { cat "$BOT_OUT" >&2; return 1; }
+  cat "$BOT_OUT"
+  # Sair com 0 nao prova revisao: saida vazia ou aviso de limite = NAO revisou.
+  [ -s "$BOT_OUT" ] || return 1
+  # Na duvida (achado real que cita cota), conta como NAO revisou: falha segura.
+  # Achado impresso, porem, SEMPRE se trata: nao contar como revisao nao o descarta.
+  if grep -qiE "$NO_REVIEW" "$BOT_OUT"; then
+    echo "a saida acima parece aviso, nao revisao. Se houver achado nela, trate-o" >&2
+    return 1
+  fi
+}
+
+# DIY ja executada para ESTE head: teste ANTES de tudo, sem chamar nem esperar bot.
+# `DIY_REVIEWED_SHA` guarda o SHA completo que o revisor leu. SHA de outro commit ou de
+# outra branch nao vale: os bots sao chamados de novo.
+HEAD_SHA=$(git rev-parse HEAD) || exit 1
+if [ "${DIY_REVIEWED_SHA:-}" = "$HEAD_SHA" ]; then
+  echo "revisao DIY ja executada em $HEAD_SHA: nenhum bot sera chamado (registro: passo 5)" >&2
 else
-  PRIMARY_OK=0
-fi
+  [ -z "${DIY_REVIEWED_SHA:-}" ] ||
+    echo "DIY_REVIEWED_SHA nao e o head atual ($HEAD_SHA): revisao antiga ignorada" >&2
+  REVIEW_DEADLINE=$(( $(date +%s) + 290 ))
+  BOT_OUT=$(mktemp) || exit 1
 
-# FALLBACK: so quando o primario falha (`qodo --ci -y` NAO EXISTE MAIS; use `review`).
-# Rodar incondicionalmente derruba um review bom com `repo_not_connected`.
-REVIEW_OK=$PRIMARY_OK
-if [ "$PRIMARY_OK" -eq 0 ]; then
-  # --base tambem aqui: sem ele o Qodo usa a default do repo.
-  if qodo review --base "$BASE_REF"; then REVIEW_OK=1; else REVIEW_OK=0; fi
-fi
+  # 1a opcao: CodeRabbit CLI (`--plain` foi REMOVIDO na 0.7.8; texto plano e o default)
+  if bot_review cr review --base "$BASE_REF" --config CLAUDE.md; then
+    PRIMARY_OK=1
+  else
+    PRIMARY_OK=0
+  fi
 
-# AMBOS indisponiveis e ESTADO BLOQUEANTE, nao aviso: so a passagem DIY
-# EXECUTADA e DIVULGADA no corpo do PR (qual primario faltou e por que)
-# libera o push. Registrar o erro e seguir seria o fail-open que a politica
-# DIY-review existe para impedir.
-if [ "$REVIEW_OK" -eq 0 ]; then
-  [ "${DIY_REVIEW_DONE:-0}" -eq 1 ] || {
-    echo "fail-closed: sem reviewer local e sem passagem DIY executada/divulgada" >&2
-    echo "  execute a revisao DIY e exporte DIY_REVIEW_DONE=1" >&2
+  # FALLBACK: so quando o primario falha (`qodo --ci -y` NAO EXISTE MAIS; use `review`).
+  # Rodar incondicionalmente derruba um review bom com `repo_not_connected`.
+  REVIEW_OK=$PRIMARY_OK
+  if [ "$PRIMARY_OK" -eq 0 ]; then
+    # --base tambem aqui: sem ele o Qodo usa a default do repo.
+    if bot_review qodo review --base "$BASE_REF"; then REVIEW_OK=1; else REVIEW_OK=0; fi
+  fi
+  rm -f "$BOT_OUT"
+
+  # NENHUM bot revisou (ausente, limitado ou alem do teto): nao espere e nao siga
+  # sem revisao. EXECUTE a DIY antes do push e REGISTRE no PR logo depois de abri-lo
+  # (revisor, SHA, qual bot faltou e por que, grau de independencia, achados).
+  # Registrar o erro e seguir seria o fail-open que a politica DIY-review existe
+  # para impedir. Regra completa: pr-governance-unified Step 7.
+  [ "$REVIEW_OK" -eq 1 ] || {
+    echo "fail-closed: nenhum bot revisou no teto. Execute a revisao DIY deste head" >&2
+    echo "  e rode de novo com DIY_REVIEWED_SHA=<SHA completo que o revisor leu>" >&2
     exit 1; }
 fi
 ```
@@ -123,9 +156,11 @@ gh pr create --base "$BASE_REF" \
 - ...
 
 ## Review
-- Local review: CodeRabbit/Qodo CLI (pre-push)
+- Independent review: {bot or DIY reviewer} @ {head SHA} ({why no bot}, {independence grade})
 EOF
 )"
+# Revisao do passo 3 foi DIY? Registre-a AGORA em comentario do PR.
+# Head ja revisado (bot ou DIY): nao espere bot de novo depois do push.
 ```
 
 ## 6. Merge + Pull
@@ -211,8 +246,8 @@ commitado de outra sessao. So execute sob TODAS as guardas do procedimento canon
 
 | Tool | Binary | Purpose | Rate Limits |
 |------|--------|---------|-------------|
-| CodeRabbit CLI | `cr` / `coderabbit` | Local code review (primary) | ~1/25min free |
-| Qodo CLI | `qodo` | Local code review (fallback) | Server-side limits |
+| CodeRabbit CLI | `cr` / `coderabbit` | Local code review (advisory) | ~1/25min free |
+| Qodo CLI | `qodo` | Local code review (advisory, fallback) | Free plan limits |
 | GitHub CLI | `gh` | PR ops, review audit | None |
 | gog CLI | `gog` | Email search + archive | None |
 | Gmail MCP | MCP server | Email read (fallback) | @gmail.com only |

@@ -1,6 +1,6 @@
 {
   "name": "opencode-maos",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "description": "OpenCode plugin entry for MAOS (Multi-Agent OS). Thin runtime hook; full skills via npx skills add eko-im/multi-agent-os or Claude/Pi packaging.",
   "license": "MIT",
   "type": "module",

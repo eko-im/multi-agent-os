@@ -204,7 +204,7 @@ An agent reading ONLY the PR body or a debate comment (with NO external resource
 
 Per [`~/.claude/rules/layer-precedence-policy.md`](https://github.com/OWNER/user-dotfiles/blob/main/rules/layer-precedence-policy.md) v1.0.0:
 
-- Community ([`ekson73/multi-agent-os`](https://github.com/ekson73/multi-agent-os)) MUST NOT contain org-specific names · paths · acronyms · proprietary refs
+- Community ([`eko-im/multi-agent-os`](https://github.com/eko-im/multi-agent-os)) MUST NOT contain org-specific names · paths · acronyms · proprietary refs
 - Community ⇒ corp consumption is OK; corp ⇒ community contribution NEVER
 - Bot/PR-comment content in debate counts as community-bound; sanitize before incorporating any operator-quoted material with corp tokens (`VKS-*`, `acme-*`, `VKL-*`, etc.)
 - Sanitize-or-strip · do not echo

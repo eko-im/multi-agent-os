@@ -185,7 +185,7 @@ bins fail clearly (non-zero) rather than fabricate a path/score.
 - `skills/postflight` — the SENDING dual (P2 DEBRIEF / P3 HANDOFF seed this RECEIVES).
 - `skills/morning-briefing` · `skills/work-compass` · `skills/pulse` · `skills/content-recast`
   · `skills/opera-debrief` · `skills/agentic-session-harness` — composed primitives.
-- Build tracker: [ekson73/multi-agent-os#234](https://github.com/ekson73/multi-agent-os/issues/234).
+- Build tracker: [eko-im/multi-agent-os#234](https://github.com/eko-im/multi-agent-os/issues/234).
 
 ## License
 

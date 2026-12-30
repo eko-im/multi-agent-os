@@ -24,6 +24,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opted out keeps their `contacts.yaml` entry so the opt-out still matches. `kill --erase` was
   documented before but had no code.
 
+### Fixed — `synopsis-panel` HTML was hard to read in the light theme
+
+- Severity, item ID, code and badge text now reaches WCAG AA contrast (4.5:1) in the light and dark themes. Before,
+  urgent rows measured 3.35:1 and high rows 2.52:1 on the light background.
+- Each HITL row names its severity in a word next to the emoji. New test:
+  `skills/synopsis-panel/tests/test_html_legibility.py`.
+
+### Fixed — PII linter: `--paths` reads hidden folders and refuses patterns outside `--root`
+
+- `skills/pii-masking/linter_pii.py`: `.github/*.yml` and `./.github/*.yml` now find their files. Before,
+  the leading dot was removed, so they matched nothing and the check exited 0 without reading any file.
+  A pattern such as `.*` now matches only names that start with a dot; before, it matched every name.
+- A pattern that is empty, absolute or has a `..` segment now ends with exit 2 and a message. Before, a
+  leading `/` or `../` was dropped, and `sub/../../x` read files outside `--root`.
+- A pattern that leaves no file to scan prints a warning on stderr. The exit code does not change. The
+  scope check of `transcript-corrector` prints it for its patterns that match no file (#698).
+
+### Fixed — `openbot-concierge` `0.1.1`
+
+- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
+  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
+  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
+- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
+  changelog entry that renamed it from "Roles".
+
+### Added — every `bin/tests` file is listed and runs in CI
+
+- `bin/run-tests.sh` runs the tests listed in `bin/tests.manifest`, and the new `bin tests` workflow
+  calls it. A file in `bin/tests` that is not listed fails the job, so a new test cannot stay out of
+  CI unnoticed.
+- The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
+  in CI start as `observe`: a failure is a warning. The runner names them, so no other test can be
+  `observe`.
+- `tests/validate-plugin.sh` still makes its own calls to the five tests.
+
+### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
+
+- Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
+  the current head, a DIY review (reviewer is not the author, fresh context) takes its place, runs
+  before the push and is recorded on the PR. It never replaces an approval or a required check.
+- An active `CHANGES_REQUESTED` blocks the merge on any commit. An agent never dismisses a review.
+- `skills/quiesce`: agentic convergence follows the same gate instead of "all bots GREEN".
+- `skills/sync-to-git`: the review wait drops from 30 minutes to the same ceiling, followed by a
+  recorded DIY review. The merge gate itself is unchanged: without a GitHub review it still blocks.
+
+### Fixed — `session-end.sh` printed invalid JSON when no entry failed
+
+- The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
+  failed entry, so its output was not valid JSON. It now prints one count. New test:
+  `tests/governance/test-session-end.sh` (#412).
+
+### Fixed — a count of zero was read as two lines in three places
+
+- `agentic-decide`: with an empty staging file, the first decision was saved without an `id`. It now
+  gets `DEC-1`.
+- `bin/dogfood-tally`: an empty ledger no longer prints an error on stderr.
+- `skills/sync-to-git`: the status lines print one number each in a clean repository. New test:
+  `tests/governance/test-zero-counts.sh` (#702).
+
+### Added — `openbot-concierge` skill `0.1.0`
+
+- New skill `skills/openbot-concierge/`: front desk for OpenBot (openbot.run). It answers how-to, limits,
+  errors and release news from the running installation, the repository at the installed tag and the official
+  site, cites the source with its version, and says NOT VERIFIED when there is no proof. It only guides.
+- One reference for each of 13 topics, `CANON.md` with the decisions and their sunset, and 12 acceptance
+  questions plus 4 boundary checks.
+- `scripts/check_sources.py` (standard library, read-only by default) compares the official sources with the
+  version and sha256 in `references/state.json`, and names the topics to check again.
+
+### Added — `bin/find-old-names.py`
+
+- Reports retired names left in a text file or folder, with file, line, old name and new name. The
+  list is a local CSV (`old_name,new_name`) that stays out of the repository. Standard library only.
+- Exit 0 means clean, 1 means old names found, 2 means the check failed or was incomplete.
+- `scripts/check-name-hygiene.py` is still the check for identifiers that must not enter this tree.
+
+### Fixed — PII linter: `--exclude "**/..."` now also matches at the repository root
+
+- `skills/pii-masking/linter_pii.py`: a leading `**/` in an exclude pattern also means "zero folders",
+  so `**/tests/**` skips `tests/` at the root and `**/README.md` skips the root `README.md`. An
+  existing `**/` exclude can therefore skip more files than before (#384).
+
+## [1.25.0] - 2026-12-24
+
+### Added — `agentic-mind-seed` skill `0.1.0`
+
+- New skill `skills/agentic-mind-seed/`: a paste-ready operating instruction (seed v6.0.0) in
+  English and pt-BR for agents that start without context. It covers when to act without asking,
+  who gives orders, re-anchoring at the sources, an OODA x PDCA cycle with bounded look-ahead,
+  honest reporting, and passing the seed and its limits on when delegating.
+- Three modes: adopt, embed, hand on. Content only: no script, hook or command. The seed never
+  grants authority; host, organization, project and user rules win over it.
+- `SKILL.md` states that tests showed no behavior gain over the previous version of the seed.
+
 ### Added — `saas-brand-naming-strategist` (Mara Marca) agent + skill `0.1.0`
 
 - New professional commercial-naming agent for SaaS (multi-tenant) products:

@@ -15,7 +15,7 @@ echo "test-artifact-registry:"
 # 1. record name + create
 "$BIN" record --kind name --slug praxis-audit --type skill \
   --purpose "audit the session's own enacted methods for theater and gaps" \
-  --alias session-method-audit --ref github:ekson73/multi-agent-os/pull/248 >/dev/null 2>&1 \
+  --alias session-method-audit --ref github:eko-im/multi-agent-os/pull/248 >/dev/null 2>&1 \
   && ok "record --kind name" || no "record --kind name"
 "$BIN" record --kind create --slug praxis-audit --type skill \
   --purpose "self-referential session-method audit preset" >/dev/null 2>&1 \

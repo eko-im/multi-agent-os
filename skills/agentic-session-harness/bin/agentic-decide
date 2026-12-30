@@ -176,7 +176,10 @@ trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 # count and append MUST be atomic together to avoid duplicate DEC-<n> ids under concurrency.
 if [ -z "$DEC_ID" ]; then
   N=0
-  [ -f "$STAGING_FILE" ] && N=$(grep -c '' "$STAGING_FILE" 2>/dev/null || echo 0)
+  # grep -c prints 0 AND exits 1 on an empty file: keep the fallback outside the substitution.
+  if [ -f "$STAGING_FILE" ]; then
+    N=$(grep -c '' "$STAGING_FILE" 2>/dev/null) || N=${N:-0}
+  fi
   DEC_ID="DEC-$((N + 1))"
 fi
 
