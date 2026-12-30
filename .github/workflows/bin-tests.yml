@@ -1,0 +1,37 @@
+name: bin tests
+
+# Every file in bin/tests is listed in bin/tests.manifest, so a new test cannot stay out of CI
+# unnoticed. Failures of `observe` tests are warnings; failures of `run` tests fail this job.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bin-tests:
+    name: bin tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      # Shared hash-pinned file. These tests need its PyYAML; they do not use its pytest.
+      - name: Install test dependencies
+        run: python -m pip install --require-hashes -r tests/synopsis-panel-requirements.txt
+      - name: Run bin/tests
+        run: bash bin/run-tests.sh

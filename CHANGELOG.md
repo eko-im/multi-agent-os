@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
   changelog entry that renamed it from "Roles".
 
+### Added — every `bin/tests` file is listed and runs in CI
+
+- `bin/run-tests.sh` runs the tests listed in `bin/tests.manifest`, and the new `bin tests` workflow
+  calls it. A file in `bin/tests` that is not listed fails the job, so a new test cannot stay out of
+  CI unnoticed.
+- The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
+  in CI start as `observe`: a failure is a warning. The runner names them, so no other test can be
+  `observe`.
+- `tests/validate-plugin.sh` still makes its own calls to the five tests.
+
 ### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
 
 - Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
@@ -40,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
   failed entry, so its output was not valid JSON. It now prints one count. New test:
   `tests/governance/test-session-end.sh` (#412).
+
+### Fixed — a count of zero was read as two lines in three places
+
+- `agentic-decide`: with an empty staging file, the first decision was saved without an `id`. It now
+  gets `DEC-1`.
+- `bin/dogfood-tally`: an empty ledger no longer prints an error on stderr.
+- `skills/sync-to-git`: the status lines print one number each in a clean repository. New test:
+  `tests/governance/test-zero-counts.sh` (#702).
 
 ### Added — `openbot-concierge` skill `0.1.0`
 
