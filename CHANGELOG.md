@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflow) before it picks an artifact type. When the owner exists and only a piece is missing, it binds or
   forges the piece and does not create an agent.
 - The ≥50% coverage test runs on each piece, not on the whole intent, and `--json` gains a `pieces` list.
+  `agentic-tool-pipeline` `0.1.4` reads it to fill `produced`.
 - New-agent test, and the rule that a shared piece is written once, with no agent, client or project name.
 
 ### Fixed — `synopsis-panel` HTML was hard to read in the light theme
