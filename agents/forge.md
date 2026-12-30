@@ -386,7 +386,7 @@ Step 3: KPI GENERATION
 Step 4: FEEDBACK LOOP
   - Agents with Efficacy < 3: REWRITE prompt
   - Agents with Scope Fit != 0: ADJUST scope
-  - Gaps detected: return to Bootstrap at [0] (find the missing layer; a new agent only if a role is missing)
+  - Gaps detected: return to the Decision Framework at [0] (find the missing layer; a new agent only if a role is missing)
   - Agents never reused: EVALUATE if task-specific (anti-pattern)
 ```
 
