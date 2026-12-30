@@ -550,6 +550,69 @@ PY
   fi
 fi
 
+# ── text contrast: gate 2 covers the chart palette, nothing covered the TEXT ──
+# Small text painted with the status and muted MARK colours read as low as 1.79:1 in
+# the light theme. This measures the rendered stylesheet: every text colour it declares, in both
+# themes, on both surfaces it can sit on, against WCAG 2.x AA (4.5:1).
+cat > "$TMP/contrast.cjs" <<'JS'
+const css = require('fs').readFileSync(process.argv[2], 'utf8')
+  .match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
+const die = m => { console.log(m); process.exit(1); };
+const decl = b => Object.fromEntries(b.split(';').filter(d => d.includes(':'))
+  .map(d => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
+const block = re => decl((css.match(re) || die(`theme block not found: ${re}`))[1]);
+const light = block(/^\s*:root \{([^}]*)\}/);
+const themes = {
+  light,
+  'dark (toggle)': { ...light, ...block(/:root\[data-theme="dark"\] \{([^}]*)\}/) },
+  'dark (OS)': { ...light, ...block(/:root:where\(:not\(\[data-theme="light"\]\)\) \{([^}]*)\}/) },
+};
+const lum = h => {
+  if (!/^#[0-9a-f]{6}$/i.test(h)) die(`unsupported colour ${h}`);
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+    .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+// Paper is white whatever the theme, so print rules are measured separately below.
+const [screenCss, printCss = ''] = css.split('@media print');
+const rules = [...screenCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+const seen = new Set(), bad = [];
+for (const [theme, vars] of Object.entries(themes))
+  for (const [, sel, body] of rules) {
+    const d = decl(body), name = sel.trim(), fg = d.color || d.fill;
+    // Opacity fades text below its measured ratio, so it may not carry hierarchy.
+    if (d.opacity !== undefined) bad.push(`${name}: opacity ${d.opacity}`);
+    if (!fg || fg === 'inherit') continue;
+    const hex = fg.replace(/var\((--[\w-]+)\)/, (_, v) => vars[v] || die(`${v} undefined`));
+    seen.add(name);
+    for (const s of ['--surface-1', '--page']) {
+      const r = ratio(hex, vars[s]);
+      if (r < 4.5) bad.push(`${theme} ${name}: ${hex} on ${s} = ${r.toFixed(2)}`);
+    }
+  }
+// Guard against a parser that silently measures nothing.
+for (const n of ['body', 'h2', '.st-good', '.st-warning', '.st-serious', '.st-critical', '.cite', '.axis-note', '.bar-label'])
+  if (!seen.has(n)) bad.push(`${n} was not measured`);
+// @media print paints the page white, so no dark colour may reach paper: both dark
+// blocks must be screen-only, and no other rule may bring the dark theme back.
+const SCREEN_DARK = /@media screen(?: and \([^(){},]*\))? \{\s*:root[^{]*data-theme[^{]*\{[^}]*\}\s*\}/g;
+if ((css.match(SCREEN_DARK) || []).length !== 2) bad.push('a dark theme block is not scoped to screen');
+if (/data-theme|scheme: *dark/.test(css.replace(SCREEN_DARK, ''))) bad.push('a dark rule sits outside the screen-only blocks');
+for (const [, sel, body] of printCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  const fg = decl(body).color;
+  if (!fg) continue;
+  const hex = fg.replace(/var\((--[\w-]+)\)/, (_, v) => light[v] || die(`${v} undefined`))
+    .replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
+  if (ratio(hex, '#ffffff') < 4.5) bad.push(`print ${sel.trim()}: ${hex} on white`);
+}
+if (bad.length) die([...new Set(bad)].join('; '));
+console.log('ok');
+JS
+node "$REND" --ir "$EX/ir-valid.json" --formats html --out "$TMP/contrast" >/dev/null 2>&1
+eq 'ok' "$(node "$TMP/contrast.cjs" "$TMP/contrast/dossier.html" 2>&1)" \
+  'every text colour reaches 4.5:1 in both themes, and dark stays off paper'
+
 # ── CLI contract: 2 is usage/IO, distinct from 1 (gate failure) ───────────────
 node "$REND" --ir /nonexistent/nope.json --gates-only >/dev/null 2>&1
 eq '2' "$?" 'missing IR file exits 2 (usage/IO, not a gate failure)'

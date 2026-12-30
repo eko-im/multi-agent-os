@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `research-dossier` HTML text was hard to read
+
+- Status tags, section titles, captions, citations and the footer now reach WCAG AA contrast (4.5:1) in the
+  light and dark themes. Before, a warning tag measured 1.79:1 in the light theme, and a critical tag
+  3.62:1 in the dark theme.
+- Text uses new `*-text` colours. Chart bars and borders keep their colours. `bin/tests/research-dossier.test.sh`
+  now measures the text colours declared in the stylesheet.
+- Printing with the dark theme on now uses the light colours. Before, the title printed white on white.
+
 ### Fixed — `openbot-concierge` `0.1.1`
 
 - `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now

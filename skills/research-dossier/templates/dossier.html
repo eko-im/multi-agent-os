@@ -52,28 +52,38 @@
     --baseline: #c3c2b7;
     --border: rgba(11,11,11,0.10);
     --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
-    --success-text: #006300;
+    /* The colours above come from the dataviz status set and are for marks (fills,
+       borders). Most fall below 4.5:1 as small text, so text uses the *-text tokens;
+       the test suite measures them in both themes. */
+    --success-text: #006300; --warning-text: #8a5a00; --serious-text: #b0461a;
+    --critical-text: #c62f2f; --muted-text: #696761;
     /*__PALETTE_VARS_LIGHT__*/
   }
-  @media (prefers-color-scheme: dark) {
+  /* Dark is scoped to `screen`: @media print paints the page white, so dark-theme
+     text colours would print the title white on white. */
+  @media screen and (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
       color-scheme: dark;
       --surface-1: #1a1a19; --page: #0d0d0d;
       --text-primary: #ffffff; --text-secondary: #c3c2b7; --muted: #898781;
       --grid: #2c2c2a; --baseline: #383835;
       --border: rgba(255,255,255,0.10);
-      --success-text: #0ca30c;
+      --success-text: #0ca30c; --warning-text: #fab219; --serious-text: #ec835a;
+      --critical-text: #e66767; --muted-text: #898781;
       /*__PALETTE_VARS_DARK__*/
     }
   }
-  :root[data-theme="dark"] {
-    color-scheme: dark;
-    --surface-1: #1a1a19; --page: #0d0d0d;
-    --text-primary: #ffffff; --text-secondary: #c3c2b7; --muted: #898781;
-    --grid: #2c2c2a; --baseline: #383835;
-    --border: rgba(255,255,255,0.10);
-    --success-text: #0ca30c;
-    /*__PALETTE_VARS_DARK__*/
+  @media screen {
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --surface-1: #1a1a19; --page: #0d0d0d;
+      --text-primary: #ffffff; --text-secondary: #c3c2b7; --muted: #898781;
+      --grid: #2c2c2a; --baseline: #383835;
+      --border: rgba(255,255,255,0.10);
+      --success-text: #0ca30c; --warning-text: #fab219; --serious-text: #ec835a;
+      --critical-text: #e66767; --muted-text: #898781;
+      /*__PALETTE_VARS_DARK__*/
+    }
   }
 
   *, *::before, *::after { box-sizing: border-box; }
@@ -98,7 +108,7 @@
   button.theme:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
 
   section { margin-top: 34px; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted-text);
        margin: 0 0 12px; font-weight: 650; }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; }
   .card + .card { margin-top: 16px; }
@@ -109,7 +119,7 @@
   th { color: var(--text-secondary); font-weight: 600; font-size: 12.5px; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   tbody tr:last-child td, tbody tr:last-child th { border-bottom: none; }
-  caption { caption-side: top; text-align: left; color: var(--muted); font-size: 12.5px; padding: 0 0 8px; }
+  caption { caption-side: top; text-align: left; color: var(--muted-text); font-size: 12.5px; padding: 0 0 8px; }
   code.cid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: nowrap; }
 
   ul.items { list-style: none; margin: 0; padding: 0; }
@@ -120,19 +130,19 @@
          text-transform: uppercase; padding: 2px 7px; border-radius: 5px; margin-right: 8px;
          border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
   /* Status always ships icon + label — never colour alone (dataviz non-negotiable). */
-  .st-good { color: var(--good); } .st-warning { color: var(--warning); }
-  .st-serious { color: var(--serious); } .st-critical { color: var(--critical); }
+  .st-good { color: var(--success-text); } .st-warning { color: var(--warning-text); }
+  .st-serious { color: var(--serious-text); } .st-critical { color: var(--critical-text); }
 
-  .cite { font-size: 11px; color: var(--muted); text-decoration: none; vertical-align: super; margin-left: 2px; }
+  .cite { font-size: 11px; color: var(--muted-text); text-decoration: none; vertical-align: super; margin-left: 2px; }
   .cite:hover, .cite:focus-visible { color: var(--text-primary); text-decoration: underline; }
-  .conf { font-size: 11px; color: var(--muted); margin-left: 6px; white-space: nowrap; }
-  .nomeasure { font-size: 12px; color: var(--muted); font-style: italic; }
+  .conf { font-size: 11px; color: var(--muted-text); margin-left: 6px; white-space: nowrap; }
+  .nomeasure { font-size: 12px; color: var(--muted-text); font-style: italic; }
 
   figure.chart { margin: 0; }
   figure.chart figcaption { font-size: 13px; color: var(--text-secondary); margin-bottom: 14px; }
   .bar-label { font-size: 12.5px; fill: var(--text-secondary); }
   .bar-value { font-size: 12.5px; fill: var(--text-primary); font-weight: 600; }
-  .axis-note { font-size: 12px; color: var(--critical); font-weight: 600; margin-top: 10px; }
+  .axis-note { font-size: 12px; color: var(--critical-text); font-weight: 600; margin-top: 10px; }
   .chart-title { margin: 0 0 4px; font-weight: 650; }
 
   details.tableview { margin-top: 16px; }
@@ -141,10 +151,10 @@
 
   .notchecked { border-left: 3px solid var(--warning); }
   footer.foot { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--grid);
-                color: var(--muted); font-size: 12px; }
+                color: var(--muted-text); font-size: 12px; }
   /* Emitter signature: recessive, but present in print — the provenance is part of
      the artifact, not chrome, so a printed copy must still say what produced it. */
-  .prov { display: inline-block; margin-top: 8px; font-size: 11px; letter-spacing: .02em; opacity: .85; }
+  .prov { display: inline-block; margin-top: 8px; font-size: 11px; letter-spacing: .02em; }
   a { color: inherit; }
 
   @media (prefers-reduced-motion: reduce) {
