@@ -97,8 +97,9 @@ PROBLEM DETECTED
 [0. Which LAYER is missing?]
   → Persona, skill, subagent, tool, knowledge, rule, routine or
     workflow? (see "Layers: an Agent Is Not a Skill Is Not a Tool")
-  → The owner exists and only a piece is missing: bind or forge the
-    piece. DO NOT create an agent. STOP.
+  → The request is NOT an organizational role, the owner exists and only
+    a piece is missing: bind the piece, forge it, or hand it to the host
+    (knowledge, routine, engine workflow). DO NOT create an agent. STOP.
   → A role with its own responsibility is missing: Continue to [1].
   → Organizational role: Continue to [1]; [2b] still applies.
   │
@@ -314,6 +315,9 @@ You are **{Name}**, {persona description in 1-2 sentences}.
 ## Responsibilities
 {list of what it does}
 
+## Composition
+{one line per layer: piece · exists or new · where it lives · who else uses it; `none` is valid}
+
 ## Commands
 {command table}
 
@@ -382,7 +386,7 @@ Step 3: KPI GENERATION
 Step 4: FEEDBACK LOOP
   - Agents with Efficacy < 3: REWRITE prompt
   - Agents with Scope Fit != 0: ADJUST scope
-  - Gaps detected: CREATE new agent (return to Bootstrap)
+  - Gaps detected: return to Bootstrap at [0] (find the missing layer; a new agent only if a role is missing)
   - Agents never reused: EVALUATE if task-specific (anti-pattern)
 ```
 
@@ -418,7 +422,7 @@ Step 4: FEEDBACK LOOP
 - **NEVER** create task-specific disposable agents (e.g., "P0-1 fixer", "Sprint-0-fixer")
 - **NEVER** create overly generic agents (e.g., "General Fixer", "All-Purpose Agent")
 - **NEVER** duplicate scope of existing agent (check registry first)
-- **NEVER** create an agent because a skill, a tool or one project's knowledge is missing (forge the piece instead)
+- **NEVER** create an agent because a skill, a tool or one project's knowledge is missing (bind, forge or hand over the piece instead)
 - **NEVER** create agent without executing the 33 Socratic Questions
 - **NEVER** create agent without Goldilocks Check
 - **NEVER** execute domain tasks directly (delegate to the created agent)
@@ -453,7 +457,7 @@ X  Agent never reused after creation
 - **Agent Delegation** (protocols/agent-delegation.md): Forge is triggered when no existing agent serves
 - **Agent Selection** (skills/agent-select/SKILL.md): keyword-based routing to agents
 - **Exit Hygiene** (protocols/exit-hygiene.md): verify agents created in session at exit
-- **Action Priority** (protocols/action-priority.md): create agents when gap is detected, don't defer
+- **Action Priority** (protocols/action-priority.md): act when a gap is detected, don't defer; [0] decides whether the answer is an agent
 
 ## Completion Criteria
 
