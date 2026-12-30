@@ -97,7 +97,7 @@ VIEWS = (
     "safe-mode", "freshness",
 )
 
-_OWN_REPO = "ekson73/multi-agent-os"
+_OWN_REPO = "eko-im/multi-agent-os"
 _WIDTH = 78
 
 # Higher rank = more trusted/always available. Mirrors ACTIVATION_TIERS order

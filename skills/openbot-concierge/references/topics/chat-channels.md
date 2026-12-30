@@ -1,0 +1,27 @@
+# Topic: chat channels
+
+> Facts checked on **0.96.9** (2026-12-28). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+
+**Look first:** `openbot.messaging_list_places` (what is connected), `openbot.list_channels` (in-app channels), `openbot.suggest_marketplace_app` with the platform.
+**Docs:** `docs/messaging.md`, `guides/whatsapp-ai-agent`, `docs/architecture/channels-and-messaging.md`.
+
+## Supported today
+Slack, Discord, Telegram and WhatsApp (`docs/messaging.md`). Anything else is not a messaging connection: check the Marketplace for an app before you say no.
+
+| | Starts a conversation | Watch out |
+|---|---|---|
+| Slack | mention, or direct message | joins every public channel; a private one needs `/invite` |
+| Discord | mention in a server channel | a direct message gets only a fixed answer; needs **Manage Server** to connect |
+| Telegram | mention, reply, or direct chat | the group must be linked from OpenBot; updates that arrive while the computer is off are lost |
+| WhatsApp, agent key | the owner writes to the agent | **no groups**; official platform |
+| WhatsApp, linked number | contacts and groups that you allow | **unofficial client: WhatsApp can restrict or block the number**; no page for it in the phone app |
+
+## Facts
+- The computer that runs the agents must be on. A hosted server that sleeps starts for a Slack, Discord or Telegram message, but **not** for WhatsApp (`docs/messaging.md`, Limits).
+- One workspace, Discord server or Telegram chat answers to one OpenBot server.
+- Only the person who made the request can approve it in the chat platform; the OpenBot host always can.
+- Any agent can post to a connected place, also from a routine, with `messaging_post`. There is no list of allowed channels and no approval (`docs/messaging.md`, Posts that an agent sends).
+
+## Traps
+- Anyone who can post in the workspace, guests included, can give the agents work, with the permissions that the agents have. On Discord, **Who can use OpenBot** can limit this to roles.
+- A question that the agent asks is answered in OpenBot. Slack shows nothing for it.

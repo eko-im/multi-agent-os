@@ -26,7 +26,7 @@ Closes the empirical gap documented in `protocols/os3pd-manifesto.md` §P6:
 ## When to Use
 
 - A pull-request workflow needs to fail (or warn) before merge when PII reaches text files.
-- A local developer wants a quick sanity scan: `python -m skills.pii_masking.linter_pii --paths "**/*.{py,md,yml,yaml,json,sh}" --fail-on-match`.
+- A local developer wants a quick sanity scan: `python skills/pii-masking/linter_pii.py --paths "**/*.py" --paths "**/*.md" --fail-on-match`.
 - A consumer plugin needs a vendored, zero-dependency detector with deterministic, masked output it can feed into its own audit pipeline.
 
 ## What it Detects
@@ -62,10 +62,10 @@ Findings are emitted as one record per detection:
 ## CLI
 
 ```bash
-python -m skills.pii_masking.linter_pii \
+python skills/pii-masking/linter_pii.py \
     --paths "**/*.py" \
     --paths "**/*.md" \
-    --paths "**/*.{yml,yaml,json,sh}" \
+    --paths ".github/**/*.yml" \
     --root . \
     --format text \
     --fail-on-match
@@ -73,9 +73,9 @@ python -m skills.pii_masking.linter_pii \
 
 | Flag | Effect |
 |---|---|
-| `--paths GLOB` | Glob pattern relative to `--root`. Repeat for multiple patterns. Required. |
+| `--paths GLOB` | Glob pattern relative to `--root`. Repeat for multiple patterns; `{a,b}` is not expanded. Required. A pattern that is empty, absolute or has a `..` segment is refused with exit code 2 before any file is read. Symbolic links inside `--root` are followed. A pattern that leaves no file to scan prints a warning on stderr and keeps the exit code. |
 | `--exclude GLOB` | Glob pattern (relative to `--root`) to skip during scanning. Repeatable. Typical workflow excludes: `**/tests/**`, `**/fixtures/**`, `docs/**`. |
-| `--root DIR` | Repository root (default: cwd). Absolute glob patterns are rejected — scope is the repo. |
+| `--root DIR` | Repository root (default: cwd). |
 | `--format text\|json` | Default text. JSON for machine consumption. |
 | `--fail-on-match` | Exit code 1 when any PII is detected. Without this flag, the linter is informational. |
 

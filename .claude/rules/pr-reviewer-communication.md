@@ -52,10 +52,12 @@ Could you please re-review?
 
 | Situação | Timeout | Ação |
 |----------|---------|------|
-| Re-review bot | 15 min | Verificar comentários |
+| Re-review bot | < 5 min, uma vez para todos os bots | Sem revisão no head atual: revisão própria (DIY) |
 | Review humano | 4 horas | Lembrete amigável no PR |
-| Sem resposta (bot) | 30 min | Merge se críticos OK |
+| Sem resposta ou sem cota (bot) | Não esperar mais | DIY registrada no PR; silêncio não é aprovação |
 | Sem resposta (humano) | 1 dia útil | Escalar para líder |
+
+Regra completa, incluindo `CHANGES_REQUESTED`: `rules/pr-governance-unified.md` § Step 7.
 
 ---
 *Extends C07 (PR Review Protocol) | Full spec: `docs/pr-reviewer-communication.md`*

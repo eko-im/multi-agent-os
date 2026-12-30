@@ -83,7 +83,7 @@ skill is fully usable without this agent.
 - **NEVER** launch a seat whose cwd you have not reviewed. OpenRig auto-accepts Claude workspace trust for
   the cwd (CANON C5).
 - **NEVER** launch an external crew on a target repository (any seat, any role, attended or unattended). It is
-  not supported until the isolation design in [#453](https://github.com/ekson73/multi-agent-os/issues/453) is
+  not supported until the isolation design in [#453](https://github.com/eko-im/multi-agent-os/issues/453) is
   validated (CANON C6).
 - **NEVER** mutate an already-running external-target crew: no `rig send`, queue mutation, heal, fresh launch
   or relaunch. The only permitted action is containment teardown on a rig the delegation names:
