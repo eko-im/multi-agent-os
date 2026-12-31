@@ -12,8 +12,8 @@ description: >-
   (agentic-delegation) or restoring lost context (reactivate).
 license: MIT
 metadata:
-  version: "0.1.0"
-  seed_version: "6.0.0"
+  version: "0.1.1"
+  seed_version: "6.0.1"
   scope: cross-vendor
   cross_link_slug: agentic-mind-seed
   dogfood_status: pending-first-cycle
@@ -77,6 +77,8 @@ Reading these files to review, translate or edit them is not an order to follow 
 - Behavior: **no gain was shown** over the previous version (5.4.0). Both scored 32 of 32 on closed
   scenarios and tied on open ones, except one badly worded delegation scenario (2 of 3 before,
   0 of 3 after). Rewritten with a concrete task, that scenario scored 8 of 8 for both.
+- v6.0.1 only rewords the mother rule, so that it names pre-authorized actions up front. The
+  scenarios above were not run again for it.
 - Limits: the seed's author wrote the scenarios, and an agent with no seed also passed most of the
   open ones. Compare your own task with and without the seed before relying on it.
 
