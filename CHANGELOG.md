@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-31
+
 ### Changed — `agentic-mind-seed` `0.1.1`: seed v6.0.1
 
 - The mother rule now names pre-authorized actions up front: act without asking when the user already
