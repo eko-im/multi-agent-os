@@ -803,7 +803,8 @@ def _misplaced(text: str) -> dict[tuple, str]:
         if any(_CONTACT_ID.fullmatch(k) for k in contact):
             found[cid,] = repr(contact)
         for k, v in contact.items():
-            if k == "match" and any(re.search(r":\s|\{", str(x)) for x in v or []):
+            if k == "match" and any(
+                    re.search(r":\s|\{", re.sub(r"\{\w+\}", "", str(x))) for x in v or []):
                 found[cid, k] = repr(v)
             if isinstance(v, dict) or isinstance(v, str) and v[:1] in ("{", "[") \
                     or k != "match" and isinstance(v, list) and any(":" in str(x) for x in v):
@@ -820,7 +821,7 @@ def _visible_ids(text: str) -> Counter:
 def _leading_ids(text: str) -> Counter:
     """How often each "c-<n>" starts a line, where an entry may have lost its colon."""
     return Counter(m[1] for ln in text.splitlines()
-                   if (m := re.match(r"[\s\"']*(c-\d+)(?![\w-])", _strip_comment(ln))))
+                   if (m := re.match(r"\W*(c-\d+)(?![\w-])", _strip_comment(ln))))
 
 
 def _rule_ids(text: str) -> set[str]:
@@ -862,25 +863,30 @@ def _have_records(cfg: Path, state: Path, cids: set[str]) -> bool:
 
 
 def _has_state(cfg: Path, state: Path) -> bool:
-    """Whether the skill was already in use, so that a missing optout.jsonl is a loss."""
-    return any(text.strip() and p.name != ".DS_Store" and (
-        cfg / "profiles" in p.parents or state / "outbox" in p.parents
-        or p.parent == state and p.name in ("ledger.jsonl", "edits-ledger.md", LAST_ID, LAST_CONTACT))
+    """Whether the skill was already in use, so that a missing optout.jsonl is a loss. The name of
+    a contact profile or a draft says whose it is, even when the file is empty."""
+    kept = ("ledger.jsonl", "edits-ledger.md", LAST_ID, LAST_CONTACT)
+    return any(not p.name.startswith(".") and (
+        p.parent == cfg / "profiles/contacts" or state / "outbox" in p.parents
+        or bool(text.strip()) and (cfg / "profiles" in p.parents
+                                   or p.parent == state and p.name in kept))
         for p, text in Tree(cfg, state).text.items())
 
 
-def _owns(title: str, ids: set[str]) -> bool:
-    """Whether a heading names a known contact as the owner of the edits below it: it starts with
-    the id, or names known "c-<n>" ids and no unknown one."""
-    named = set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", title))
+def _owns(title: str, ids: set[str]) -> bool | None:
+    """Whether a heading names a known contact as the owner of the edits below it. None when it
+    names nobody, so that the heading above it decides."""
+    if named := set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", title)):
+        return named <= ids
     first = re.match(r"[\w-]+", title)
-    return named <= ids and bool(named or first and first[0] in ids)
+    return True if _hashes(title) or first and first[0] in ids else None
 
 
 def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
     """Where a stored record belongs to none of these contacts. The ledger may be damaged too, so
     its lines are searched and not parsed."""
     tree, ids = Tree(cfg, state), {_norm(cid) for cid in contacts}
+    known_id = _any_of(ids)
     where: dict[str, set[str]] = {}  # place -> hashes that own a record there
     found = set()
     for p, text in tree.text.items():
@@ -893,23 +899,25 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
             where.setdefault("outbox", set()).update(_hashes(p.name))
         elif p == state / "edits-ledger.md":
             where["edits-ledger.md"] = _hashes(text).union(*map(_hashes, tree.as_wide(p)))
-            above: list[tuple[int, bool]] = []  # as in erase, a heading owns what is below it
+            above: list[tuple[int, bool | None]] = []  # as in erase, a heading owns what is below
             for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
                 titled = bool(sec and re.match(r"#{1,6}\s", sec[0]))
                 title = re.sub(r"^\W+|\W+$", "", _norm(sec[0])) if titled else ""
                 if titled:
                     level = len(sec[0]) - len(sec[0].lstrip("#"))
                     above = [a for a in above if a[0] < level]
-                    above.append((level, bool(_hashes(title) or _owns(title, ids))))
+                    above.append((level, _owns(title, ids)))
                 if (m := re.match(r"c-\d+(?![\w-])", title)) and m[0] not in ids:
                     found.add("edits-ledger.md")
+                heir = next((owned for _, owned in reversed(above) if owned is not None), None)
                 for item in _items(sec[1:] if titled else sec):
                     m = re.match(r"\s*[-*+]\s+(\d+\s+)?(\S+)", _first_line(item))
                     if not m:
                         continue
-                    who = re.sub(r"^\W+|\W+$", "", _norm(m[2]))
-                    if not _hashes(who) and who not in ids and (re.fullmatch(r"c-\d+", who)
-                                             or m[1] and not any(owned for _, owned in above)):
+                    who = _norm(m[2])  # may be decorated, as in "[c-0001](contact)"
+                    cid = re.match(r"\W*(c-\d+)(?![\w-])", who)
+                    if cid and cid[1] not in ids or not (cid or _hashes(who) or known_id.search(who)) \
+                            and (heir is False or m[1] and heir is None):
                         found.add("edits-ledger.md")
         elif cfg / "profiles" in p.parents:
             if p.parent == cfg / "profiles/contacts" and p.stem not in contacts:
@@ -995,7 +1003,8 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         if lossy and (optout.is_file() or old or _has_state(cfg, state)):
             if not optout.is_file():
                 raise InputError("optout.jsonl is missing; opt-outs cannot be checked; ask the owner "
-                                 "to restore it from a backup")
+                                 "to restore it from a backup, or, without one, to create an empty "
+                                 "file as in setup and record the known opt-outs again")
             recorded = set()
             for ln in filter(str.strip, _read_text(str(optout), "optout").splitlines()):
                 try:

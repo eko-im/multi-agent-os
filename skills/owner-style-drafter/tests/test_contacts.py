@@ -1001,7 +1001,7 @@ class ContactsTests(unittest.TestCase):
         book, mark = self.cfg / "contacts.yaml", self.state / "last-contact-id"
         new = "contacts:\n" + self.ANA + "    notes: formerly c-0010\n"
         for entry in ('  c-0010:\n    match: ["beto@example.com"]\n\tbroken\n', "  c-0010\n",
-                      '  "c-0010"\n'):
+                      '  "c-0010"\n', "  'c-0010'\n", "  - c-0010\n\tbroken\n", "  *c-0010:\n"):
             with self.subTest(entry=entry):
                 mark.unlink(missing_ok=True)
                 book.write_text("contacts:\n" + self.ANA + entry, encoding="utf-8")
@@ -1051,6 +1051,28 @@ class ContactsTests(unittest.TestCase):
                 rc, _, err = self.write("contacts.yaml", both, "--expect", "new", *flags)
                 self.assertEqual(rc, 1)
                 self.assertIn("optout.jsonl is missing", err)
+
+    def test_empty_contact_profile_shows_a_used_install(self):
+        (self.cfg / "contacts.yaml").unlink(missing_ok=True)
+        (self.state / "optout.jsonl").unlink()
+        p = self.cfg / "profiles/contacts/c-0010.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("", encoding="utf-8")
+        self.assertEqual(self.write("contacts.yaml", "contacts:\n" + self.ANA, "--expect", "new",
+                                    "--records-reviewed")[0], 1)
+
+    def test_owner_of_an_edit_with_decoration_or_a_heading(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        for note, code in (("- 1 [c-0001](contact) be brief\n", 0), ("- 1 **c-0001**: x\n", 0),
+                           ("## Edits: c-0001\n\n### Tone\n\n- 1 be brief\n", 0),
+                           ("# notes on c-0009\n\n- 1 c-0001 x\n", 0),
+                           ("- 1 [c-0010](contact) x\n", 1), ("- [c-0010](contact) x\n", 1),
+                           ("## c-0001\n\n- 1 c-0010 x\n", 1),
+                           ("## Edits: c-0001\n\n### Edits: c-0010\n\n- 1 be brief\n", 1)):
+            with self.subTest(note=note):
+                edits.write_text(note, encoding="utf-8")
+                book.write_text("contacts:\n" + self.ANA, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA + self.BIA)[0], code)
 
     def test_orphan_anywhere_in_the_edits_ledger(self):
         book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
