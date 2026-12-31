@@ -228,7 +228,9 @@ Set `defaults.kill_switch: true` in `$CFG/config.yaml`.
 
 `kill --erase <contact-id|all>` runs `python3 scripts/contacts.py erase --contact-id <id|all>`.
 Without `--apply` it only prints the plan. Show the plan, confirm with the owner, then repeat
-with `--apply`. Exit 0 = applied and re-read, nothing left. Exit 2 = files in `remaining`
+with `--apply`. Exit 0 with `--apply` = applied and re-read,
+nothing left; without it, the plan needs nothing from the owner and no file was changed
+(`applied: false`). Exit 2 = files in `remaining`
 still mention the contact (for example a free-text rule), edit entries name no contact, or a
 profile in `rules_to_fix_in` has a reference that cannot be trusted: its edit does not exist, its
 line id is used twice, one list item has separate references to this and to other edits (split it,

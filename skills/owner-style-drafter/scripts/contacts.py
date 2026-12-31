@@ -360,6 +360,12 @@ _DRAFT_TS = re.compile(
     r"|[ _-][0-2]\d([:.-]?)[0-5]\d(?:\2[0-5]\d(?:[.,]\d{3}(?:\d{3})?)?)?)?z?)(?!\d)")
 
 
+# Names the skill itself gives to files and folders; one of them may equal a contact id.
+_LAYOUT = re.compile(
+    r"(?:contacts\.yaml|config\.yaml|optout\.jsonl|ledger\.jsonl|edits-ledger\.md|profiles/global\.md"
+    r"|profiles(?:/contacts|/categories)?|outbox)(?=/|$)")
+
+
 class Names:
     """Finds which contacts a text names. Ids, hashes and handles are certain and are matched
     together, longest first, so "c-1" is not found in "c-1-x". Labels are searched apart: they
@@ -597,11 +603,12 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             rel = tree.rel(p)
             who = ids
             if p == book:  # judged by its final content, where a kept entry is allowed
-                text, who = new_book, ids - keep
+                text, who = re.sub(r"(?m)^([\"']?)contacts\1\s*:", "", new_book, count=1), ids - keep
             elif p == optout:
                 continue
             kinds = set()
-            for t in chain((rel, text), tree.as_utf16(p)):
+            for t in chain((_LAYOUT.sub("", rel, count=1) if _LAYOUT.match(rel) else rel, text),
+                           tree.as_utf16(p)):
                 kinds.add(names.mentions(t, who))
                 if everyone and _hashes(t):  # no key needed to see a hash
                     kinds.add("sure")

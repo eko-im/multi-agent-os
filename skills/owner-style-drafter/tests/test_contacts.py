@@ -583,6 +583,28 @@ class ContactsTests(unittest.TestCase):
                         rc, out, _ = self.erase_ana()
                         self.assertEqual((rc, out[field]), (2, ["notes.txt"]))
 
+    def test_id_equal_to_a_layout_name_can_be_erased(self):
+        for cid in ("contacts", "profiles", "outbox", "categories", "config", "ledger"):
+            with self.subTest(cid=cid):
+                (self.cfg / "contacts.yaml").write_text(
+                    CONTACTS.replace("c-0001", cid), encoding="utf-8")
+                (self.cfg / "config.yaml").write_text("mode: draft\n", encoding="utf-8")
+                own = self.cfg / f"profiles/contacts/{cid}.md"
+                own.write_text("x\n", encoding="utf-8")
+                note = self.cfg / "notes.txt"
+                note.write_text(f"ver {cid}\n", encoding="utf-8")   # a real mention still stops it
+                rc, out, _ = self.run_cli("erase", "--contact-id", cid, "--apply")
+                self.assertEqual((rc, out["remaining"]), (2, ["notes.txt"]))
+                note.unlink()
+                (self.cfg / "old" / cid).mkdir(parents=True)        # so does a folder the owner made
+                rc, out, _ = self.run_cli("erase", "--contact-id", cid, "--apply")
+                self.assertEqual((rc, len(out["remaining"])), (2, 1))
+                (self.cfg / "old" / cid).rmdir()
+                rc, out, err = self.run_cli("erase", "--contact-id", cid, "--apply")
+                self.assertEqual((rc, out["contact_entries_removed"]), (0, 1), (out, err))
+                self.assertFalse(own.exists())
+                self.assertIn("c-0010", (self.cfg / "contacts.yaml").read_text(encoding="utf-8"))
+
     def test_bare_hash_in_utf16_is_found(self):
         raw = ("\u0142" + self.a + "\n").encode("utf-16-be")
         for cid, name, code in (("all", "notes.txt", 2), ("c-0010", "profiles/global.md", 1)):
