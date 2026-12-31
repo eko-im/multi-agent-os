@@ -939,6 +939,32 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.replace("contacts.yaml", one_left)[0], 0)
         self.assertEqual(self.write("contacts.yaml", self.BIA.replace("0002", "0010"), "--append")[0], 1)
 
+    def test_lines_of_a_lost_entry_do_not_get_a_new_id(self):
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        ledger, edits = self.state / "ledger.jsonl", self.state / "edits-ledger.md"
+        body = '    match: ["beto@example.com"]\n'
+        merged = "contacts:\n" + self.ANA + body                      # the id line was deleted
+        new = "contacts:\n" + self.ANA + "  c-0011:\n" + body
+        row = json.dumps({"contact_hmac": self.b}) + "\n"
+        for optout, record, note in (('{"contact_id": "c-0010", "ai_disabled": true}\n', "", ""),
+                                     ("broken{\n", "", ""), (None, "", ""), ("", row, ""),
+                                     ("", "", "## c-0010\n\n- be brief\n")):
+            with self.subTest(optout=optout, record=record[:8], note=note):
+                rows.unlink(missing_ok=True)
+                if optout is not None:
+                    rows.write_text(optout, encoding="utf-8")
+                ledger.write_text(record, encoding="utf-8")
+                edits.write_text(note, encoding="utf-8")
+                book.write_text(merged, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
+                self.assertEqual(book.read_text(encoding="utf-8"), merged)
+        rows.write_text('{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        self.assertIn("c-0010", self.replace("contacts.yaml", new)[2])
+        back = new.replace("c-0011", "c-0010")
+        self.assertEqual(self.replace("contacts.yaml", back, "--restore", "c-0010")[0], 0)
+        edits.write_text("## c-0001\n\n- 1 be brief\n", encoding="utf-8")  # its heading is the owner
+        self.assertEqual(self.replace("contacts.yaml", back + self.BIA)[0], 0)
+
     def test_repair_checks_only_what_may_be_lost(self):
         book, ledger = self.cfg / "contacts.yaml", self.state / "ledger.jsonl"
         foreign = json.dumps({"contact_hmac": "d" * 64}) + "\n"

@@ -848,8 +848,10 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
             owners = where.setdefault("edits-ledger.md", set())
             for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
                 titled = bool(sec and re.match(r"#{1,6}\s", sec[0]))
-                if titled:
-                    owners |= _hashes(sec[0])
+                title = re.sub(r"^\W+|\W+$", "", _norm(sec[0])) if titled else ""
+                owners |= _hashes(title)
+                if re.fullmatch(r"c-\d+", title) and title not in ids:
+                    found.add("edits-ledger.md")
                 for item in _items(sec[1:] if titled else sec):
                     m = re.match(r"\s*[-*+]\s+(\d+\s+)?(\S+)", _first_line(item))
                     if not m:
@@ -858,7 +860,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                     if _hashes(who):
                         owners |= _hashes(who)
                     elif who not in ids and (re.fullmatch(r"c-\d+", who)
-                                             or m[1] and not (titled and _hashes(sec[0]))):
+                                             or m[1] and not (_hashes(title) or title in ids)):
                         found.add("edits-ledger.md")
         elif cfg / "profiles" in p.parents:
             if p.parent == cfg / "profiles/contacts" and p.stem not in contacts:
@@ -925,7 +927,8 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         gone = {k for k in seen if _CONTACT_ID.fullmatch(k)} - set(new)
         if readable and not append:
             gone |= had - set(new)
-        lossy = not append and (not old or not readable or bool(lost_keys or gone))
+        # A new id may be given to the lines of an entry whose id line was deleted.
+        lossy = not append and (not old or not readable or bool(lost_keys or gone or set(new) - had))
         if lossy and (optout.is_file() or old):
             if not optout.is_file():
                 raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
@@ -938,8 +941,11 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
                 if not isinstance(cid, str):  # it may be about an entry that is being lost
                     raise InputError("optout.jsonl has a line that cannot be read")
                 recorded.add(cid)
-            if any(load_optout(str(optout), cid) for cid in recorded - set(new)):
-                raise InputError("the entry of a contact who opted out must stay")
+            out = [cid for cid in sorted(recorded - set(new)) if load_optout(str(optout), cid)]
+            if out:
+                shown = ", ".join(cid if ID_RE.fullmatch(cid) else "<invalid id>" for cid in out[:5])
+                raise InputError(f"the entry of a contact who opted out must stay: {shown}; if it was "
+                                 "lost, put it back with --restore <id>")
         mark = state / LAST_CONTACT
         last = mark.read_text(encoding="utf-8", errors="replace") if mark.exists() else None
         if restore - set(new):
