@@ -11,7 +11,7 @@
 | one agent or channel, on a schedule | routine |
 | one agent or channel, when a service sends an event | webhook routine |
 | several steps, agents, conditions or approvals | workflow |
-| a script on the same computer wakes an agent | Local scripts (agent settings → Permissions: **Off** by default, **View only** or **Full**) |
+| a script on the same computer wakes an agent | Local scripts set to **Full** (agent settings → Permissions; **Off** by default; **View only** cannot wake it) |
 
 ## Facts
 - **To create one:** ask the agent in its chat, with the time and the time zone (`create_routine` has hourly, daily, weekdays, weekly, monthly, interval, advanced, custom and once), or open the agent settings → **Routines**.

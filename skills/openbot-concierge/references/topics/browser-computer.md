@@ -20,8 +20,8 @@
 - Computer Use needs Screen Recording and Accessibility on macOS. Windows and Linux ask for no permission (`docs/TROUBLESHOOTING.md`).
 - On Linux, X11 is the fully supported session for Computer Use (`docs/TROUBLESHOOTING.md`). Remote desktop works on x64 and arm64 in an X11 session, not under Wayland (`README.md`).
 
-- Glide is not governed by an agent's Computer Use switch. It starts listening and controlling only after **Start Glide**, asks before a final step such as send, pay or permanent deletion, and on a joined server needs the server and app updated (`README.md`, `docs/architecture/computer-use.md`, Glide).
-- Using the signed-in Chrome also needs the user to turn on remote debugging in the browser and allow the connection (`PRIVACY.md`).
+- Glide is not governed by an agent's Computer Use switch. The first time, listening and screen control wait for **Start Glide**; later openings follow **Share the screen** (on by default) with no new prompt, changed in Settings → Glide. It asks first before it sends, pays or deletes for good. On a joined server, update the server and the app (`PRIVACY.md`, Glide; `README.md`; `docs/architecture/computer-use.md`).
+- Computer Use can also use the user's open Chrome profiles (**Use signed-in browser profiles** in Settings → Computer Use, on by default), once the user enables remote debugging there and accepts the connection. The extension limits below do not cover this path (`PRIVACY.md`).
 
 ## Traps
 - With **Share the screen** on, Glide can see the whole display, and the pictures go to the server and the model provider (`PRIVACY.md`, Glide).

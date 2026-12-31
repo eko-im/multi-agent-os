@@ -103,7 +103,7 @@ Traps of each source: [`references/sources.md`](./references/sources.md).
 | Browser, Computer Use and Glide | `references/topics/browser-computer.md` | sign-ins, takeover, screen control |
 | Servers, phone, Server Links | `references/topics/servers.md` | VPS, Docker, hosted, mobile, linking servers |
 | Troubleshooting | `references/topics/troubleshooting.md` | errors, logs, lost chats, bug reports |
-| Pricing and license | `references/topics/pricing-license.md` | commercial use, seats, server plans, credits |
+| Pricing and license | `references/topics/pricing-license.md` | commercial use, licenses, server plans, credits |
 
 "What is new?" and "is this fixed?" need no topic file. Get the latest tag from
 `https://api.github.com/repos/openbot-hub/openbot/releases/latest`, read `CHANGELOG.md` at that tag, and

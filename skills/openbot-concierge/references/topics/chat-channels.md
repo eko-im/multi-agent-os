@@ -23,7 +23,7 @@ Slack, Discord, Telegram and WhatsApp (`docs/messaging.md`). Anything else is no
 - Any agent can post to a connected place, also from a routine, with `messaging_post`. There is no list of allowed channels and no approval (`docs/messaging.md`, Posts that an agent sends).
 - A routine's answer also goes to a chat when the user selects it in **Send answers to**; an agent cannot set it (same section).
 - An approval too long for one message offers only **Deny** in the chat app; allow it in OpenBot (`docs/messaging.md`).
-- WhatsApp voice messages reach the agent as text, transcribed by a speech model installed on the host; with none, there is no text (`docs/messaging.md`, Voice messages as text).
+- A WhatsApp voice message reaches the agent as the audio file plus its text, transcribed by a speech model installed on the host; with no model there is only the file (`docs/messaging.md`, Voice messages as text).
 - A linked WhatsApp number drops after about 30 days unused (OpenBot shows it online once a day) or about 14 days with the phone unused (`docs/messaging.md`).
 
 ## Traps

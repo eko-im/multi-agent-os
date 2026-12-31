@@ -12,7 +12,7 @@
 - 1Password, Bitwarden and Proton Pass can share logins (`docs/architecture/integrations.md`).
 - A card can have a limit for each payment and for each day. Without limits, each payment asks, and the first use of a card on a site always waits for the owner (`docs/architecture/browser.md`, Card payments; `PRIVACY.md`).
 
-- Redaction has gaps: a login password is hidden in chats, logs and exports only after OpenBot filled it (or typed and saved it), until OpenBot stops; values under 4 characters are never hidden, and 4 to 7 digit values only next to a word such as "PIN" or "password" (`PRIVACY.md`).
+- Redaction has gaps: OpenBot masks a login password in chats, logs and exports only once it has filled it (or typed and saved it), and only until it stops. Values shorter than 4 characters stay visible; those of 4 to 7 digits are masked only beside words like "PIN" or "password" (`PRIVACY.md`).
 
 ## Traps
 - **"Only this agent" is not a wall.** All agents run as the same system user, so every agent on the server can read the key files of the others. The choice controls who is *given* the key (`PRIVACY.md`). For separation, use another server or OS account.
