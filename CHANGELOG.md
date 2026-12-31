@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed — `owner-style-drafter`: erase finds contacts in UTF-16 files
+### Fixed — `owner-style-drafter`: erase finds contacts in UTF-16 and UTF-32 files
 
 - An id that may be a common word, such as `contacts`, no longer blocks an erase for good: the owner
   reads the files in `label_only` and repeats with `--labels-reviewed`.
@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New `contacts.py write`: every mode writes through it, under the same lock as `erase --apply`, so a
   contact or an opt-out added during an erase is not lost. Erase also stops when a file changed
   outside the lock.
-- `contacts.py erase` finds a contact named by the first word of a UTF-16 file, and labels with
+- `contacts.py erase` finds a contact named by the first word of a UTF-16 or UTF-32 file, and labels with
   letters outside Latin-1 there.
 - The report masks a number at the start of an outbox file name unless it looks like a timestamp
   (a landline may look like one), and a refusal names the file

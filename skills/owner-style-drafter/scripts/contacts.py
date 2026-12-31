@@ -336,13 +336,13 @@ class Tree:
             self.text[p] = raw.decode("utf-8", "replace") + "\n" + \
                 raw.replace(b"\0", b"").decode("latin-1")
 
-    def as_utf16(self, p: Path):
-        """A file that is not UTF-8, read as UTF-16, one reading at a time: only for finding
+    def as_wide(self, p: Path):
+        """A file that is not UTF-8, read as UTF-16 and UTF-32, one reading at a time: only for finding
         names, never parsed. A name glued to other letters in a binary file can still be missed."""
         if p in self.not_utf8:
             raw = p.read_bytes()
-            for enc in ("utf-16-le", "utf-16-be"):
-                for start in (0, 1):
+            for enc, width in (("utf-16-le", 2), ("utf-16-be", 2), ("utf-32-le", 4), ("utf-32-be", 4)):
+                for start in range(width):
                     yield raw[start:].decode(enc, "replace")
 
     def rel(self, p: Path) -> str:
@@ -511,7 +511,7 @@ def _check_records(tree: Tree, profiles: Path, drafts: list[Path], owners: list,
     stored = set(owners)
     for p, text in tree.text.items():
         if profiles in p.parents:
-            stored |= _hashes(text).union(*map(_hashes, tree.as_utf16(p)))
+            stored |= _hashes(text).union(*map(_hashes, tree.as_wide(p)))
     for p in drafts:
         found = _hashes(p.name)
         if not found:
@@ -639,7 +639,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             elif p == optout or p in (mark, contact_mark) and _MARK.fullmatch(text):  # a number names nobody
                 continue
             kinds = {names.mentions(rel, who, path=True)}
-            for t in chain((rel, text), tree.as_utf16(p)):
+            for t in chain((rel, text), tree.as_wide(p)):
                 kinds.add(names.mentions(t, who))
                 if everyone and _hashes(t):  # no key needed to see a hash
                     kinds.add("sure")

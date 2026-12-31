@@ -572,9 +572,9 @@ class ContactsTests(unittest.TestCase):
                 self.assertEqual((rc, out["rules_to_fix_in"]), (2, ["global.md"]))
                 self.assertIn(rule, text)
 
-    def test_utf16_first_word_and_non_latin_label_are_found(self):
+    def test_utf16_and_utf32_first_word_and_non_latin_label_are_found(self):
         book = CONTACTS.replace("Ana Exemplo", "Łukasz Test")
-        for enc in ("utf-16", "utf-16-le", "utf-16-be"):
+        for enc in ("utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be"):
             for text, field in (("ana@example.com is a friend", "remaining"),
                                 ("oi Łukasz Test", "label_only")):
                 for pad in (b"", b"\0"):
