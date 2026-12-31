@@ -2,13 +2,13 @@
 # Tests for scripts/check-mode-regressions.sh in an isolated temporary git repository.
 set -euo pipefail
 
-HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
-CHECK="$ROOT/scripts/check-mode-regressions.sh"
-
 # Do not let an invoking hook redirect git commands to another repository.
 while IFS= read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
+CHECK="$ROOT/scripts/check-mode-regressions.sh"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
