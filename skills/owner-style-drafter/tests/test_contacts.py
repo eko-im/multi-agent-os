@@ -1038,6 +1038,41 @@ class ContactsTests(unittest.TestCase):
         text = book.read_text(encoding="utf-8").replace("b@", "n@")
         self.assertEqual(self.replace("contacts.yaml", text)[0], 1)
 
+    def test_missing_optout_is_a_loss_unless_the_install_is_new(self):
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        both = "contacts:\n" + self.ANA + self.BIA
+        book.unlink(missing_ok=True)
+        rows.unlink()
+        self.assertEqual(self.write("contacts.yaml", both, "--expect", "new")[0], 0)
+        book.unlink()
+        (self.state / "edits-ledger.md").write_text("- 1 c-0002 x\n", encoding="utf-8")
+        for flags in ((), ("--records-reviewed",), ("--restore", "c-0002")):
+            with self.subTest(flags=flags):
+                rc, _, err = self.write("contacts.yaml", both, "--expect", "new", *flags)
+                self.assertEqual(rc, 1)
+                self.assertIn("optout.jsonl is missing", err)
+
+    def test_orphan_anywhere_in_the_edits_ledger(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        for note in (f"{self.b} be brief\n", f"- 1 {self.a} x\n  {self.b} y\n",
+                     "## beto (friend of c-0001)\n\n- 1 c-0010 b\n", "## c-0001 / c-0010\n\n- 1 b\n",
+                     "## Preferences c-0010\n\n- 1 b\n"):
+            with self.subTest(note=note):
+                edits.write_text(note, encoding="utf-8")
+                book.write_text("contacts:\n" + self.ANA + "\tbroken\n", encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA)[0], 1)
+
+    def test_change_next_to_an_id_indented_too_far(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        for body in ('    c-0010:\n    match: ["b@example.com"]\n', '    c-0010: "b@example.com"\n',
+                     '    match: [c-0010: {match: ["b@example.com"]}]\n'):
+            with self.subTest(body=body):
+                old = "contacts:\n  c-0001:\n    category: friends\n" + body
+                book.write_text(old, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", old.replace("b@", "n@"))[0], 1)
+
     def test_id_in_a_comment_is_not_an_entry(self):
         book = self.cfg / "contacts.yaml"
         text = "contacts:\n" + self.ANA + "# example: {c-9999: unused}\n"

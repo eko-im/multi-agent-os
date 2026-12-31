@@ -800,7 +800,11 @@ def _misplaced(text: str) -> dict[tuple, str]:
     data = _parse_contacts(text)
     found = {(k,): repr(v) for k, v in data.items() if k != "contacts"}
     for cid, contact in (data.get("contacts") or {}).items():
+        if any(_CONTACT_ID.fullmatch(k) for k in contact):
+            found[cid,] = repr(contact)
         for k, v in contact.items():
+            if k == "match" and any(re.search(r":\s|\{", str(x)) for x in v or []):
+                found[cid, k] = repr(v)
             if isinstance(v, dict) or isinstance(v, str) and v[:1] in ("{", "[") \
                     or k != "match" and isinstance(v, list) and any(":" in str(x) for x in v):
                 found[cid, k] = repr(v)
@@ -857,11 +861,26 @@ def _have_records(cfg: Path, state: Path, cids: set[str]) -> bool:
     return bool(stored and stored & {contact_hmac(cid) for cid in cids})
 
 
+def _has_state(cfg: Path, state: Path) -> bool:
+    """Whether the skill was already in use, so that a missing optout.jsonl is a loss."""
+    return any(text.strip() and p.name != ".DS_Store" and (
+        cfg / "profiles" in p.parents or state / "outbox" in p.parents
+        or p.parent == state and p.name in ("ledger.jsonl", "edits-ledger.md", LAST_ID, LAST_CONTACT))
+        for p, text in Tree(cfg, state).text.items())
+
+
+def _owns(title: str, ids: set[str]) -> bool:
+    """Whether a heading names a known contact as the owner of the edits below it: it starts with
+    the id, or names known "c-<n>" ids and no unknown one."""
+    named = set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", title))
+    first = re.match(r"[\w-]+", title)
+    return named <= ids and bool(named or first and first[0] in ids)
+
+
 def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
     """Where a stored record belongs to none of these contacts. The ledger may be damaged too, so
     its lines are searched and not parsed."""
     tree, ids = Tree(cfg, state), {_norm(cid) for cid in contacts}
-    known_id = _any_of(ids)
     where: dict[str, set[str]] = {}  # place -> hashes that own a record there
     found = set()
     for p, text in tree.text.items():
@@ -873,7 +892,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
         elif state / "outbox" in p.parents:
             where.setdefault("outbox", set()).update(_hashes(p.name))
         elif p == state / "edits-ledger.md":
-            owners = where.setdefault("edits-ledger.md", set())
+            where["edits-ledger.md"] = _hashes(text).union(*map(_hashes, tree.as_wide(p)))
             above: list[tuple[int, bool]] = []  # as in erase, a heading owns what is below it
             for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
                 titled = bool(sec and re.match(r"#{1,6}\s", sec[0]))
@@ -881,8 +900,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                 if titled:
                     level = len(sec[0]) - len(sec[0].lstrip("#"))
                     above = [a for a in above if a[0] < level]
-                    above.append((level, bool(_hashes(title) or known_id.search(title))))
-                owners |= _hashes(title)
+                    above.append((level, bool(_hashes(title) or _owns(title, ids))))
                 if (m := re.match(r"c-\d+(?![\w-])", title)) and m[0] not in ids:
                     found.add("edits-ledger.md")
                 for item in _items(sec[1:] if titled else sec):
@@ -890,9 +908,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                     if not m:
                         continue
                     who = re.sub(r"^\W+|\W+$", "", _norm(m[2]))
-                    if _hashes(who):
-                        owners |= _hashes(who)
-                    elif who not in ids and (re.fullmatch(r"c-\d+", who)
+                    if not _hashes(who) and who not in ids and (re.fullmatch(r"c-\d+", who)
                                              or m[1] and not any(owned for _, owned in above)):
                         found.add("edits-ledger.md")
         elif cfg / "profiles" in p.parents:
@@ -976,7 +992,7 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         hidden = readable and old and bool(_misplaced(was).items() - _misplaced(text).items())
         lossy = not append and (not old or not readable or moved or hidden or _repeats_a_key(was)
                                 or bool(lost_keys or gone or set(new) - had))
-        if lossy and (optout.is_file() or old):
+        if lossy and (optout.is_file() or old or _has_state(cfg, state)):
             if not optout.is_file():
                 raise InputError("optout.jsonl is missing; opt-outs cannot be checked; ask the owner "
                                  "to restore it from a backup")

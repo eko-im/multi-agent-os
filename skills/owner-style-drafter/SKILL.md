@@ -107,7 +107,7 @@ To repair or replace `contacts.yaml`:
 
 1. Keep every entry of the old text. To only add a contact, use `--append` instead.
 2. The run is refused if stored records or an opt-out would have no contact after a replacement that
-   drops a key from any entry, adds a contact, moves an address, or repairs a misplaced entry, a
+   drops a key from any entry, adds a contact, moves an address or a label, or repairs a misplaced entry, a
    repeated key or a damaged file. The message says where the records are.
 3. Put the missing entry back from a backup, with `--restore <id>` if its id is refused.
 4. Only when the owner confirms that no entry is missing (old records after a key rotation, for
