@@ -9,7 +9,8 @@ one value. The key comes only from OWNER_STYLE_DRAFTER_HMAC_KEY.
   resolve                   stdin: every To/Cc/Bcc handle of ONE message, one per line
   erase   --contact-id ID|all [--apply] [--labels-reviewed] [--rules-reviewed]
                             plan by default; --apply changes files; --labels-reviewed says the
-                            owner checked the files where only a label (a common word) matched;
+                            owner checked the files where only a label, or an id that may be
+                            a common word, matched;
                             --rules-reviewed says the same of `rules_to_review_in`
 
 Exit codes: 0 = done, nothing left; 2 = resolve: not attributable, erase: `remaining`,
@@ -360,10 +361,8 @@ _DRAFT_TS = re.compile(
     r"|[ _-][0-2]\d([:.-]?)[0-5]\d(?:\2[0-5]\d(?:[.,]\d{3}(?:\d{3})?)?)?)?z?)(?!\d)")
 
 
-# Names the skill itself gives to files and folders; one of them may equal a contact id.
-_LAYOUT = re.compile(
-    r"(?:contacts\.yaml|config\.yaml|optout\.jsonl|ledger\.jsonl|edits-ledger\.md|profiles/global\.md"
-    r"|profiles(?:/contacts|/categories)?|outbox)(?=/|$)")
+# The documented id form (c-0007). Any other id may be a common word such as "contacts".
+_OPAQUE_ID = re.compile(r"[a-z]+-\d+")
 
 
 class Names:
@@ -376,17 +375,15 @@ class Names:
         for cid in contacts:
             self.owner.setdefault(_norm(cid), set()).add(cid)
         self.records = set(self.owner)  # ids and hashes say whose record it is
-        for cid, contact in contacts.items():
-            for handle in _handles(contact):
-                self.owner.setdefault(_norm(handle), set()).add(cid)
+        handles = {(cid, _norm(h)) for cid, c in contacts.items() for h in _handles(c)}
+        for cid, handle in handles:
+            self.owner.setdefault(handle, set()).add(cid)
+        self.words = {(cid, _norm(cid)) for cid in contacts
+                      if not _OPAQUE_ID.fullmatch(_norm(cid))} - handles
         labels = {cid: _plain(str(c.get("label") or "")) for cid, c in contacts.items()}
         self.labels = {cid: v for cid, v in labels.items() if v and "{" not in v}
         self.certain = _any_of(self.owner)
-        # A file name may write "Beto Exemplo" as "Beto_Exemplo", and the reverse.
-        words = [[w for w in re.split(r"[ _]+", v) if w] for v in self.labels.values()]
-        alts = "|".join(sorted(("[ _]+".join(map(re.escape, w)) for w in words if w),
-                               key=len, reverse=True)) or "(?!)"
-        self.in_paths = re.compile(rf"(?<![^\W_])(?:{alts})(?![^\W_])")
+        self.in_paths = self._path_pattern(set(self.labels))
         self.by_ids: dict[frozenset, re.Pattern] = {}
 
     def record_owners(self, text: str) -> set[str]:
@@ -399,11 +396,23 @@ class Names:
             self.by_ids[key] = _any_of({v for cid, v in self.labels.items() if cid in ids})
         return self.by_ids[key]
 
-    def mentions(self, text: str, ids: set[str]) -> str:
-        """'' when the text names none of `ids`, 'label' when only a label matched."""
-        if any(self.owner[w] & ids for w in set(self.certain.findall(_norm(text)))):
+    def _path_pattern(self, ids: set[str]) -> re.Pattern:
+        # A file name may write "Beto Exemplo" as "Beto_Exemplo", and the reverse.
+        words = [[w for w in re.split(r"[ _]+", v) if w]
+                 for cid, v in self.labels.items() if cid in ids]
+        alts = "|".join(sorted(("[ _]+".join(map(re.escape, w)) for w in words if w),
+                               key=len, reverse=True)) or "(?!)"
+        return re.compile(rf"(?<![^\W_])(?:{alts})(?![^\W_])")
+
+    def mentions(self, text: str, ids: set[str], path: bool = False) -> str:
+        """'' when the text names none of `ids`; 'label' when only a label matched, or an id that
+        may be a common word."""
+        hits = {(cid, w) for w in set(self.certain.findall(_norm(text)))
+                for cid in self.owner[w] & ids}
+        if hits - self.words:
             return "sure"
-        return "label" if self._label_pattern(ids).search(_plain(text)) else ""
+        labels = self._path_pattern(ids) if path else self._label_pattern(ids)
+        return "label" if hits or labels.search(_plain(text)) else ""
 
     def mask(self, rel: str) -> str:
         rel = HMAC_RE.sub("<contact>", self.certain.sub("<contact>", _norm(rel)))
@@ -478,6 +487,12 @@ def _replace_all(writes: dict[Path, str]) -> None:
     finally:
         for tmp, _ in ready:
             os.unlink(tmp)
+
+
+def _changed(tree: Tree, paths: set[Path]) -> bool:
+    """Whether a file differs from the snapshot. This is not a lock: a write in the instant
+    between this check and the replacement is still lost."""
+    return any(p.read_bytes() != tree.text[p].encode("utf-8") for p in paths)
 
 
 def _check_records(tree: Tree, profiles: Path, drafts: list[Path], owners: list, known: set[str]):
@@ -603,12 +618,11 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             rel = tree.rel(p)
             who = ids
             if p == book:  # judged by its final content, where a kept entry is allowed
-                text, who = re.sub(r"(?m)^([\"']?)contacts\1\s*:", "", new_book, count=1), ids - keep
+                text, who = new_book, ids - keep
             elif p == optout:
                 continue
-            kinds = set()
-            for t in chain((_LAYOUT.sub("", rel, count=1) if _LAYOUT.match(rel) else rel, text),
-                           tree.as_utf16(p)):
+            kinds = {names.mentions(rel, who, path=True)}
+            for t in chain((rel, text), tree.as_utf16(p)):
                 kinds.add(names.mentions(t, who))
                 if everyone and _hashes(t):  # no key needed to see a hash
                     kinds.add("sure")
@@ -628,6 +642,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
     report["files_deleted"] = len(deletes)
     clean = judge(tree, {p: writes.get(p, t) for p, t in files.items() if p not in deletes})
     if apply:
+        if _changed(tree, {book, optout, *writes}):
+            raise InputError("a file changed during the run; run the same command again")
         try:
             _replace_all(writes)
             for p in deletes:
@@ -635,6 +651,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             now = Tree(cfg, state)
             clean = judge(now, now.text)
             # The entry goes last, and only when nothing else is left, so a run can be repeated.
+            if _changed(tree, {book, optout}):  # an entry or an opt-out was added meanwhile
+                raise InputError("changed during the run")
             if clean and new_book != files[book]:
                 _replace_all({book: new_book})
         except (OSError, InputError) as exc:

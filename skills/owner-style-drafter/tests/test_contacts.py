@@ -583,27 +583,74 @@ class ContactsTests(unittest.TestCase):
                         rc, out, _ = self.erase_ana()
                         self.assertEqual((rc, out[field]), (2, ["notes.txt"]))
 
-    def test_id_equal_to_a_layout_name_can_be_erased(self):
-        for cid in ("contacts", "profiles", "outbox", "categories", "config", "ledger"):
+    def test_id_that_may_be_a_common_word_needs_the_owner(self):
+        template = (Path(__file__).resolve().parent.parent / "templates")
+        for cid in ("contacts", "profiles", "outbox", "categories", "config", "ledger", "global",
+                    "2026"):
             with self.subTest(cid=cid):
                 (self.cfg / "contacts.yaml").write_text(
-                    CONTACTS.replace("c-0001", cid), encoding="utf-8")
-                (self.cfg / "config.yaml").write_text("mode: draft\n", encoding="utf-8")
+                    CONTACTS.replace("c-0001:", f"{cid}:"), encoding="utf-8")
+                (self.cfg / "config.yaml").write_text(
+                    (template / "config.default.yaml").read_text(encoding="utf-8"), "utf-8")
+                (self.cfg / "profiles/global.md").write_text(
+                    f"## Pooled\n\n| Field | Value | contacts |\n|---|---|---|\n"
+                    f"| x | 1 | {self.b} |\n", encoding="utf-8")
                 own = self.cfg / f"profiles/contacts/{cid}.md"
                 own.write_text("x\n", encoding="utf-8")
-                note = self.cfg / "notes.txt"
-                note.write_text(f"ver {cid}\n", encoding="utf-8")   # a real mention still stops it
-                rc, out, _ = self.run_cli("erase", "--contact-id", cid, "--apply")
-                self.assertEqual((rc, out["remaining"]), (2, ["notes.txt"]))
-                note.unlink()
-                (self.cfg / "old" / cid).mkdir(parents=True)        # so does a folder the owner made
-                rc, out, _ = self.run_cli("erase", "--contact-id", cid, "--apply")
-                self.assertEqual((rc, len(out["remaining"])), (2, 1))
-                (self.cfg / "old" / cid).rmdir()
+                (self.state / "ledger.jsonl").write_text(
+                    json.dumps({"contact_hmac": self.b}) + "\n", encoding="utf-8")
+                (self.cfg / "outbox").mkdir(exist_ok=True)           # not the skill's own folder
                 rc, out, err = self.run_cli("erase", "--contact-id", cid, "--apply")
+                self.assertEqual((rc, out["remaining"]), (0 if cid == "2026" else 2, []), err)
+                if cid == "outbox":
+                    self.assertGreaterEqual(len(out["label_only"]), 2)   # both folders
+                if rc:
+                    rc, out, err = self.run_cli("erase", "--contact-id", cid, "--apply",
+                                                "--labels-reviewed")
                 self.assertEqual((rc, out["contact_entries_removed"]), (0, 1), (out, err))
                 self.assertFalse(own.exists())
                 self.assertIn("c-0010", (self.cfg / "contacts.yaml").read_text(encoding="utf-8"))
+
+    def test_address_still_blocks_when_the_id_is_a_common_word(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS.replace("c-0001:", "contacts:"), "utf-8")
+        (self.cfg / "notes.txt").write_text("ana@example.com", encoding="utf-8")
+        rc, out, _ = self.run_cli("erase", "--contact-id", "contacts", "--apply",
+                                  "--labels-reviewed")
+        self.assertEqual((rc, out["remaining"]), (2, ["notes.txt"]))
+
+    def test_label_with_underscore_in_a_file_name_is_found(self):
+        for name in ("Ana_Exemplo.txt", "Ana Exemplo.txt", "ana__exemplo-2.txt"):
+            with self.subTest(name=name):
+                (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+                (self.cfg / name).write_text("x", encoding="utf-8")
+                rc, out, _ = self.erase_ana()
+                self.assertEqual((rc, len(out["label_only"])), (2, 1))
+                self.assertNotIn("exemplo", json.dumps(out).lower())
+                (self.cfg / name).unlink()
+
+    def test_contact_or_optout_added_during_the_run_is_not_lost(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        import contacts
+        from unittest import mock
+        book, real = self.cfg / "contacts.yaml", contacts._replace_all
+        for target, extra in ((book, '  c-0099:\n    label: "Novo"\n'),
+                              (self.state / "optout.jsonl",
+                               '{"contact_id": "c-0001", "ai_disabled": true, "ts": "2026"}\n')):
+            with self.subTest(target=target.name):
+                book.write_text(CONTACTS, encoding="utf-8")
+
+                def late(writes):
+                    real(writes)
+                    with target.open("a", encoding="utf-8") as fh:
+                        fh.write(extra)
+                with mock.patch.object(contacts, "_replace_all", late), \
+                        mock.patch.dict(os.environ, {"OWNER_STYLE_DRAFTER_HMAC_KEY": "k" * 64}):
+                    with self.assertRaises(contacts.Partial):
+                        contacts.erase(self.cfg, self.state, "c-0001", True, False)
+                text = book.read_text(encoding="utf-8")
+                self.assertIn("c-0001", text)
+                self.assertIn(extra, target.read_text(encoding="utf-8"))
 
     def test_bare_hash_in_utf16_is_found(self):
         raw = ("\u0142" + self.a + "\n").encode("utf-16-be")
