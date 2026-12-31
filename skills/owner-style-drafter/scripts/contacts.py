@@ -12,6 +12,9 @@ one value. The key comes only from OWNER_STYLE_DRAFTER_HMAC_KEY.
                             owner checked the files where only a label, or an id that may be
                             a common word, matched;
                             --rules-reviewed says the same of `rules_to_review_in`
+  write   --path P (--append | --expect SHA256|new)
+                            stdin: the text to add, or the whole new file. Takes the same lock as
+                            erase. SHA256 is of the version that was read; "new" = no file yet
 
 Exit codes: 0 = done, nothing left; 2 = resolve: not attributable, erase: `remaining`,
 `label_only`, `rules_to_review_in` or an `unverifiable_*` count needs the owner; 1 = refused,
@@ -20,6 +23,8 @@ nothing was changed; 3 = failed part way, run the same command again. Output nev
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -27,6 +32,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unicodedata
 from itertools import chain
 from pathlib import Path
@@ -62,7 +68,11 @@ def _parse_contacts(text: str) -> dict:
 
 
 def load_contacts(cfg: Path) -> dict:
-    contacts = _parse_contacts(_read_text(str(cfg / "contacts.yaml"), "contacts")).get("contacts")
+    return _contacts_in(_read_text(str(cfg / "contacts.yaml"), "contacts"))
+
+
+def _contacts_in(text: str) -> dict:
+    contacts = _parse_contacts(text).get("contacts")
     if contacts is None:
         return {}
     if not isinstance(contacts, dict) or not all(isinstance(c, dict) for c in contacts.values()):
@@ -638,7 +648,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
     report["files_deleted"] = len(deletes)
     clean = judge(tree, {p: writes.get(p, t) for p, t in files.items() if p not in deletes})
     if apply:
-        # Not a lock: a write in the instant between a check and the change is not seen.
+        # The lock keeps other runs out; this catches an editor that does not take it.
         if Tree(cfg, state).text != files:
             raise InputError("a file changed during the run; run the same command again")
         try:
@@ -659,6 +669,88 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
     return (0 if clean else 2), report
 
 
+LOCK_WAIT = 10.0  # seconds
+
+
+@contextlib.contextmanager
+def _locked(cfg: Path, state: Path):
+    """One writer at a time: erase --apply and write hold this on both folders. It leaves no file
+    behind, and the system releases it when the process ends."""
+    fds: list[int] = []
+    limit = time.monotonic() + LOCK_WAIT
+    try:
+        for folder in sorted({cfg, state}):
+            try:
+                fds.append(os.open(folder, os.O_RDONLY | os.O_DIRECTORY))
+            except OSError:
+                raise InputError("the config or state folder cannot be opened") from None
+            while True:
+                try:
+                    fcntl.flock(fds[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= limit:
+                        raise InputError("another run is writing; try again") from None
+                    time.sleep(0.05)
+        yield
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+_CFG_FILE = re.compile(r"contacts\.yaml|profiles/(?:global|categories/[\w-]+|contacts/[\w-]+)\.md")
+_STATE_FILE = re.compile(r"optout\.jsonl|ledger\.jsonl|edits-ledger\.md|outbox/[^/\\\0]+\.md")
+
+
+def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str | None) -> dict:
+    """Add to or replace one documented file. The caller holds the lock."""
+    root = cfg if _CFG_FILE.fullmatch(rel) else state if _STATE_FILE.fullmatch(rel) else None
+    if root is None:
+        raise InputError("--path is not a documented contacts, profile, ledger or outbox file")
+    if append == bool(expect):
+        raise InputError("use either --append or --expect")
+    if rel == "optout.jsonl" and not append:
+        raise InputError("optout.jsonl only accepts --append")
+    p = root / rel
+    if p.resolve() != p:
+        raise InputError("a symbolic link was found under the config or state folder")
+    old = p.read_bytes() if p.exists() else None
+    added = text
+    if append:
+        if old is None:
+            raise InputError("the file to append to does not exist; use --expect new")
+        before = old.decode("utf-8")
+        text = before + ("\n" if before and not before.endswith("\n") else "") + added
+    elif expect != ("new" if old is None else hashlib.sha256(old).hexdigest()):
+        raise InputError("the file changed since it was read; read it again")
+    if "\0" in added or not added.strip():
+        raise InputError("the text is empty or has a NUL byte")
+    text = text.rstrip("\n") + "\n"
+    if rel == "contacts.yaml":
+        _contacts_in(text)
+    else:  # a contact erased meanwhile must not come back through a late write
+        contacts = load_contacts(cfg)
+        stored = _hashes(rel) | _hashes(added)
+        if stored and stored - {contact_hmac(cid) for cid in contacts}:
+            raise InputError("the text or file name has the hash of an unknown contact")
+        if rel.startswith("profiles/contacts/") and p.stem not in contacts:
+            raise InputError("unknown contact id")
+        rows = [ln for ln in added.split("\n") if ln.strip()]
+        if rel == "ledger.jsonl":
+            _ledger_owners(rows)
+        elif rel == "optout.jsonl":
+            try:
+                known = all(r["contact_id"] in contacts and isinstance(r["ai_disabled"], bool)
+                            for r in map(json.loads, rows))
+            except (json.JSONDecodeError, KeyError, TypeError):
+                known = False
+            if not known:
+                raise InputError("an opt-out line needs a known contact_id and ai_disabled")
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _replace_all({p: text})
+    return {"written": True, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+
+
 def _roots(args) -> tuple[Path, Path]:
     env, home = os.environ, Path.home()
     cfg = args.config_dir or env.get("OWNER_STYLE_DRAFTER_HOME") or \
@@ -675,22 +767,30 @@ class _Args(argparse.ArgumentParser):
 
 def main(argv=None) -> int:
     p = _Args(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["hmac", "resolve", "erase"])
+    p.add_argument("command", choices=["hmac", "resolve", "erase", "write"])
     p.add_argument("--contact-id", dest="contact_id")
     p.add_argument("--apply", action="store_true")
     p.add_argument("--labels-reviewed", dest="labels_reviewed", action="store_true")
     p.add_argument("--rules-reviewed", dest="rules_reviewed", action="store_true")
+    p.add_argument("--path", default="")
+    p.add_argument("--append", action="store_true")
+    p.add_argument("--expect")
     p.add_argument("--config-dir")
     p.add_argument("--state-dir")
     try:
         args = p.parse_args(argv)
         cfg, state = _roots(args)
         cid = args.contact_id
-        if args.command != "resolve" and not (cid and ID_RE.fullmatch(cid)):
+        if args.command in ("hmac", "erase") and not (cid and ID_RE.fullmatch(cid)):
             raise InputError("--contact-id is missing or invalid")
         if args.command == "erase":
-            code, out = erase(cfg, state, cid, args.apply, args.labels_reviewed,
-                              args.rules_reviewed)
+            with _locked(cfg, state) if args.apply else contextlib.nullcontext():
+                code, out = erase(cfg, state, cid, args.apply, args.labels_reviewed,
+                                  args.rules_reviewed)
+        elif args.command == "write":
+            text = sys.stdin.buffer.read().decode("utf-8")
+            with _locked(cfg, state):
+                code, out = 0, write(cfg, state, args.path, text, args.append, args.expect)
         elif args.command == "hmac":
             if cid not in load_contacts(cfg):
                 raise InputError("unknown contact id")

@@ -44,6 +44,8 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
 ## Permissions and hygiene
 
 - Create both roots with `umask 077`: directories `700`, files `600`.
+- After `setup`, write these files only with `scripts/contacts.py write` (one lock, shared with
+  `erase`); `config.yaml` is the exception.
 - If `$CFG` or `$STATE` resolves inside a git work tree, stop and ask the owner to move it.
 - `contact_hmac` = HMAC-SHA256 over `owner-style-drafter/contact/v1:<contact-id>`, all 64 hex
   characters, from `scripts/contacts.py hmac`. It uses the opaque id, never an address, so all

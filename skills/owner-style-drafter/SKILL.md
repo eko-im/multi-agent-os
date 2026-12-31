@@ -75,6 +75,21 @@ Below that, inherit the category and say so in the draft notes. Taxonomy:
 [references/relationship-taxonomy.md](references/relationship-taxonomy.md). Profile fields:
 [references/profile-schema.md](references/profile-schema.md).
 
+## Writing files
+
+After `setup`, every mode writes `contacts.yaml`, `profiles/`, `optout.jsonl`, `ledger.jsonl`,
+`edits-ledger.md` and `outbox/` **only** through `contacts.py write`, never with an edit tool or a
+shell redirect. It holds the lock that `erase` holds, and refuses data of a contact that is no
+longer in `contacts.yaml`. `--path` is relative to `$CFG` or `$STATE`:
+
+- add lines: `python3 scripts/contacts.py write --path optout.jsonl --append < new-lines`
+- replace a file: read it, take its SHA-256, then
+  `python3 scripts/contacts.py write --path profiles/global.md --expect <sha256> < whole-file`
+- create a file: the same with `--expect new`.
+
+Exit 1 = nothing was written. If the file changed since it was read, read it again and redo the
+change; never retry with the old text. `config.yaml` is outside the lock, so `kill` never waits.
+
 ## Modes
 
 ### `setup` (consent first)
@@ -244,9 +259,11 @@ ledger outside the `Rules` list, or in some other form than `(ledger: 1, 2)`: be
 or Measured block is deleted with it), rewrites real references in that form, then repeats with
 `--rules-reviewed`, which also deletes a rule of this contact that has such a mention. Exit 1 = refused, nothing was changed (bad file, symbolic link, or stored
 hashes that this key does not explain). Exit 3 = failed part way: run the same command again.
-Never replace it with hand edits. Do not run `draft` or `feedback` during an erase: there is no lock.
-Erase compares every file with its first reading before it writes and before it removes the contact
-entry, and stops on a difference (exit 1 or 3); a change in the instant after a check is not seen.
+Never replace it with hand edits. Erase and `contacts.py write` hold the same lock, so
+no run of this skill can write during an erase. A program that ignores the lock (a text editor) is
+only caught by comparison: erase compares every file with its first reading before it writes and
+before it removes the contact entry, and stops on a difference (exit 1 or 3). Do not edit these
+files by hand during an erase.
 
 It deletes that contact's profile, outbox entries, ledger lines, edit entries, the rules
 promoted from those edits to any profile (`ledger: <n>`; a rule whose reference also lists another

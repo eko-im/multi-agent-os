@@ -675,6 +675,86 @@ class ContactsTests(unittest.TestCase):
                 self.assertIn(extra, target.read_text(encoding="utf-8"))
                 self.assertEqual(own.exists(), not late)
 
+    def write(self, path, text, *flags):
+        return self.run_cli("write", "--path", path, *flags, stdin=text)
+
+    def test_write_appends_replaces_and_creates(self):
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        book.write_text(CONTACTS, encoding="utf-8")
+        self.assertEqual(self.write("contacts.yaml", '  c-0099:\n    label: "Novo"\n', "--append")[0], 0)
+        self.assertIn("c-0099", book.read_text(encoding="utf-8"))
+        row = '{"contact_id": "c-0099", "ai_disabled": true, "ts": "2026"}'
+        self.assertEqual(self.write("optout.jsonl", row, "--append")[0], 0)
+        self.assertEqual(rows.read_text(encoding="utf-8"), row + "\n")
+        name = "profiles/categories/friends.md"
+        rc, out, _ = self.write(name, "a\n", "--expect", "new")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.write(name, "b\n", "--expect", out["sha256"])[0], 0)
+        self.assertEqual(self.write(name, "c\n", "--expect", out["sha256"])[0], 1)  # stale read
+        self.assertEqual((self.cfg / name).read_text(encoding="utf-8"), "b\n")
+        self.assertEqual((self.cfg / name).stat().st_mode & 0o777, 0o600)
+
+    def test_write_refuses_bad_targets_and_erased_contacts(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        gone, new = "ab" * 32, ["--expect", "new"]
+
+        def snapshot():
+            return {f: f.read_bytes() for r in (self.cfg, self.state)
+                    for f in r.rglob("*") if f.is_file()}
+        for path, text, flags in (
+                ("config.yaml", "x", new), ("../x.md", "x", new),
+                ("profiles/contacts/c-7777.md", "x", new), (f"outbox/1-{gone}.md", "x", new),
+                ("optout.jsonl", "x", new), ("optout.jsonl", "", ["--append"]),
+                ("optout.jsonl", '{"contact_id": "c-7777", "ai_disabled": true}', ["--append"]),
+                ("contacts.yaml", "  c-0098:\n    label: 5\n", ["--append"]),
+                ("profiles/categories/x.md", f"x {gone}", new),
+                ("profiles/categories/x.md", "x", []),
+                ("profiles/categories/x.md", "x", ["--append", *new])):
+            with self.subTest(path=path, flags=flags):
+                before = snapshot()
+                self.assertEqual(self.write(path, text, *flags)[0], 1)
+                self.assertEqual(snapshot(), before)
+
+    def test_erase_and_write_wait_for_the_same_lock(self):
+        import fcntl
+        import time
+        book = self.cfg / "contacts.yaml"
+        script = Path(__file__).resolve().parent.parent / "scripts/contacts.py"
+        env = {**os.environ, "OWNER_STYLE_DRAFTER_HMAC_KEY": "k" * 64}
+        for folder in (self.cfg, self.state):
+            for args, text in ((["erase", "--contact-id", "c-0001", "--apply"], ""),
+                               (["write", "--path", "contacts.yaml", "--append"],
+                                '  c-0099:\n    label: "Novo"\n')):
+                with self.subTest(folder=folder.name, command=args[0]):
+                    book.write_text(CONTACTS, encoding="utf-8")
+                    fd = os.open(folder, os.O_RDONLY)
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    proc = subprocess.Popen(
+                        [sys.executable, str(script), *args, "--config-dir", str(self.cfg),
+                         "--state-dir", str(self.state)], env=env, text=True,
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    proc.stdin.write(text)
+                    proc.stdin.close()
+                    time.sleep(1)
+                    waiting = proc.poll() is None and book.read_text(encoding="utf-8") == CONTACTS
+                    os.close(fd)
+                    self.assertEqual((waiting, proc.wait(timeout=20)), (True, 0))
+
+    def test_concurrent_writes_and_erase_lose_nothing(self):
+        from concurrent.futures import ThreadPoolExecutor
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+
+        def add(n):
+            return self.write("contacts.yaml", f'  c-1{n:03}:\n    label: "N{n}"\n', "--append")[0]
+        with ThreadPoolExecutor(7) as pool:
+            adds = [pool.submit(add, n) for n in range(6)]
+            erased = pool.submit(self.erase_ana)
+            codes = [f.result() for f in adds]
+        self.assertEqual((codes, erased.result()[0]), ([0] * 6, 0))
+        text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("c-0001", text)
+        self.assertTrue(all(f"c-1{n:03}" in text for n in range(6)))
+
     def test_change_during_the_final_search_stops_it(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
         self.addCleanup(sys.path.pop, 0)
