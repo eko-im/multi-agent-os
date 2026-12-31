@@ -780,14 +780,14 @@ def _rule_ids(text: str) -> set[str]:
 
 
 def _new_rule_ids(old: str, new: str) -> set[str]:
-    """Edits cited by lines that the old text does not have under the same heading. A renumbered
-    list item is the same line."""
+    """Edits cited by lines that the old text does not have under the same headings, at every
+    level. A renumbered list item is the same line."""
     def lines(t: str) -> Counter:
-        found, heading = Counter(), ""
+        found, above = Counter(), ()
         for ln in map(str.strip, t.split("\n")):
-            if re.match(r"#{1,6}\s", ln):
-                heading = _norm(ln)
-            found[heading, re.sub(r"^\d+([.)])", r"1\1", ln)] += 1
+            if m := re.match(r"(#{1,6})\s", ln):
+                above = (*(a for a in above if a[0] < len(m[1])), (len(m[1]), _norm(ln)))
+            found[above, re.sub(r"^\d+([.)])", r"1\1", ln)] += 1
         return found
     return {i for _, ln in lines(new) - lines(old) for i in _rule_ids(ln)}
 

@@ -930,6 +930,11 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.replace(name, old.replace("1. a\n2. ", "1. "))[0], 0)
         cited = "2. texto (ledger: 1) (source: g)\n"                 # moved from Exemplars to Rules
         self.assertEqual(self.replace(name, old.replace(cited, "") + cited)[0], 1)
+        old = old.replace("## Exemplars\n", "## Exemplars\n\n### Notes\n").replace(
+            "## Rules\n", "## Rules\n\n### Notes\n")                  # the same subheading twice
+        (self.cfg / name).write_text(old, encoding="utf-8")
+        self.assertEqual(self.replace(name, old.replace(cited, "") + cited)[0], 1)
+        self.assertEqual(self.replace(name, old + "- nova (ledger: 3)\n")[0], 0)
 
     def test_failure_after_the_reserved_id_changed_is_partial(self):
         import contextlib
