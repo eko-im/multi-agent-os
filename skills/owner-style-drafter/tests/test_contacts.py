@@ -749,6 +749,32 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.write("contacts.yaml", CONTACTS, *sha)[0], 1)
         self.assertEqual(book.read_text(encoding="utf-8"), text)
 
+    def test_write_repairs_files_and_refuses_a_shared_address(self):
+        import hashlib
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+
+        def expect(p):
+            return ["--expect", hashlib.sha256(p.read_bytes()).hexdigest()]
+        book.write_text(CONTACTS, encoding="utf-8")
+        same = '  c-0099:\n    match: ["ana@example.com"]\n'
+        self.assertEqual(self.write("contacts.yaml", same, "--append")[0], 1)
+        for broken in (CONTACTS + "  c-0099:\n    match: [5511999]\n", "\xff"):
+            with self.subTest(broken=broken[-5:]):
+                rows.write_text("", encoding="utf-8")
+                book.write_bytes(broken.encode("latin-1"))
+                self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 0)
+                rows.write_text('{"contact_id": "c-0098", "ai_disabled": true, "ts": "1"}\n', "utf-8")
+                book.write_bytes(broken.encode("latin-1"))
+                self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 1)
+        book.write_text(CONTACTS, encoding="utf-8")
+        rows.unlink()
+        new = '  c-0097:\n    label: "Novo"\n'
+        self.assertEqual(self.write("contacts.yaml", new, "--append")[0], 0)      # nobody removed
+        self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 1)
+        p = self.cfg / "profiles/global.md"
+        p.write_bytes(b"\xff\xfe")
+        self.assertEqual(self.write("profiles/global.md", "ok", *expect(p))[0], 0)
+
     def test_copy_left_by_a_killed_run_is_removed(self):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
         left = self.cfg / "profiles/.erase-ab12_xyz"

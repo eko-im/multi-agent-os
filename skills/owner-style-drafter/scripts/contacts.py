@@ -747,10 +747,18 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
     if rel == "contacts.yaml":
         new = _contacts_in(text)
         _without_contacts(text, set())  # refuses a repeated id, which the parser would merge
+        resolve(new, [])  # refuses one address in two contacts
         optout = state / "optout.jsonl"
-        if not optout.is_file():
+        try:
+            gone = set(_contacts_in(old.decode("utf-8"))) - set(new) if old else set()
+        except (InputError, UnicodeDecodeError):  # being repaired: check every recorded opt-out
+            rows = _read_text(str(optout), "optout").splitlines()
+            try:
+                gone = {json.loads(ln)["contact_id"] for ln in rows if ln.strip()} - set(new)
+            except (json.JSONDecodeError, KeyError, TypeError):
+                raise InputError("optout.jsonl has a line that cannot be read") from None
+        if gone and not optout.is_file():
             raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
-        gone = set(_contacts_in(old.decode("utf-8"))) - set(new) if old else set()
         if any(load_optout(str(optout), cid) for cid in gone):
             raise InputError("the entry of a contact who opted out must stay")
     else:  # a contact erased meanwhile must not come back through a late write
@@ -766,7 +774,7 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             edits = state / "edits-ledger.md"
             lines = edits.read_text(encoding="utf-8").split("\n") if edits.is_file() else []
             known_ids = {m[1] for ln in lines if (m := re.match(r"\s*[-*+]\s+(\d+)\s", ln))}
-            if _rule_ids(text) - _rule_ids((old or b"").decode("utf-8")) - known_ids:
+            if _rule_ids(text) - _rule_ids((old or b"").decode("utf-8", "replace")) - known_ids:
                 raise InputError("a rule cites an edit that is not in edits-ledger.md")
         if rel == "optout.jsonl":
             try:
