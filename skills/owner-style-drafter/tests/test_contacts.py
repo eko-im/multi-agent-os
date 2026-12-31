@@ -971,6 +971,42 @@ class ContactsTests(unittest.TestCase):
         edits.write_text("## c-0001\n\n- 1 be brief\n", encoding="utf-8")  # its heading is the owner
         self.assertEqual(self.replace("contacts.yaml", back + self.BIA)[0], 0)
 
+    def test_change_inside_a_misplaced_entry_is_checked(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "%s", "ai_disabled": true}\n' % "c-0010", encoding="utf-8")
+        for entry in ('    c-0010:\n      match: ["beto@example.com"]\n',
+                      '    beto:\n      match: ["beto@example.com"]\n',
+                      'beto:\n  match: ["beto@example.com"]\n'):
+            with self.subTest(entry=entry):
+                old = "contacts:\n" + self.ANA + entry
+                book.write_text(old, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", old.replace("beto@", "outro@"))[0], 1)
+
+    def test_kept_text_is_not_a_lost_entry(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        note = "    notes: see c-999999\n"
+        book.write_text("contacts:\n" + self.ANA + note + "  c-0002\n", encoding="utf-8")
+        fixed = "contacts:\n" + self.ANA + note + self.BIA
+        self.assertEqual(self.replace("contacts.yaml", fixed, "--restore", "c-0002")[0], 0)
+        self.assertFalse((self.state / "last-contact-id").exists())
+        edits.write_text("## c-0001\n\n### Preferences\n\n- 1 be brief\n", encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", fixed.replace(note, ""))[0], 0)
+        (self.state / "optout.jsonl").unlink()                        # dotted keys are not repeated
+        dotted = "contacts:\n" + self.ANA + "    a.b: x\n    c.b: y\n"
+        book.write_text(dotted, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", dotted.replace("x\n", "z\n"))[0], 0)
+
+    def test_id_in_a_comment_is_not_an_entry(self):
+        book = self.cfg / "contacts.yaml"
+        text = "contacts:\n" + self.ANA + "# example: {c-9999: unused}\n"
+        book.write_text(text, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", text)[0], 0)
+        self.assertFalse((self.state / "last-contact-id").exists())
+        self.assertEqual(self.write("contacts.yaml", self.BIA, "--append")[0], 0)
+        (self.state / "optout.jsonl").unlink()
+        self.assertEqual(self.replace("contacts.yaml", book.read_text(encoding="utf-8"))[0], 0)
+
     def test_lost_entry_without_an_address_is_not_moved(self):
         book = self.cfg / "contacts.yaml"
         (self.state / "optout.jsonl").write_text(
@@ -978,7 +1014,7 @@ class ContactsTests(unittest.TestCase):
         stub = '  c-0011:\n    notes: "x"\n'
         label, old_match = '    label: "Beto"\n', '    match: ["beto@example.com"]\n'
         ana_label = '  c-0001:\n    label: "Ana"\n    match: ["ana@example.com"]\n'
-        for first, left in ((self.ANA, label), (ana_label, label),
+        for first, left in ((self.ANA, label), (ana_label, label), (self.ANA, "    category: friends\n"),
                             ("  c-0001:\n" + old_match + '    match: ["ana@example.com"]\n', "")):
             with self.subTest(first=first, left=left):
                 old = "contacts:\n" + first + left + stub
@@ -987,6 +1023,9 @@ class ContactsTests(unittest.TestCase):
                 new = "contacts:\n" + kept + stub + (left or old_match)
                 self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
                 self.assertEqual(book.read_text(encoding="utf-8"), old)
+        book.write_text("contacts:\n" + self.ANA + label + stub, encoding="utf-8")
+        renamed = "contacts:\n" + self.ANA + stub + label.replace("Beto", "Roberto")
+        self.assertEqual(self.replace("contacts.yaml", renamed)[0], 1)  # moved and edited at once
         healthy = "contacts:\n" + ana_label + stub                    # edits that lose nothing
         book.write_text(healthy, encoding="utf-8")
         self.assertEqual(self.replace("contacts.yaml", healthy.replace("Ana", "Aninha"))[0], 0)
@@ -1024,6 +1063,7 @@ class ContactsTests(unittest.TestCase):
         body = 'match: ["beto@example.com"]'
         for entry in (f"  - c-0010:\n      {body}\n", f'" c-0010":\n  {body}\n',
                       f'"c-0010 ":\n  {body}\n', f"extra: {{c-0010: {{{body}}}}}\n",
+                      f"extra: [c-0010: {{{body}}}]\n",
                       f"extra:\n  - c-0010:\n      {body}\n", f"  c-0010\n    {body}\n",
                       f'  " c-0010":\n    {body}\n', f"beto:\n  {body}\n", f"  c-001:\n    {body}\n",
                       f"    {body}\n", f"  c-0001:\n    {body}\n"):

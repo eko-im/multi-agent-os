@@ -101,12 +101,17 @@ contact who opted out stays after an erase, so writes about that contact are sti
 
 To remove a contact, use `erase`: `write` refuses to drop an entry that still has stored records. If
 an entry was lost by accident, its id may be refused as already used: ask the owner whether it is the
-same person, and only then repeat with `--restore <id>`. When repairing `contacts.yaml`, keep
-every entry of the old text: a replacement that drops a key, adds a contact or moves an address to
-another contact is refused if stored records or an opt-out are left without a contact, and the message
-says where they are. To only add a contact, use `--append`. Put the entry back from a backup. Only when the owner
-confirms that no entry is missing (old records after a key rotation, for example), repeat with
-`--records-reviewed`; it never skips the opt-out check.
+same person, and only then repeat with `--restore <id>`.
+
+To repair or replace `contacts.yaml`:
+
+1. Keep every entry of the old text. To only add a contact, use `--append` instead.
+2. The run is refused if stored records or an opt-out would have no contact after a replacement that
+   drops a key from any entry, adds a contact, moves an address, or repairs a misplaced entry, a
+   repeated key or a damaged file. The message says where the records are.
+3. Put the missing entry back from a backup, with `--restore <id>` if its id is refused.
+4. Only when the owner confirms that no entry is missing (old records after a key rotation, for
+   example), repeat with `--records-reviewed`. It never skips the opt-out check.
 
 Exit 1 = nothing was written. Exit 3 = only `last-edit-id` or `last-contact-id` changed: run the same
 command again. If that is refused because an id it adds is now reserved, give the new entry an id

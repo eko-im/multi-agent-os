@@ -787,7 +787,7 @@ def _repeats_a_key(text: str) -> bool:
     parser keeps only the last one."""
     above, seen = [], set()
     for ln in text.splitlines():
-        if m := re.match(r"( *)([\w-]+)\s*:(?:\s|$)", _bare(ln)):
+        if m := re.match(r"( *)([^\s:][^:]*?)\s*:(?:\s|$)", _bare(ln)):
             above = [a for a in above if a[0] < len(m[1])] + [(len(m[1]), m[2])]
             if tuple(above) in seen:
                 return True
@@ -795,14 +795,10 @@ def _repeats_a_key(text: str) -> bool:
     return False
 
 
-def _visible_ids(text: str) -> set[str]:
-    """For a damaged file: keys, a word alone on its line (a lost colon) and every "c-<n>"."""
-    found = set(_keys(text))
-    for ln in text.splitlines():
-        found |= set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", _bare(ln)))
-        if re.fullmatch(r"[\w-]+", word := ln.strip().strip("\"'").strip()):
-            found.add(word)
-    return found
+def _visible_ids(text: str) -> Counter:
+    """How often each "c-<n>" appears outside comments and quoted values, for a damaged file."""
+    return Counter(k for ln in text.splitlines()
+                   for k in re.findall(r"(?<![\w-])c-\d+(?![\w-])", _bare(ln)))
 
 
 def _rule_ids(text: str) -> set[str]:
@@ -859,9 +855,14 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
             where.setdefault("outbox", set()).update(_hashes(p.name))
         elif p == state / "edits-ledger.md":
             owners = where.setdefault("edits-ledger.md", set())
+            above: list[tuple[int, bool]] = []  # as in erase, a heading owns what is below it
             for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
                 titled = bool(sec and re.match(r"#{1,6}\s", sec[0]))
                 title = re.sub(r"^\W+|\W+$", "", _norm(sec[0])) if titled else ""
+                if titled:
+                    level = len(sec[0]) - len(sec[0].lstrip("#"))
+                    above = [a for a in above if a[0] < level]
+                    above.append((level, bool(_hashes(title) or title in ids)))
                 owners |= _hashes(title)
                 if re.fullmatch(r"c-\d+", title) and title not in ids:
                     found.add("edits-ledger.md")
@@ -873,7 +874,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                     if _hashes(who):
                         owners |= _hashes(who)
                     elif who not in ids and (re.fullmatch(r"c-\d+", who)
-                                             or m[1] and not (_hashes(title) or title in ids)):
+                                             or m[1] and not any(owned for _, owned in above)):
                         found.add("edits-ledger.md")
         elif cfg / "profiles" in p.parents:
             if p.parent == cfg / "profiles/contacts" and p.stem not in contacts:
@@ -937,18 +938,20 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             before, had, readable = {}, set(_keys(was)), False
         # Any key that disappears may have been an entry: a damaged id line can still parse.
         lost_keys = set() if append else set(_keys(was) - _keys(text))
-        seen = lost_keys if readable else _visible_ids(was)
+        seen = lost_keys if readable else _visible_ids(was) - _visible_ids(text)
         gone = {k for k in seen if _CONTACT_ID.fullmatch(k)} - set(new)
         if readable and not append:
             gone |= had - set(new)
         # The lines of an entry whose id line was deleted may go to a new id or to another entry.
         owner = {h: cid for cid, c in before.items() for h in _handles(c)}
         moved = any(owner.get(h, cid) != cid for cid, c in new.items() for h in _handles(c))
-        labels = {cid: _plain(c.get("label") or "") for cid, c in before.items()}
-        for cid, c in new.items():
-            label = _plain(c.get("label") or "")
-            moved |= bool(label) and labels.get(cid) != label and label in labels.values()
-        lossy = not append and (not old or not readable or moved or _repeats_a_key(was)
+        moved |= any(before[cid].keys() - new[cid].keys() for cid in before.keys() & new.keys())
+        # An entry in the wrong place is not in `before`, so a change inside it is not compared.
+        hidden = readable and old and (
+            set(_parse_contacts(was)) - {"contacts"}
+            or any(isinstance(v, dict) for c in before.values() for v in c.values())
+            or any(_CONTACT_ID.fullmatch(k) for k in _keys(was).keys() - had))
+        lossy = not append and (not old or not readable or moved or hidden or _repeats_a_key(was)
                                 or bool(lost_keys or gone or set(new) - had))
         if lossy and (optout.is_file() or old):
             if not optout.is_file():

@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
 
-- `contacts.py write` refuses a replacement of `contacts.yaml` that drops a key, adds a contact, moves
-  an address to another contact, or repairs a damaged or missing file, when stored records would match no contact. This covers an id line that was
+- `contacts.py write` refuses a replacement of `contacts.yaml` that drops a key from any entry, adds a
+  contact, moves an address to another contact, or repairs a repeated key or a damaged or missing file, when stored records would match no contact. This covers an id line that was
   deleted, truncated or lost its colon. `--records-reviewed` is the owner's confirmation.
 - The same replacement is refused when an opted-out contact is not in the new text, or when
   `optout.jsonl` is damaged or missing.
