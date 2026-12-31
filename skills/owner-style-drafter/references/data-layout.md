@@ -37,6 +37,7 @@ $CFG/profiles/contacts/<contact-id>.md
 $STATE/ledger.jsonl            one metadata line per state change; no bodies
 $STATE/outbox/                 drafts waiting for the owner (draft → approved → sent | rejected)
 $STATE/edits-ledger.md         corrections and silent edits, with rule promotions
+$STATE/last-edit-id            highest edit id ever removed (one number, kept by every erase)
 $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line per contact wins;
                                created empty by setup (missing file = opt-out unverifiable)
 ```
@@ -64,4 +65,4 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
   `contacts.yaml` entry (kept if they opted out). In the category
   and global profiles it deletes that contact's exemplars and every per-channel Measured block
   that lists the contact (or lists no contacts) together with its Provenance row, and marks
-  the pooled fields built from them `stale: relearn`; opt-out records stay.
+  the pooled fields built from them `stale: relearn`; opt-out records and `last-edit-id` stay.

@@ -160,14 +160,15 @@ class ContactsTests(unittest.TestCase):
         self.assertNotIn("0198f7c869f8358b", g)
         self.assertIn("| length | stale: relearn |", g)
 
-    def test_erase_all_keeps_only_optouts(self):
+    def test_erase_all_keeps_only_optouts_and_the_last_edit_id(self):
         self.seed()
         line = json.dumps({"contact_id": "c-0010", "ai_disabled": True, "ts": "t"}) + "\n"
         (self.state / "optout.jsonl").write_text(line, encoding="utf-8")
         rc, out, _ = self.run_cli("erase", "--contact-id", "all", "--apply", key=None)
         self.assertEqual((rc, out["remaining"]), (0, []))
         self.assertEqual(sorted(Path(k).name for k in self.snapshot()),
-                         ["contacts.yaml", "optout.jsonl"])
+                         ["contacts.yaml", "last-edit-id", "optout.jsonl"])
+        self.assertRegex((self.state / "last-edit-id").read_text(encoding="utf-8"), r"\A\d+\n\Z")
         text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
         self.assertIn("beto@example.com", text)
         self.assertNotIn("ana@example.com", text)
@@ -791,6 +792,31 @@ class ContactsTests(unittest.TestCase):
         for path, code in (("(ledger: 5)", 0), ("(ledger: 6)", 1)):
             self.assertEqual(self.write(f"profiles/categories/k{code}.md",
                                         f"## Rules\n\n- r {path}\n", "--expect", "new")[0], code)
+
+    def test_id_of_an_erased_edit_is_never_given_again(self):
+        import hashlib
+        edits, mark = self.state / "edits-ledger.md", self.state / "last-edit-id"
+        rule = ("profiles/categories/k.md", "## Rules\n\n- r (ledger: 1)\n", "--expect", "new")
+        for target in ("c-0001", "all"):
+            with self.subTest(target=target):
+                for f in (edits, mark):
+                    f.unlink(missing_ok=True)
+                (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+                self.write("edits-ledger.md", f"- 1 {self.a} x\n- 2 {self.a} y\n", "--expect", "new")
+                self.assertEqual(self.run_cli("erase", "--contact-id", target)[0], 0)
+                self.assertFalse(mark.exists())                       # a plan writes nothing
+                self.assertEqual(self.run_cli("erase", "--contact-id", target, "--apply")[0], 0)
+                self.assertEqual(mark.read_text(encoding="utf-8"), "2\n")
+                (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+                how = ["--append"] if edits.exists() else ["--expect", "new"]
+                rc, _, err = self.write("edits-ledger.md", f"- 1 {self.b} z\n", *how)
+                self.assertEqual(rc, 1)
+                self.assertIn("above 2", err)
+                self.assertEqual(self.write("edits-ledger.md", f"- 3 {self.b} z\n", *how)[0], 0)
+                self.assertEqual(self.write(*rule)[0], 1)             # the late rule stays out
+        sha = hashlib.sha256(edits.read_bytes()).hexdigest()          # removed by a replacement
+        self.assertEqual(self.write("edits-ledger.md", f"- 4 {self.b} w\n", "--expect", sha)[0], 0)
+        self.assertEqual(self.write("edits-ledger.md", f"- 3 {self.b} z\n", "--append")[0], 1)
 
     def test_edit_ids_are_read_as_erase_reads_them(self):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")

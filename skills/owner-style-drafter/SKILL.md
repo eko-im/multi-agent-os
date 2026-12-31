@@ -89,8 +89,9 @@ longer in `contacts.yaml`. `--path` is relative to `$CFG` or `$STATE`:
 - delete a sent or rejected draft:
   `python3 scripts/contacts.py write --path outbox/<file> --delete --expect <sha256> < /dev/null`.
 
-Write an edit to `edits-ledger.md` before the rule that cites it; if its id is refused as used, read
-the file again and take the next one. If an id in `contacts.yaml` is
+Write an edit to `edits-ledger.md` before the rule that cites it; if its id is refused as used, take
+one above the number in the message. `$STATE/last-edit-id` keeps the ids of removed edits reserved,
+even after `erase all`; it holds only a number, so never edit or delete it. If an id in `contacts.yaml` is
 refused as repeated, another run took it: read the file again, use the entry if the sender is now
 there, or else the next id. The entry of a
 contact who opted out stays after an erase, so writes about that contact are still accepted.
@@ -276,7 +277,7 @@ files by hand during an erase.
 It deletes that contact's profile, outbox entries, ledger lines, edit entries, the rules
 promoted from those edits to any profile (`ledger: <n>`; a rule whose reference also lists another
 contact's edit goes whole, and a rule with no reference counts as the owner's own) and the
-`contacts.yaml` entry, keeping opt-out records
+`contacts.yaml` entry, keeping `last-edit-id` (one number) and opt-out records
 (they must outlive retention). The `contacts.yaml` entry of a contact who opted out stays,
 because without it the opt-out could not be matched to that person again. Comments in
 `contacts.yaml` are dropped, since they may describe a person. In the category and

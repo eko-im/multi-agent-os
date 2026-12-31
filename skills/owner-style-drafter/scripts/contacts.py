@@ -559,7 +559,10 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
                     "rules_to_fix_in": [], "rules_to_review_in": [],
                     "contact_entries_kept_for_optout": sorted(keep)}
 
+    mark = state / LAST_ID
     if everyone:
+        if edits in files:
+            writes[mark] = _reserve(files.get(mark), _edit_ids(files[edits], contacts))
         deletes = [p for p in files if profiles in p.parents or outbox in p.parents
                    or p in (ledger, edits) or p in finder]
     else:
@@ -613,6 +616,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             # The edits are the evidence; keep them for the rerun.
             new_edits, report["edit_entries"] = None, 0
         if new_edits is not None:  # after the profiles: they need its line ids on a rerun
+            writes[mark] = _reserve(files.get(mark), _edit_ids(files[edits], contacts))
             writes[edits] = new_edits
 
     new_book = _without_contacts(files[book], ids - keep)
@@ -664,7 +668,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             now = Tree(cfg, state)
             clean = judge(now, now.text)
             # The entry goes last, and only when nothing else is left, so a run can be repeated.
-            expected = {p: writes.get(p, t) for p, t in files.items() if p not in deletes}
+            expected = {p: t for p, t in {**files, **writes}.items() if p not in deletes}
             if clean and Tree(cfg, state).text != expected:  # read again: the search takes time
                 raise InputError("changed during the run")
             if clean and new_book != files[book]:
@@ -725,6 +729,23 @@ def _edit_ids(text: str, contacts: dict) -> Counter:
     return ids
 
 
+LAST_ID = "last-edit-id"  # in $STATE: the highest line id in use when an edit was removed
+
+
+def _last_id(text: str | None) -> int:
+    if text is None:
+        return 0
+    if not re.fullmatch(r"[0-9]{1,18}\s*", text):
+        raise InputError("last-edit-id must hold one number")
+    return int(text)
+
+
+def _reserve(mark: str | None, ids) -> str:
+    """The new content of LAST_ID: a removed id must never be given to another edit, or a late
+    rule of an erased contact would count as someone else's."""
+    return f"{max([_last_id(mark), *map(int, ids)])}\n"
+
+
 def _keys(text: str) -> set[str]:
     """Every mapping key in a YAML text, at any depth, even where the parser would miss it."""
     return set(re.findall(r"(?m)^\s*[\"']?([\w-]+)[\"']?\s*:", text))
@@ -766,6 +787,7 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
     if "\0" in added or not added.strip():
         raise InputError("the text is empty or has a NUL byte")
     text = text.rstrip("\n") + "\n"
+    changes = {p: text}
     if rel == "contacts.yaml":
         new = _contacts_in(text)
         _without_contacts(text, set())  # refuses a repeated id, which the parser would merge
@@ -809,8 +831,14 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             raise InputError("unknown contact id")
         if rel == "edits-ledger.md":  # two runs may have picked the same next id
             before_ids = _edit_ids((old or b"").decode("utf-8", "replace"), contacts)
-            if any(n > max(1, before_ids[i]) for i, n in _edit_ids(text, contacts).items()):
-                raise InputError("an edit id is already used; read the file again and use the next")
+            now_ids, mark = _edit_ids(text, contacts), state / LAST_ID
+            last = mark.read_text(encoding="utf-8") if mark.exists() else None
+            if any(n > max(1, before_ids[i]) or not before_ids[i] and int(i) <= _last_id(last)
+                   for i, n in now_ids.items()):
+                free = _reserve(last, [*before_ids, 0]).strip()
+                raise InputError(f"an edit id is already used; use one above {free}")
+            if before_ids.keys() - now_ids.keys():
+                changes = {mark: _reserve(last, before_ids), p: text}
         if rel.startswith("profiles/"):
             edits = state / "edits-ledger.md"
             lines = edits.read_text(encoding="utf-8").split("\n") if edits.is_file() else []
@@ -826,7 +854,7 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             if not known:
                 raise InputError("an opt-out line needs a known contact_id and ai_disabled")
     p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _replace_all({p: text})
+    _replace_all(changes)
     return {"written": True, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
