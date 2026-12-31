@@ -1,0 +1,14 @@
+# mode-guard: declare intentional changes from 100755 to 100644 here.
+#
+# Add one exact repository-relative path per line. Each path must be immediately
+# preceded by "# reason: <text>". Paths are literal: wildcards are not expanded.
+# Add the declaration in the same pull request as the mode change.
+#
+# A declaration applies only to the pull request that adds or changes it.
+# An unchanged declaration left from an earlier change does not allow a future
+# loss of the executable bit. To declare another loss for the same path, write a
+# new reason (or remove the old entry first). Entries may be removed afterwards.
+#
+# Example (remove the leading "#| " to use it):
+#| # reason: this file is now a sourced library and is no longer executed directly
+#| scripts/example.sh
