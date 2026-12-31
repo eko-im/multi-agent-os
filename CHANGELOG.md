@@ -16,6 +16,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opted out keeps their `contacts.yaml` entry so the opt-out still matches. `kill --erase` was
   documented before but had no code.
 
+## [1.26.0] - 2026-12-31
+
+### Changed — `agentic-mind-seed` `0.1.1`: seed v6.0.1
+
+- The mother rule now names pre-authorized actions up front: act without asking when the user already
+  authorized exactly this action and the agent checked at the source that the situation is still the one
+  they authorized. The seed already said this further down; authorization never replaces that check. English and pt-BR changed together; the behavior scenarios were not run again.
+
+### Added — `analise-estrategica-caso` and `alavanca-institucional` skills `1.1.0` (#689)
+
+- `analise-estrategica-caso`: strategic analysis of a long-running dispute or claim. Separates facts from
+  hypotheses, scores risks, compares at least three options and ends in one revisable decision memo.
+- `alavanca-institucional`: runs the chosen strategy as a sequence of legitimate channels, each step with
+  a request, a deadline, evidence and a trigger to escalate or de-escalate.
+
+### Added — `cartoes-visuais-acessiveis` skill `1.0.0` (#691)
+
+- Visual task cards for elderly and deaf people: one task per card, very large type, high contrast and at
+  most three cards per block. Includes a Pillow template that renders 1080x1350 PNG files.
+
+### Added — CI check for executable-bit regressions
+
+- `mode-guard` fails pull requests that change a file from `100755` to `100644` unless the change is declared, with a reason, in `.github/mode-regressions-allowed.txt`.
+
 ### Fixed — `synopsis-panel` HTML was hard to read in the light theme
 
 - Severity, item ID, code and badge text now reaches WCAG AA contrast (4.5:1) in the light and dark themes. Before,
