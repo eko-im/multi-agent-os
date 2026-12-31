@@ -913,6 +913,47 @@ class ContactsTests(unittest.TestCase):
                     path.unlink()
                     self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.BIA)[0], 0)
 
+    def test_repair_that_loses_an_unreadable_entry_is_refused(self):
+        book, one_left = self.cfg / "contacts.yaml", "contacts:\n" + self.ANA
+        records = (("ledger.jsonl", '{"contact_hmac": "%s"}\nbroken\n' % self.b),
+                   ("edits-ledger.md", "- 1 c-0010 x\n"), (f"outbox/1-{self.b}.md", "oi\n"),
+                   ("profiles/contacts/c-0010.md", "x\n"), ("profiles/global.md", f"| {self.b} |\n"))
+        for lost in ("  c-0010\n    match: [\"beto@example.com\"]\n", "  c-00\n\tx\n"):
+            for name, text in records:
+                with self.subTest(lost=lost, name=name):
+                    p = (self.cfg if name.startswith("profiles") else self.state) / name
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(text, encoding="utf-8")
+                    book.write_text(one_left + lost, encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", one_left)[0], 1)
+                    self.assertEqual(book.read_text(encoding="utf-8"), one_left + lost)
+                    fixed = one_left + '  c-0010:\n    match: ["beto@example.com"]\n'
+                    self.assertEqual(self.replace("contacts.yaml", fixed)[0], 0)
+                    p.unlink()
+        book.write_text(one_left + "  c-0010\n", encoding="utf-8")   # no records: only reserved
+        self.assertEqual(self.replace("contacts.yaml", one_left)[0], 0)
+        self.assertEqual(self.write("contacts.yaml", self.BIA.replace("0002", "0010"), "--append")[0], 1)
+
+    def test_misplaced_entry_is_not_dropped_without_a_readable_optout(self):
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        left = "contacts:\n" + self.ANA
+        out = '{"contact_id": "c-0010", "ai_disabled": true}\n'
+        body = 'match: ["beto@example.com"]'
+        for entry in (f"  - c-0010:\n      {body}\n", f'" c-0010":\n  {body}\n',
+                      f'"c-0010 ":\n  {body}\n', f"extra: {{c-0010: {{{body}}}}}\n",
+                      f"extra:\n  - c-0010:\n      {body}\n", f"  c-0010\n    {body}\n",
+                      f'  " c-0010":\n    {body}\n', f"# c-0010:\n#   {body}\n"):
+            for optout in ("broken{\n", out, None):
+                if entry[0] == "#" and optout != "broken{\n":
+                    continue                                    # a comment is not an entry
+                with self.subTest(entry=entry, optout=optout):
+                    rows.unlink(missing_ok=True)
+                    if optout is not None:
+                        rows.write_text(optout, encoding="utf-8")
+                    book.write_text(left + entry, encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", left)[0], 1)
+                    self.assertEqual(book.read_text(encoding="utf-8"), left + entry)
+
     def test_late_edit_and_rule_of_an_erased_contact_stay_out(self):
         (self.cfg / "contacts.yaml").write_text("contacts:\n" + self.BIA, encoding="utf-8")
         edits = self.state / "edits-ledger.md"

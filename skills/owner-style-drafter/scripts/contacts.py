@@ -775,6 +775,17 @@ def _keys(text: str) -> set[str]:
     return set(re.findall(r"(?m)^\s*[\"']?([\w-]+)[\"']?\s*:", text))
 
 
+def _maybe_ids(text: str, anywhere: bool) -> set[str]:
+    """What may be the id of an entry, also in a list, in braces or with spaces inside the quotes.
+    `anywhere`, for a damaged file, adds a line that lost its colon and every "c-<n>"."""
+    found = _keys(text) | set(
+        re.findall(r"(?m)(?:^|[{,]|-[ \t])\s*[\"']?\s*([\w-]+)\s*[\"']?\s*:", text))
+    if anywhere:
+        found |= set(re.findall(r"(?m)^\s*[\"']?\s*([\w-]+)\s*[\"']?\s*$", text))
+        found |= set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", text))
+    return found
+
+
 def _rule_ids(text: str) -> set[str]:
     return {i for ref in _REF.findall(text) for i in re.findall(r"\d+", ref)}
 
@@ -810,6 +821,26 @@ def _have_records(cfg: Path, state: Path, cids: set[str]) -> bool:
         or p.parent == cfg / "profiles/contacts" and p.stem in cids
         or p == state / "edits-ledger.md" and known.search(_norm(text))
         for p, text in tree.text.items())
+
+
+def _have_orphans(cfg: Path, state: Path, contacts: dict) -> bool:
+    """Whether a stored record belongs to none of these contacts. The ledger may be damaged too, so
+    its lines are searched and not parsed."""
+    tree, stored = Tree(cfg, state), set()
+    for p, text in tree.text.items():
+        if p == state / "ledger.jsonl":
+            stored |= {h.lower() for h in re.findall(
+                r'"contact_hmac"\s*:\s*"([0-9a-fA-F]{64})"', text)}
+        elif state / "outbox" in p.parents:
+            stored |= _hashes(p.name)
+        elif cfg / "profiles" in p.parents or p == state / "edits-ledger.md":
+            stored |= _hashes(text).union(*map(_hashes, tree.as_wide(p)))
+        if p.parent == cfg / "profiles/contacts" and p.suffix == ".md" and p.stem not in contacts:
+            return True
+        if p == state / "edits-ledger.md" and \
+                {cid for cid, _ in _edit_contacts(text)} - {_norm(cid) for cid in contacts}:
+            return True
+    return bool(stored and stored - {contact_hmac(cid) for cid in contacts})
 
 
 def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str | None,
@@ -861,6 +892,9 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
                 parsed = True
             except (InputError, UnicodeDecodeError):
                 parsed = False
+            # An entry in the wrong place parses as if it were not there; look at the text.
+            seen = _maybe_ids(was, not parsed)
+            gone |= {k for k in seen if _CONTACT_ID.fullmatch(k)} - set(new)
             if optout.is_file() or not parsed:
                 recorded, unreadable = set(), False
                 for ln in filter(str.strip, _read_text(str(optout), "optout").splitlines()):
@@ -872,10 +906,10 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
                         recorded.add(cid)
                     else:
                         unreadable = True
-                # An entry in the wrong place parses as if it were not there; look at the text.
-                gone |= {cid for cid in recorded - set(new) if not parsed or cid in _keys(was)}
+                gone |= {cid for cid in recorded - set(new) if not parsed or cid in seen}
                 # An unreadable line may be about any entry that the new text no longer has.
-                if unreadable and (gone or not parsed or _keys(was) - _keys(text)):
+                if unreadable and (gone or not parsed
+                                   or _maybe_ids(was, True) - _maybe_ids(text, True)):
                     raise InputError("optout.jsonl has a line that cannot be read")
         if gone and not optout.is_file():
             raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
@@ -895,12 +929,16 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             raise InputError(f"a new contact id must be c-<number>, above {free}; if the entry was "
                              "lost and is the same person, repeat with --restore <id>")
         # An entry in the wrong place, or in a damaged file, is seen only as a key in the text.
-        dropped = {k for k in _keys(was) if _CONTACT_ID.fullmatch(k)} - set(new)
+        maybe = _maybe_ids(was, not readable)
+        dropped = {k for k in maybe if _CONTACT_ID.fullmatch(k)} - set(new)
         if readable:
             dropped |= had - set(new)
         if dropped and _have_records(cfg, state, dropped):
             raise InputError("a removed contact still has stored records; keep the entry and use "
                              "'erase' to remove the contact")
+        if not readable and _have_orphans(cfg, state, new):
+            raise InputError("stored records match no contact in the new text; put the missing "
+                             "entry back, or load the right key")
         if lost := _numbers(dropped):
             changes = {mark: _reserve(last, lost, LAST_CONTACT), p: text}
     else:  # a contact erased meanwhile must not come back through a late write
