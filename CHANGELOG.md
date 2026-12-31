@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-31
+
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
 
 - `contacts.py write` refuses a replacement of `contacts.yaml` when stored records would match no
