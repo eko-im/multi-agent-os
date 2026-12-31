@@ -1092,6 +1092,17 @@ class ContactsTests(unittest.TestCase):
                     book.write_text(kept + "\tbroken\n", encoding="utf-8")
                     self.assertEqual(self.replace("contacts.yaml", kept)[0], 1)
 
+    def test_id_that_opens_an_italic_phrase_is_seen(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        kept = "contacts:\n" + self.ANA + '  ana_:\n    match: ["k@example.com"]\n'
+        for note, code in (("- _c-0010 be brief_\n", 1), ("- __c-0010 be brief__\n", 1),
+                           ("- _c-0010: be brief_\n", 1), ("## c-0001\n\n- 1 _c-0010 be brief_\n", 1),
+                           ("- 1 _c-0001 be brief_\n", 0), ("- 1 _ana_ be brief\n", 0)):
+            with self.subTest(note=note):
+                edits.write_text(note, encoding="utf-8")
+                book.write_text(kept + "\tbroken\n", encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", kept)[0], code)
+
     def test_hidden_file_in_the_outbox_is_not_a_draft(self):
         (self.state / "outbox").mkdir(exist_ok=True)
         (self.state / "outbox/.gitkeep").write_text("", encoding="utf-8")

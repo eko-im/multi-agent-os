@@ -925,9 +925,11 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                     m = re.match(r"\s*[-*+]\s+(\d+\s+)?(\S+)", _first_line(item))
                     if not m:
                         continue
-                    who = _no_emphasis(_norm(m[2]))  # may be decorated: "[c-0001](contact)"
-                    word = re.search(r"[^\W_][\w-]*", who)
-                    first = word[0] if word else ""
+                    raw = _norm(m[2])  # may be decorated: "[c-0001](contact)"
+                    # An id never starts with "_": what is left there opens a longer italic phrase.
+                    who = re.sub(r"(?<![\w-])_+", "", _no_emphasis(raw))
+                    exact, word = (re.search(r"[^\W_][\w-]*", t) for t in (raw, who))
+                    first = exact[0] if exact and exact[0] in ids else word[0] if word else ""
                     cids = set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", who))
                     named = cids or first in ids or _hashes(who)
                     if cids - ids or first.endswith("_") and first not in ids \
