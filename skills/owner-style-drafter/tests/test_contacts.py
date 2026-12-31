@@ -818,6 +818,41 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.write("edits-ledger.md", f"- 4 {self.b} w\n", "--expect", sha)[0], 0)
         self.assertEqual(self.write("edits-ledger.md", f"- 3 {self.b} z\n", "--append")[0], 1)
 
+    def test_last_edit_id_never_blocks_an_erase(self):
+        edits, mark = self.state / "edits-ledger.md", self.state / "last-edit-id"
+        for book, target, edit in (
+                (CONTACTS.replace("c-0001:", "2026:"), "2026", "- 2026 2026 x\n"),
+                (CONTACTS.replace("ana@example.com", "2026"), "c-0001", f"- 2026 {self.a} x\n"),
+                (CONTACTS, "c-0001", f"- {'1' * 19} {self.a} x\n- {'2' * 4400} {self.a} y\n")):
+            with self.subTest(target=target, edit=edit[:8]):
+                mark.unlink(missing_ok=True)
+                (self.cfg / "contacts.yaml").write_text(book, encoding="utf-8")
+                edits.write_text(edit, encoding="utf-8")
+                rc, out, err = self.run_cli("erase", "--contact-id", target, "--apply")
+                self.assertEqual(rc, 0, (out, err))
+                self.assertEqual(self.run_cli("erase", "--contact-id", "all", "--apply")[0], 0)
+        for bad in (b"", b"abc", b"\xff"):
+            with self.subTest(bad=bad):
+                (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+                edits.write_text(f"- 1 {self.a} x\n", encoding="utf-8")
+                mark.write_bytes(bad)
+                rc, _, err = self.erase_ana()
+                self.assertEqual(rc, 1)
+                self.assertIn("last-edit-id", err)
+                rc, _, err = self.write("edits-ledger.md", f"- 2 {self.b} y\n", "--append")
+                self.assertEqual(rc, 1)
+                self.assertIn("last-edit-id", err)
+                mark.write_text("1\n", encoding="utf-8")
+                self.assertEqual(self.erase_ana()[0], 0)
+
+    def test_edit_id_does_not_move_to_another_contact(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        rc, out, _ = self.write("edits-ledger.md", f"- 1 {self.a} x\n", "--expect", "new")
+        sha = ["--expect", out["sha256"]]
+        self.assertEqual(self.write("edits-ledger.md", f"- 1 {self.b} z\n", *sha)[0], 1)
+        self.assertEqual(self.write("edits-ledger.md", f"- {'3' * 19} {self.a} z\n", *sha)[0], 1)
+        self.assertEqual(self.write("edits-ledger.md", "- 1 c-0001 novo texto\n", *sha)[0], 0)
+
     def test_edit_ids_are_read_as_erase_reads_them(self):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
         edits = self.state / "edits-ledger.md"

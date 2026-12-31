@@ -91,7 +91,9 @@ longer in `contacts.yaml`. `--path` is relative to `$CFG` or `$STATE`:
 
 Write an edit to `edits-ledger.md` before the rule that cites it; if its id is refused as used, take
 one above the number in the message. `$STATE/last-edit-id` keeps the ids of removed edits reserved,
-even after `erase all`; it holds only a number, so never edit or delete it. If an id in `contacts.yaml` is
+even after `erase all`; it holds only a number. Do not edit
+or delete it, unless a run says it is damaged: then replace it with a number at or above every edit
+id ever used. An id never moves to another contact. If an id in `contacts.yaml` is
 refused as repeated, another run took it: read the file again, use the entry if the sender is now
 there, or else the next id. The entry of a
 contact who opted out stays after an erase, so writes about that contact are still accepted.

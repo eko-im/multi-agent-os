@@ -635,7 +635,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             who = ids
             if p == book:  # judged by its final content, where a kept entry is allowed
                 text, who = new_book, ids - keep
-            elif p == optout:
+            elif p == optout or p == mark and _MARK.fullmatch(text):  # a number names nobody
                 continue
             kinds = {names.mentions(rel, who, path=True)}
             for t in chain((rel, text), tree.as_utf16(p)):
@@ -717,33 +717,42 @@ _CFG_FILE = re.compile(r"contacts\.yaml|profiles/(?:global|categories/[\w-]+|con
 _STATE_FILE = re.compile(r"optout\.jsonl|ledger\.jsonl|edits-ledger\.md|outbox/[^/\\\0]+\.md")
 
 
-def _edit_ids(text: str, contacts: dict) -> Counter:
-    """How often each line id is used. As in erase, only the first line of an item counts, and
-    only when a contact follows the number: "- <n> <contact> <edit>"."""
-    known, ids = _any_of({_norm(cid) for cid in contacts}), Counter()
+def _edit_owners(text: str, contacts: dict) -> list[tuple[str, str]]:
+    """(line id, contact hash or id) of every edit. As in erase, only the first line of an item
+    counts, and only when a contact follows the number: "- <n> <contact> <edit>"."""
+    known, found = _any_of({_norm(cid) for cid in contacts}), []
     for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
         for item in _items(sec[1:] if sec and re.match(r"#{1,6}\s", sec[0]) else sec):
             m = re.match(r"\s*[-*+]\s+(\d+)\s+(\S+)", _first_line(item))
-            if m and (HMAC_RE.search(m[2]) or known.search(_norm(m[2]))):
-                ids[m[1]] += 1
-    return ids
+            who = m and (HMAC_RE.search(m[2]) or known.search(_norm(m[2])))
+            if who:
+                found.append((m[1], who[0].lower()))
+    return found
+
+
+def _edit_ids(text: str, contacts: dict) -> Counter:
+    return Counter(i for i, _ in _edit_owners(text, contacts))
 
 
 LAST_ID = "last-edit-id"  # in $STATE: the highest line id in use when an edit was removed
 
 
+_MARK = re.compile(r"[0-9]{1,18}\s*")
+
+
 def _last_id(text: str | None) -> int:
     if text is None:
         return 0
-    if not re.fullmatch(r"[0-9]{1,18}\s*", text):
-        raise InputError("last-edit-id must hold one number")
+    if not _MARK.fullmatch(text):
+        raise InputError("last-edit-id is damaged; replace it with one number, at or above every "
+                         "edit id ever used")
     return int(text)
 
 
 def _reserve(mark: str | None, ids) -> str:
     """The new content of LAST_ID: a removed id must never be given to another edit, or a late
-    rule of an erased contact would count as someone else's."""
-    return f"{max([_last_id(mark), *map(int, ids)])}\n"
+    rule of an erased contact would count as someone else's. A longer id is refused by write."""
+    return f"{max([_last_id(mark), *(int(i) for i in ids if len(i) <= 18)])}\n"
 
 
 def _keys(text: str) -> set[str]:
@@ -832,11 +841,19 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         if rel == "edits-ledger.md":  # two runs may have picked the same next id
             before_ids = _edit_ids((old or b"").decode("utf-8", "replace"), contacts)
             now_ids, mark = _edit_ids(text, contacts), state / LAST_ID
-            last = mark.read_text(encoding="utf-8") if mark.exists() else None
+            last = mark.read_text(encoding="utf-8", errors="replace") if mark.exists() else None
+            if any(len(i) > 18 for i in now_ids.keys() - before_ids.keys()):
+                raise InputError("an edit id has more than 18 digits")
             if any(n > max(1, before_ids[i]) or not before_ids[i] and int(i) <= _last_id(last)
                    for i, n in now_ids.items()):
-                free = _reserve(last, [*before_ids, 0]).strip()
+                free = _reserve(last, before_ids).strip()
                 raise InputError(f"an edit id is already used; use one above {free}")
+            hashed = {_norm(cid): cid for cid in contacts}
+            was_of, now_of = ({(i, contact_hmac(hashed[w]) if w in hashed else w)
+                               for i, w in _edit_owners(t, contacts)}
+                              for t in ((old or b"").decode("utf-8", "replace"), text))
+            if any(i in before_ids for i, _ in now_of - was_of):
+                raise InputError("an edit id cannot move to another contact; use a new id")
             if before_ids.keys() - now_ids.keys():
                 changes = {mark: _reserve(last, before_ids), p: text}
         if rel.startswith("profiles/"):
