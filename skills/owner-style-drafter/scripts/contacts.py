@@ -35,6 +35,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections import Counter
 from itertools import chain
 from pathlib import Path
 
@@ -708,13 +709,16 @@ _CFG_FILE = re.compile(r"contacts\.yaml|profiles/(?:global|categories/[\w-]+|con
 _STATE_FILE = re.compile(r"optout\.jsonl|ledger\.jsonl|edits-ledger\.md|outbox/[^/\\\0]+\.md")
 
 
-def _edit_ids(text: str) -> list[str]:
-    return re.findall(r"(?m)^[ \t]*[-*+][ \t]+(\d+)[ \t]", text)
-
-
-def _repeated_ids(text: str) -> set[str]:
-    ids = _edit_ids(text)
-    return {i for i in ids if ids.count(i) > 1}
+def _edit_ids(text: str, contacts: dict) -> Counter:
+    """How often each line id is used. As in erase, only the first line of an item counts, and
+    only when a contact follows the number: "- <n> <contact> <edit>"."""
+    known, ids = {_norm(cid) for cid in contacts}, Counter()
+    for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
+        for item in _items(sec)[1:]:
+            m = re.match(r"\s*[-*+]\s+(\d+)\s+(\S+)", item[0])
+            if m and (HMAC_RE.search(m[2]) or _norm(m[2]) in known):
+                ids[m[1]] += 1
+    return ids
 
 
 def _rule_ids(text: str) -> set[str]:
@@ -766,14 +770,17 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             except (InputError, UnicodeDecodeError):
                 parsed = False
             if optout.is_file() or not parsed:
-                try:
-                    recorded = {json.loads(ln)["contact_id"] for ln in
-                                _read_text(str(optout), "optout").splitlines() if ln.strip()}
-                    # An entry in the wrong place parses as if it were not there; look at the text.
-                    gone |= {cid for cid in recorded - set(new) if not parsed or re.search(
-                        rf"(?m)^\s*[\"']?{re.escape(cid)}[\"']?\s*:", was)}
-                except (json.JSONDecodeError, KeyError, TypeError):
-                    raise InputError("optout.jsonl has a line that cannot be read") from None
+                recorded, unreadable = set(), False
+                for ln in filter(str.strip, _read_text(str(optout), "optout").splitlines()):
+                    try:
+                        recorded.add(str(json.loads(ln)["contact_id"]))
+                    except (json.JSONDecodeError, KeyError, TypeError):
+                        unreadable = True
+                # An entry in the wrong place parses as if it were not there; look at the text.
+                gone |= {cid for cid in recorded - set(new) if not parsed or re.search(
+                    rf"(?m)^\s*[\"']?{re.escape(cid)}[\"']?\s*:", was)}
+                if unreadable and (gone or not parsed):  # it may be about a removed contact
+                    raise InputError("optout.jsonl has a line that cannot be read")
         if gone and not optout.is_file():
             raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
         if any(load_optout(str(optout), cid) for cid in gone):
@@ -788,12 +795,13 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         if rel.startswith("profiles/contacts/") and p.stem not in contacts:
             raise InputError("unknown contact id")
         if rel == "edits-ledger.md":  # two runs may have picked the same next id
-            if _repeated_ids(text) - _repeated_ids((old or b"").decode("utf-8", "replace")):
+            before_ids = _edit_ids((old or b"").decode("utf-8", "replace"), contacts)
+            if any(n > max(1, before_ids[i]) for i, n in _edit_ids(text, contacts).items()):
                 raise InputError("an edit id is already used; read the file again and use the next")
         if rel.startswith("profiles/"):
             edits = state / "edits-ledger.md"
             lines = edits.read_text(encoding="utf-8").split("\n") if edits.is_file() else []
-            known_ids = set(_edit_ids("\n".join(lines)))
+            known_ids = set(_edit_ids("\n".join(lines), contacts))
             if _rule_ids(text) - _rule_ids((old or b"").decode("utf-8", "replace")) - known_ids:
                 raise InputError("a rule cites an edit that is not in edits-ledger.md")
         if rel == "optout.jsonl":

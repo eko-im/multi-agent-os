@@ -783,6 +783,26 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.write("edits-ledger.md", f"- 2 {self.b} y\n", "--append")[0], 0)
         edits.write_text(f"- 1 {self.a} x\n- 1 {self.b} y\n", encoding="utf-8")  # older conflict
         self.assertEqual(self.write("edits-ledger.md", f"- 3 {self.b} z\n", "--append")[0], 0)
+        self.assertEqual(self.write("edits-ledger.md", f"- 1 {self.b} z\n", "--append")[0], 1)
+        nested = f"- 4 {self.b} curto:\n  - 1 emoji a menos\n  - 5 linhas\n"
+        self.assertEqual(self.write("edits-ledger.md", nested, "--append")[0], 0)  # not edit ids
+        self.assertEqual(self.write("edits-ledger.md", f"- 5 {self.b} w\n", "--append")[0], 0)
+        self.assertEqual(self.write("edits-ledger.md", f"- 5\u00a0{self.b} w\n", "--append")[0], 1)
+        for path, code in (("(ledger: 5)", 0), ("(ledger: 6)", 1)):
+            self.assertEqual(self.write(f"profiles/categories/k{code}.md",
+                                        f"## Rules\n\n- r {path}\n", "--expect", "new")[0], code)
+
+    def test_damaged_optout_blocks_only_a_removal(self):
+        import hashlib
+        book = self.cfg / "contacts.yaml"
+        for bad in ("{bad\n", "[]\n", '{"ai_disabled": true}\n'):
+            with self.subTest(bad=bad):
+                (self.state / "optout.jsonl").write_text(bad, encoding="utf-8")
+                book.write_text(CONTACTS, encoding="utf-8")
+                sha = ["--expect", hashlib.sha256(book.read_bytes()).hexdigest()]
+                only_b = 'contacts:\n  c-0010:\n    match: ["beto@example.com"]\n'
+                self.assertEqual(self.write("contacts.yaml", only_b, *sha)[0], 1)
+                self.assertEqual(self.write("contacts.yaml", CONTACTS + "# nota\n", *sha)[0], 0)
 
     def test_hidden_entry_of_an_opted_out_contact_is_not_dropped(self):
         import hashlib
