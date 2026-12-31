@@ -795,10 +795,28 @@ def _repeats_a_key(text: str) -> bool:
     return False
 
 
+def _misplaced(text: str) -> dict[tuple, str]:
+    """Where a readable file may hold an entry outside its place, and the content there."""
+    data = _parse_contacts(text)
+    found = {(k,): repr(v) for k, v in data.items() if k != "contacts"}
+    for cid, contact in (data.get("contacts") or {}).items():
+        for k, v in contact.items():
+            if isinstance(v, dict) or isinstance(v, str) and v[:1] in ("{", "[") \
+                    or k != "match" and isinstance(v, list) and any(":" in str(x) for x in v):
+                found[cid, k] = repr(v)
+    return found
+
+
 def _visible_ids(text: str) -> Counter:
     """How often each "c-<n>" appears outside comments and quoted values, for a damaged file."""
     return Counter(k for ln in text.splitlines()
                    for k in re.findall(r"(?<![\w-])c-\d+(?![\w-])", _bare(ln)))
+
+
+def _leading_ids(text: str) -> Counter:
+    """How often each "c-<n>" starts a line, where an entry may have lost its colon."""
+    return Counter(m[1] for ln in text.splitlines()
+                   if (m := re.match(r"[\s\"']*(c-\d+)(?![\w-])", _strip_comment(ln))))
 
 
 def _rule_ids(text: str) -> set[str]:
@@ -843,6 +861,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
     """Where a stored record belongs to none of these contacts. The ledger may be damaged too, so
     its lines are searched and not parsed."""
     tree, ids = Tree(cfg, state), {_norm(cid) for cid in contacts}
+    known_id = _any_of(ids)
     where: dict[str, set[str]] = {}  # place -> hashes that own a record there
     found = set()
     for p, text in tree.text.items():
@@ -862,9 +881,9 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                 if titled:
                     level = len(sec[0]) - len(sec[0].lstrip("#"))
                     above = [a for a in above if a[0] < level]
-                    above.append((level, bool(_hashes(title) or title in ids)))
+                    above.append((level, bool(_hashes(title) or known_id.search(title))))
                 owners |= _hashes(title)
-                if re.fullmatch(r"c-\d+", title) and title not in ids:
+                if (m := re.match(r"c-\d+(?![\w-])", title)) and m[0] not in ids:
                     found.add("edits-ledger.md")
                 for item in _items(sec[1:] if titled else sec):
                     m = re.match(r"\s*[-*+]\s+(\d+\s+)?(\S+)", _first_line(item))
@@ -938,7 +957,10 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             before, had, readable = {}, set(_keys(was)), False
         # Any key that disappears may have been an entry: a damaged id line can still parse.
         lost_keys = set() if append else set(_keys(was) - _keys(text))
-        seen = lost_keys if readable else _visible_ids(was) - _visible_ids(text)
+        seen = set(lost_keys)
+        if not readable:  # a mention in the new text does not keep an entry
+            seen |= set(_visible_ids(was) - _visible_ids(text))
+            seen |= set(_leading_ids(was) - _leading_ids(text) - _keys(text))
         gone = {k for k in seen if _CONTACT_ID.fullmatch(k)} - set(new)
         if readable and not append:
             gone |= had - set(new)
@@ -946,11 +968,12 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         owner = {h: cid for cid, c in before.items() for h in _handles(c)}
         moved = any(owner.get(h, cid) != cid for cid, c in new.items() for h in _handles(c))
         moved |= any(before[cid].keys() - new[cid].keys() for cid in before.keys() & new.keys())
-        # An entry in the wrong place is not in `before`, so a change inside it is not compared.
-        hidden = readable and old and (
-            set(_parse_contacts(was)) - {"contacts"}
-            or any(isinstance(v, dict) for c in before.values() for v in c.values())
-            or any(_CONTACT_ID.fullmatch(k) for k in _keys(was).keys() - had))
+        was_label, now_label = ({cid: _plain(c.get("label") or "") for cid, c in book.items()}
+                                for book in (before, new))
+        left = {v for cid, v in was_label.items() if v and now_label.get(cid) != v}
+        moved |= any(v in left and was_label.get(cid) != v for cid, v in now_label.items())
+        # An entry in the wrong place is not in `before`: compare whatever may hold one.
+        hidden = readable and old and bool(_misplaced(was).items() - _misplaced(text).items())
         lossy = not append and (not old or not readable or moved or hidden or _repeats_a_key(was)
                                 or bool(lost_keys or gone or set(new) - had))
         if lossy and (optout.is_file() or old):

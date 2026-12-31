@@ -997,6 +997,47 @@ class ContactsTests(unittest.TestCase):
         book.write_text(dotted, encoding="utf-8")
         self.assertEqual(self.replace("contacts.yaml", dotted.replace("x\n", "z\n"))[0], 0)
 
+    def test_removed_id_is_reserved_even_if_a_note_mentions_it(self):
+        book, mark = self.cfg / "contacts.yaml", self.state / "last-contact-id"
+        new = "contacts:\n" + self.ANA + "    notes: formerly c-0010\n"
+        for entry in ('  c-0010:\n    match: ["beto@example.com"]\n\tbroken\n', "  c-0010\n",
+                      '  "c-0010"\n'):
+            with self.subTest(entry=entry):
+                mark.unlink(missing_ok=True)
+                book.write_text("contacts:\n" + self.ANA + entry, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", new)[0], 0)
+                self.assertEqual(mark.read_text(encoding="utf-8"), "10\n")
+                late = self.BIA.replace("0002", "0010")
+                self.assertEqual(self.write("contacts.yaml", late, "--append")[0], 1)
+
+    def test_label_does_not_move_when_the_other_entry_gains_one(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        stub = '  c-0011:\n    notes: "x"\n'
+        beto = '    label: "Beto"\n'
+        book.write_text("contacts:\n" + self.ANA + beto + stub, encoding="utf-8")
+        new = "contacts:\n" + self.ANA + beto.replace("Beto", "Ana") + stub + beto
+        self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
+
+    def test_unchanged_nested_field_and_longer_headings(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        old = "contacts:\n" + self.ANA + '    label: "Ana"\n    birthday:\n      day: 3\n'
+        new = old.replace('"Ana"', '"Aninha"')
+        for heading, code in (("## c-0001 (ana)", 0), ("## Edits: c-0001\n\n### Tone", 0),
+                              ("## c-0001\n\n### c-0010 Preferences", 1), ("## c-0010 (beto)", 1)):
+            with self.subTest(heading=heading):
+                edits.write_text(heading + "\n\n- 1 be brief\n", encoding="utf-8")
+                book.write_text(old, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", old + self.BIA)[0], code)
+        edits.unlink()
+        (self.state / "optout.jsonl").unlink()
+        book.write_text(old, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", new)[0], 0)
+        book.write_text("contacts:\n" + self.ANA + '    x: [beto: {match: ["b@example.com"]}]\n', encoding="utf-8")
+        text = book.read_text(encoding="utf-8").replace("b@", "n@")
+        self.assertEqual(self.replace("contacts.yaml", text)[0], 1)
+
     def test_id_in_a_comment_is_not_an_entry(self):
         book = self.cfg / "contacts.yaml"
         text = "contacts:\n" + self.ANA + "# example: {c-9999: unused}\n"
