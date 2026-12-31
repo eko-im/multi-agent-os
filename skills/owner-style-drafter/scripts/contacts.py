@@ -507,7 +507,8 @@ def _replace_all(writes: dict[Path, str]) -> None:
             ready.pop(0)
     finally:
         for tmp, _ in ready:
-            os.unlink(tmp)
+            with contextlib.suppress(OSError):  # must not hide Partial; the next run removes it
+                os.unlink(tmp)
 
 
 def _check_records(tree: Tree, profiles: Path, drafts: list[Path], owners: list, known: set[str]):
@@ -779,10 +780,16 @@ def _rule_ids(text: str) -> set[str]:
 
 
 def _new_rule_ids(old: str, new: str) -> set[str]:
-    """Edits cited by lines that are not in the old text; a renumbered list item is the same line."""
+    """Edits cited by lines that the old text does not have under the same heading. A renumbered
+    list item is the same line."""
     def lines(t: str) -> Counter:
-        return Counter(re.sub(r"^\d+([.)])", r"1\1", ln.strip()) for ln in t.split("\n"))
-    return {i for ln in lines(new) - lines(old) for i in _rule_ids(ln)}
+        found, heading = Counter(), ""
+        for ln in map(str.strip, t.split("\n")):
+            if re.match(r"#{1,6}\s", ln):
+                heading = _norm(ln)
+            found[heading, re.sub(r"^\d+([.)])", r"1\1", ln)] += 1
+        return found
+    return {i for _, ln in lines(new) - lines(old) for i in _rule_ids(ln)}
 
 
 # A contact id where an edit or a heading says whose it is.

@@ -928,6 +928,8 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.write(name, "- volta (ledger: 1)\n", "--append")[0], 1)
         self.assertEqual(self.write(name, "- nova (ledger: 3)\n", "--append")[0], 0)
         self.assertEqual(self.replace(name, old.replace("1. a\n2. ", "1. "))[0], 0)
+        cited = "2. texto (ledger: 1) (source: g)\n"                 # moved from Exemplars to Rules
+        self.assertEqual(self.replace(name, old.replace(cited, "") + cited)[0], 1)
 
     def test_failure_after_the_reserved_id_changed_is_partial(self):
         import contextlib
@@ -940,8 +942,9 @@ class ContactsTests(unittest.TestCase):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
         import hashlib
         edits, swap = self.state / "edits-ledger.md", real_os.replace
-        for fail_at, code in ((edits.name, 3), ("last-edit-id", 1)):
-            with self.subTest(fail_at=fail_at):
+        for fail_at, code, stuck in ((edits.name, 3, False), (edits.name, 3, True),
+                                     ("last-edit-id", 1, False)):
+            with self.subTest(fail_at=fail_at, stuck=stuck):  # stuck: the cleanup fails too
                 edits.write_text(f"- 1 {self.a} x\n- 2 {self.b} y\n", encoding="utf-8")
                 sha = hashlib.sha256(edits.read_bytes()).hexdigest()
 
@@ -950,7 +953,9 @@ class ContactsTests(unittest.TestCase):
                         raise OSError("disk")
                     swap(src, dst)
                 stdin = mock.Mock(buffer=io.BytesIO(f"- 1 {self.a} x\n".encode()))
+                unlink = mock.Mock(side_effect=OSError("read-only")) if stuck else real_os.unlink
                 with mock.patch.object(contacts.os, "replace", broken), \
+                        mock.patch.object(contacts.os, "unlink", unlink), \
                         mock.patch.object(sys, "stdin", stdin), \
                         mock.patch.dict(real_os.environ, {contacts.KEY_ENV: KEY}), \
                         contextlib.redirect_stderr(io.StringIO()):
