@@ -489,12 +489,6 @@ def _replace_all(writes: dict[Path, str]) -> None:
             os.unlink(tmp)
 
 
-def _changed(tree: Tree, paths: set[Path]) -> bool:
-    """Whether a file differs from the snapshot. This is not a lock: a write in the instant
-    between this check and the replacement is still lost."""
-    return any(p.read_bytes() != tree.text[p].encode("utf-8") for p in paths)
-
-
 def _check_records(tree: Tree, profiles: Path, drafts: list[Path], owners: list, known: set[str]):
     """Refuse when a stored record cannot be tied to a contact: guessing would report success
     and leave that data behind. A rotated or wrong key, or the format before 0.3.0, ends here."""
@@ -530,11 +524,13 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
     optout, book = state / "optout.jsonl", cfg / "contacts.yaml"
     if not optout.is_file():
         raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
-    # Someone who opted out must still be recognized later, so their contact entry stays.
-    keep = {cid for cid in ids if load_optout(str(optout), cid)}
-
     tree = Tree(cfg, state)
     files = tree.text
+    if not {book, optout} <= files.keys():
+        raise InputError("contacts.yaml or optout.jsonl disappeared during the run")
+    # Someone who opted out must still be recognized later, so their contact entry stays. Read
+    # after the snapshot: an opt-out added later is a change, and stops the run below.
+    keep = {cid for cid in ids if load_optout(str(optout), cid)}
     profiles, outbox = cfg / "profiles", state / "outbox"
     ledger, edits = state / "ledger.jsonl", state / "edits-ledger.md"
     finder = [p for p in files if p.name == ".DS_Store"]  # a cache that may hold file names
@@ -642,7 +638,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
     report["files_deleted"] = len(deletes)
     clean = judge(tree, {p: writes.get(p, t) for p, t in files.items() if p not in deletes})
     if apply:
-        if _changed(tree, {book, optout, *writes}):
+        # Not a lock: a write in the instant between a check and the change is not seen.
+        if Tree(cfg, state).text != files:
             raise InputError("a file changed during the run; run the same command again")
         try:
             _replace_all(writes)
@@ -651,7 +648,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             now = Tree(cfg, state)
             clean = judge(now, now.text)
             # The entry goes last, and only when nothing else is left, so a run can be repeated.
-            if _changed(tree, {book, optout}):  # an entry or an opt-out was added meanwhile
+            if clean and now.text != {p: writes.get(p, t) for p, t in files.items()
+                                      if p not in deletes}:
                 raise InputError("changed during the run")
             if clean and new_book != files[book]:
                 _replace_all({book: new_book})

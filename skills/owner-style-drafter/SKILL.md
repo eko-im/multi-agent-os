@@ -244,8 +244,9 @@ ledger outside the `Rules` list, or in some other form than `(ledger: 1, 2)`: be
 or Measured block is deleted with it), rewrites real references in that form, then repeats with
 `--rules-reviewed`, which also deletes a rule of this contact that has such a mention. Exit 1 = refused, nothing was changed (bad file, symbolic link, or stored
 hashes that this key does not explain). Exit 3 = failed part way: run the same command again.
-Never replace it with hand edits. Do not run `draft` or `feedback` during an erase: a file changed
-meanwhile stops the run (exit 1 or 3), but there is no lock.
+Never replace it with hand edits. Do not run `draft` or `feedback` during an erase: there is no lock.
+Erase compares every file with its first reading before it writes and before it removes the contact
+entry, and stops on a difference (exit 1 or 3); a change in the instant after a check is not seen.
 
 It deletes that contact's profile, outbox entries, ledger lines, edit entries, the rules
 promoted from those edits to any profile (`ledger: <n>`; a rule whose reference also lists another

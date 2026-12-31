@@ -628,6 +628,53 @@ class ContactsTests(unittest.TestCase):
                 self.assertNotIn("exemplo", json.dumps(out).lower())
                 (self.cfg / name).unlink()
 
+    def test_change_during_the_run_stops_it(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        import contacts
+        from unittest import mock
+        book = self.cfg / "contacts.yaml"
+        shared, own = self.cfg / "profiles/global.md", self.cfg / "profiles/contacts/c-0001.md"
+        optout, edits = self.state / "optout.jsonl", self.state / "edits-ledger.md"
+        opted = '{"contact_id": "c-0001", "ai_disabled": true, "ts": "2026"}\n'
+        real_tree, real_swap = contacts.Tree, contacts._replace_all
+        # (file changed, text added, when): a rule in a profile that is not rewritten, the profile
+        # about to be deleted, and an opt-out right after the first reading.
+        for target, extra, late in ((shared, "- regra (ledger: 1)\n", False),
+                                    (shared, "- regra (ledger: 1)\n", True),
+                                    (own, "novo\n", False), (optout, opted, False)):
+            with self.subTest(target=target.name, late=late):
+                book.write_text(CONTACTS, encoding="utf-8")
+                shared.write_text("## Rules\n\n- x\n", encoding="utf-8")
+                own.write_text("x\n", encoding="utf-8")
+                optout.write_text("", encoding="utf-8")
+                edits.write_text(f"- 1 {self.a} a\n", encoding="utf-8")
+                done = []
+
+                def change():
+                    if not done:
+                        done.append(1)
+                        with target.open("a", encoding="utf-8") as fh:
+                            fh.write(extra)
+
+                def tree(*roots):
+                    t = real_tree(*roots)
+                    if not late:
+                        change()
+                    return t
+
+                def swap(writes):
+                    real_swap(writes)
+                    change()
+                with mock.patch.object(contacts, "Tree", tree), \
+                        mock.patch.object(contacts, "_replace_all", swap), \
+                        mock.patch.dict(os.environ, {"OWNER_STYLE_DRAFTER_HMAC_KEY": "k" * 64}):
+                    with self.assertRaises(contacts.Partial if late else contacts.InputError):
+                        contacts.erase(self.cfg, self.state, "c-0001", True, False)
+                self.assertIn("c-0001", book.read_text(encoding="utf-8"))
+                self.assertIn(extra, target.read_text(encoding="utf-8"))
+                self.assertEqual(own.exists(), not late)
+
     def test_contact_or_optout_added_during_the_run_is_not_lost(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
         self.addCleanup(sys.path.pop, 0)

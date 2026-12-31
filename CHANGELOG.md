@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An id that may be a common word, such as `contacts`, no longer blocks an erase for good: the owner
   reads the files in `label_only` and repeats with `--labels-reviewed`.
-- A label written with `_` in a file name is found. A file changed during the run stops the erase.
+- A label written with `_` in a file name is found. Erase compares every file with its
+  first reading before it writes and before it removes the contact entry, and stops on a difference;
+  there is no lock.
 - `contacts.py erase` finds a contact named by the first word of a UTF-16 file, and labels with
   letters outside Latin-1 there.
 - The report masks a number at the start of an outbox file name unless it looks like a timestamp
