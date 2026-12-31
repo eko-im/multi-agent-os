@@ -675,6 +675,33 @@ class ContactsTests(unittest.TestCase):
                 self.assertIn(extra, target.read_text(encoding="utf-8"))
                 self.assertEqual(own.exists(), not late)
 
+    def test_change_during_the_final_search_stops_it(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        import contacts
+        from unittest import mock
+        book, optout = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        own = self.cfg / "profiles/contacts/c-0001.md"
+        real = contacts.Names.mentions
+        for target, extra in ((book, '  c-0099:\n    label: "Novo"\n'),
+                              (optout, '{"contact_id": "c-0001", "ai_disabled": true, "ts": "2026"}\n')):
+            with self.subTest(target=target.name):
+                book.write_text(CONTACTS, encoding="utf-8")
+                optout.write_text("", encoding="utf-8")
+                own.write_text("x\n", encoding="utf-8")
+
+                def mentions(names, *args, **kw):
+                    if not own.exists() and extra not in target.read_text(encoding="utf-8"):
+                        with target.open("a", encoding="utf-8") as fh:
+                            fh.write(extra)
+                    return real(names, *args, **kw)
+                with mock.patch.object(contacts.Names, "mentions", mentions), \
+                        mock.patch.dict(os.environ, {"OWNER_STYLE_DRAFTER_HMAC_KEY": "k" * 64}), \
+                        self.assertRaises(contacts.Partial):
+                    contacts.erase(self.cfg, self.state, "c-0001", True, False)
+                self.assertIn("c-0001", book.read_text(encoding="utf-8"))
+                self.assertIn(extra, target.read_text(encoding="utf-8"))
+
     def test_contact_or_optout_added_during_the_run_is_not_lost(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
         self.addCleanup(sys.path.pop, 0)

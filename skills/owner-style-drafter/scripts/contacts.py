@@ -516,6 +516,8 @@ def _ledger_owners(rows: list[str]) -> list[str]:
 
 def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
           rules_ok: bool = False) -> tuple[int, dict]:
+    tree = Tree(cfg, state)  # first: whatever is read later and differs from it stops the run
+    files = tree.text
     contacts = load_contacts(cfg)
     everyone = target == "all"
     if not everyone and target not in contacts:
@@ -524,8 +526,6 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
     optout, book = state / "optout.jsonl", cfg / "contacts.yaml"
     if not optout.is_file():
         raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
-    tree = Tree(cfg, state)
-    files = tree.text
     if not {book, optout} <= files.keys():
         raise InputError("contacts.yaml or optout.jsonl disappeared during the run")
     # Someone who opted out must still be recognized later, so their contact entry stays. Read
@@ -648,8 +648,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             now = Tree(cfg, state)
             clean = judge(now, now.text)
             # The entry goes last, and only when nothing else is left, so a run can be repeated.
-            if clean and now.text != {p: writes.get(p, t) for p, t in files.items()
-                                      if p not in deletes}:
+            expected = {p: writes.get(p, t) for p, t in files.items() if p not in deletes}
+            if clean and Tree(cfg, state).text != expected:  # read again: the search takes time
                 raise InputError("changed during the run")
             if clean and new_book != files[book]:
                 _replace_all({book: new_book})
