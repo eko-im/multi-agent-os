@@ -900,7 +900,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                     found.add("ledger.jsonl")
         elif state / "outbox" in p.parents:
             where.setdefault("outbox", set()).update(_hashes(p.name))
-            if not _hashes(p.name):
+            if not _hashes(p.name) and not p.name.startswith("."):
                 found.add("outbox")
         elif p == state / "edits-ledger.md":
             where["edits-ledger.md"] = _hashes(text).union(*map(_hashes, tree.as_wide(p)))
@@ -908,6 +908,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
             for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
                 titled = bool(sec and re.match(r"#{1,6}\s", sec[0]))
                 title = re.sub(r"^\W+|\W+$", "", _norm(sec[0])) if titled else ""
+                title = re.sub(r"(?<![^\W_])_+|_+(?![^\W_])", "", title)  # "_c-0001_" is emphasis
                 if titled:
                     level = len(sec[0]) - len(sec[0].lstrip("#"))
                     above = [a for a in above if a[0] < level]

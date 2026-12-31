@@ -1066,6 +1066,8 @@ class ContactsTests(unittest.TestCase):
         for note, code in (("- 1 [c-0001](contact) be brief\n", 0), ("- 1 **c-0001**: x\n", 0),
                            ("## Edits: c-0001\n\n### Tone\n\n- 1 be brief\n", 0),
                            ("# notes on c-0009\n\n- 1 c-0001 x\n", 0),
+                           ("## _c-0001_\n\n- 1 be brief\n", 0), ("## __c-0001__ x\n\n- 1 b\n", 0),
+                           ("## _c-0010_\n\n- 1 be brief\n", 1),
                            ("- 1 _c-0001_ x\n", 0), ("- 1 old-c-0001 x\n", 1),
                            ("- 1 c-0001/c-0010 x\n", 1), ("- 1 _c-0010_ x\n", 1),
                            ("- 1 [c-0010](contact) x\n", 1), ("- [c-0010](contact) x\n", 1),
@@ -1075,6 +1077,12 @@ class ContactsTests(unittest.TestCase):
                 edits.write_text(note, encoding="utf-8")
                 book.write_text("contacts:\n" + self.ANA, encoding="utf-8")
                 self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA + self.BIA)[0], code)
+
+    def test_hidden_file_in_the_outbox_is_not_a_draft(self):
+        (self.state / "outbox").mkdir(exist_ok=True)
+        (self.state / "outbox/.gitkeep").write_text("", encoding="utf-8")
+        (self.cfg / "contacts.yaml").write_text("contacts:\n" + self.ANA, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA + self.BIA)[0], 0)
 
     def test_record_that_does_not_say_whose_it_is_needs_the_owner(self):
         book, new = self.cfg / "contacts.yaml", "contacts:\n" + self.ANA

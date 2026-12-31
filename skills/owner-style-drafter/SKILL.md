@@ -109,6 +109,8 @@ To repair or replace `contacts.yaml`:
 2. The run is refused if stored records or an opt-out would have no contact after a replacement that
    drops a key from any entry, adds a contact, moves an address or a label, or repairs a misplaced entry, a
    repeated key or a damaged file. The message says where the records are.
+   A ledger row without a full `contact_hmac`, or a draft whose name has no hash, also counts,
+   because it does not say whose it is: the owner repairs or deletes it, or confirms in step 4.
 3. Put the missing entry back from a backup, with `--restore <id>` if its id is refused.
 4. Only when the owner confirms that no entry is missing (old records after a key rotation, for
    example), repeat with `--records-reviewed`. It never skips the opt-out check.
