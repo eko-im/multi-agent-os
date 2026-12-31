@@ -913,6 +913,320 @@ class ContactsTests(unittest.TestCase):
                     path.unlink()
                     self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.BIA)[0], 0)
 
+    def test_repair_that_loses_an_unreadable_entry_is_refused(self):
+        book, one_left = self.cfg / "contacts.yaml", "contacts:\n" + self.ANA
+        records = (("ledger.jsonl", '{"contact_hmac": "%s"}\n' % self.b),
+                   ("edits-ledger.md", "- 1 c-0010 x\n"), (f"outbox/1-{self.b}.md", "oi\n"),
+                   ("profiles/contacts/c-0010.md", "x\n"), ("profiles/global.md", f"| {self.b} |\n"))
+        body = '    match: ["beto@example.com"]\n'
+        for lost in ("  c-0010\n" + body, "  c-00\n\tx\n", "  c-001:\n" + body, body,
+                     "  c-0001:\n" + body, "c-0010:\n" + body):
+            for name, text in records:
+                with self.subTest(lost=lost, name=name):
+                    p = (self.cfg if name.startswith("profiles") else self.state) / name
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(text, encoding="utf-8")
+                    book.write_text(one_left + lost, encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", one_left)[0], 1)
+                    self.assertEqual(book.read_text(encoding="utf-8"), one_left + lost)
+                    fixed = one_left + '  c-0010:\n    match: ["beto@example.com"]\n'
+                    rc, _, err = self.replace("contacts.yaml", fixed)  # is it the same person?
+                    self.assertEqual(rc, 1)
+                    self.assertIn("--restore", err)
+                    self.assertEqual(self.replace("contacts.yaml", fixed, "--restore", "c-0010")[0], 0)
+                    p.unlink()
+        book.write_text(one_left + "  c-0010\n", encoding="utf-8")   # no records: only reserved
+        self.assertEqual(self.replace("contacts.yaml", one_left)[0], 0)
+        self.assertEqual(self.write("contacts.yaml", self.BIA.replace("0002", "0010"), "--append")[0], 1)
+
+    def test_lines_of_a_lost_entry_do_not_get_a_new_id(self):
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        ledger, edits = self.state / "ledger.jsonl", self.state / "edits-ledger.md"
+        body = '    match: ["beto@example.com"]\n'
+        merged = "contacts:\n" + self.ANA + body                      # the id line was deleted
+        new = "contacts:\n" + self.ANA + "  c-0011:\n" + body
+        row = json.dumps({"contact_hmac": self.b}) + "\n"
+        for optout, record, note in (('{"contact_id": "c-0010", "ai_disabled": true}\n', "", ""),
+                                     ("broken{\n", "", ""), (None, "", ""), ("", row, ""),
+                                     ("", "", "## c-0010\n\n- be brief\n")):
+            with self.subTest(optout=optout, record=record[:8], note=note):
+                rows.unlink(missing_ok=True)
+                if optout is not None:
+                    rows.write_text(optout, encoding="utf-8")
+                ledger.write_text(record, encoding="utf-8")
+                edits.write_text(note, encoding="utf-8")
+                book.write_text(merged, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
+                self.assertEqual(book.read_text(encoding="utf-8"), merged)
+                self.assertEqual(self.write("contacts.yaml", '  c-0011:\n    notes: "x"\n', "--append")[0], 0)
+                step = book.read_text(encoding="utf-8")
+                moved = "contacts:\n" + self.ANA + '  c-0011:\n    notes: "x"\n' + body
+                self.assertEqual(self.replace("contacts.yaml", moved)[0], 1)  # in two steps
+                self.assertEqual(book.read_text(encoding="utf-8"), step)
+        book.write_text(merged, encoding="utf-8")
+        rows.write_text('{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        self.assertIn("c-0010", self.replace("contacts.yaml", new)[2])
+        back = new.replace("c-0011", "c-0010")
+        self.assertEqual(self.replace("contacts.yaml", back, "--restore", "c-0010")[0], 0)
+        edits.write_text("## c-0001\n\n- 1 be brief\n", encoding="utf-8")  # its heading is the owner
+        self.assertEqual(self.replace("contacts.yaml", back + self.BIA)[0], 0)
+
+    def test_change_inside_a_misplaced_entry_is_checked(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "%s", "ai_disabled": true}\n' % "c-0010", encoding="utf-8")
+        for entry in ('    c-0010:\n      match: ["beto@example.com"]\n',
+                      '    beto:\n      match: ["beto@example.com"]\n',
+                      'beto:\n  match: ["beto@example.com"]\n'):
+            with self.subTest(entry=entry):
+                old = "contacts:\n" + self.ANA + entry
+                book.write_text(old, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", old.replace("beto@", "outro@"))[0], 1)
+
+    def test_kept_text_is_not_a_lost_entry(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        note = "    notes: see c-999999\n"
+        book.write_text("contacts:\n" + self.ANA + note + "  c-0002\n", encoding="utf-8")
+        fixed = "contacts:\n" + self.ANA + note + self.BIA
+        self.assertEqual(self.replace("contacts.yaml", fixed, "--restore", "c-0002")[0], 0)
+        self.assertFalse((self.state / "last-contact-id").exists())
+        edits.write_text("## c-0001\n\n### Preferences\n\n- 1 be brief\n", encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", fixed.replace(note, ""))[0], 0)
+        (self.state / "optout.jsonl").unlink()                        # dotted keys are not repeated
+        dotted = "contacts:\n" + self.ANA + "    a.b: x\n    c.b: y\n"
+        book.write_text(dotted, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", dotted.replace("x\n", "z\n"))[0], 0)
+
+    def test_removed_id_is_reserved_even_if_a_note_mentions_it(self):
+        book, mark = self.cfg / "contacts.yaml", self.state / "last-contact-id"
+        new = "contacts:\n" + self.ANA + "    notes: formerly c-0010\n"
+        for entry in ('  c-0010:\n    match: ["beto@example.com"]\n\tbroken\n', "  c-0010\n",
+                      '  "c-0010"\n', "  'c-0010'\n", "  - c-0010\n\tbroken\n", "  *c-0010:\n"):
+            with self.subTest(entry=entry):
+                mark.unlink(missing_ok=True)
+                book.write_text("contacts:\n" + self.ANA + entry, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", new)[0], 0)
+                self.assertEqual(mark.read_text(encoding="utf-8"), "10\n")
+                late = self.BIA.replace("0002", "0010")
+                self.assertEqual(self.write("contacts.yaml", late, "--append")[0], 1)
+
+    def test_label_does_not_move_when_the_other_entry_gains_one(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        stub = '  c-0011:\n    notes: "x"\n'
+        beto = '    label: "Beto"\n'
+        book.write_text("contacts:\n" + self.ANA + beto + stub, encoding="utf-8")
+        new = "contacts:\n" + self.ANA + beto.replace("Beto", "Ana") + stub + beto
+        self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
+
+    def test_unchanged_nested_field_and_longer_headings(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        old = "contacts:\n" + self.ANA + '    label: "Ana"\n    birthday:\n      day: 3\n'
+        new = old.replace('"Ana"', '"Aninha"')
+        for heading, code in (("## c-0001 (ana)", 0), ("## Edits: c-0001\n\n### Tone", 0),
+                              ("## c-0001\n\n### c-0010 Preferences", 1), ("## c-0010 (beto)", 1)):
+            with self.subTest(heading=heading):
+                edits.write_text(heading + "\n\n- 1 be brief\n", encoding="utf-8")
+                book.write_text(old, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", old + self.BIA)[0], code)
+        edits.unlink()
+        (self.state / "optout.jsonl").unlink()
+        book.write_text(old, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", new)[0], 0)
+        book.write_text("contacts:\n" + self.ANA + '    x: [beto: {match: ["b@example.com"]}]\n', encoding="utf-8")
+        text = book.read_text(encoding="utf-8").replace("b@", "n@")
+        self.assertEqual(self.replace("contacts.yaml", text)[0], 1)
+
+    def test_missing_optout_is_a_loss_unless_the_install_is_new(self):
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        both = "contacts:\n" + self.ANA + self.BIA
+        book.unlink(missing_ok=True)
+        rows.unlink()
+        self.assertEqual(self.write("contacts.yaml", both, "--expect", "new")[0], 0)
+        book.unlink()
+        (self.state / "edits-ledger.md").write_text("- 1 c-0002 x\n", encoding="utf-8")
+        for flags in ((), ("--records-reviewed",), ("--restore", "c-0002")):
+            with self.subTest(flags=flags):
+                rc, _, err = self.write("contacts.yaml", both, "--expect", "new", *flags)
+                self.assertEqual(rc, 1)
+                self.assertIn("optout.jsonl is missing", err)
+
+    def test_empty_contact_profile_shows_a_used_install(self):
+        (self.cfg / "contacts.yaml").unlink(missing_ok=True)
+        (self.state / "optout.jsonl").unlink()
+        p = self.cfg / "profiles/contacts/c-0010.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("", encoding="utf-8")
+        self.assertEqual(self.write("contacts.yaml", "contacts:\n" + self.ANA, "--expect", "new",
+                                    "--records-reviewed")[0], 1)
+
+    def test_owner_of_an_edit_with_decoration_or_a_heading(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        for note, code in (("- 1 [c-0001](contact) be brief\n", 0), ("- 1 **c-0001**: x\n", 0),
+                           ("## Edits: c-0001\n\n### Tone\n\n- 1 be brief\n", 0),
+                           ("# notes on c-0009\n\n- 1 c-0001 x\n", 0),
+                           ("## _c-0001_\n\n- 1 be brief\n", 0), ("## __c-0001__ x\n\n- 1 b\n", 0),
+                           ("## _c-0010_\n\n- 1 be brief\n", 1),
+                           ("- 1 _c-0001_ x\n", 0), ("- 1 old-c-0001 x\n", 1),
+                           ("- 1 c-0001/c-0010 x\n", 1), ("- 1 _c-0010_ x\n", 1),
+                           ("- 1 [c-0010](contact) x\n", 1), ("- [c-0010](contact) x\n", 1),
+                           ("## c-0001\n\n- 1 c-0010 x\n", 1),
+                           ("## Edits: c-0001\n\n### Edits: c-0010\n\n- 1 be brief\n", 1)):
+            with self.subTest(note=note):
+                edits.write_text(note, encoding="utf-8")
+                book.write_text("contacts:\n" + self.ANA, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA + self.BIA)[0], code)
+
+    def test_id_that_ends_in_an_underscore_is_not_emphasis(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        one_id = '  %s:\n    match: ["%s@example.com"]\n'
+        for known, lost in (("ana_", "x-1"), ("c-0001_", "x-1"), ("ana", "ana_"), ("c-0001", "c-0001_")):
+            for note in ("- 1 %s be brief\n", "## %s\n\n- 1 be brief\n"):
+                kept = "contacts:\n" + one_id % (known, "k")
+                with self.subTest(known=known, lost=lost, note=note):
+                    edits.write_text(note % known, encoding="utf-8")
+                    book.write_text(kept, encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", kept + self.BIA)[0], 0)
+                    edits.write_text(note % lost, encoding="utf-8")
+                    book.write_text(kept + "\tbroken\n", encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", kept)[0], 1)
+
+    def test_id_that_opens_an_italic_phrase_is_seen(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        kept = "contacts:\n" + self.ANA + '  ana_:\n    match: ["k@example.com"]\n'
+        for note, code in (("- _c-0010 be brief_\n", 1), ("- __c-0010 be brief__\n", 1),
+                           ("- _c-0010: be brief_\n", 1), ("## c-0001\n\n- 1 _c-0010 be brief_\n", 1),
+                           ("- 1 _c-0001 be brief_\n", 0), ("- 1 _ana_ be brief\n", 0)):
+            with self.subTest(note=note):
+                edits.write_text(note, encoding="utf-8")
+                book.write_text(kept + "\tbroken\n", encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", kept)[0], code)
+
+    def test_hidden_file_in_the_outbox_is_not_a_draft(self):
+        (self.state / "outbox").mkdir(exist_ok=True)
+        (self.state / "outbox/.gitkeep").write_text("", encoding="utf-8")
+        (self.cfg / "contacts.yaml").write_text("contacts:\n" + self.ANA, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA + self.BIA)[0], 0)
+
+    def test_record_that_does_not_say_whose_it_is_needs_the_owner(self):
+        book, new = self.cfg / "contacts.yaml", "contacts:\n" + self.ANA
+        for name, text in (("ledger.jsonl", '{"contact_hmac": "%s}\n' % self.b),
+                           ("ledger.jsonl", '{"contact_hmac": null}\n'),
+                           ("ledger.jsonl", '{"contact_hmac": "0198f7c8"}\n'),
+                           ("ledger.jsonl", '{"contact_hmac": "%s"}\nbroken\n' % self.a),
+                           ("outbox/20261220-0198f7c8.md", "oi\n")):
+            with self.subTest(name=name, text=text):
+                p = self.state / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+                book.write_text(new + "\tbroken\n", encoding="utf-8")
+                rc, _, err = self.replace("contacts.yaml", new)
+                self.assertEqual(rc, 1)
+                self.assertIn(name.split("/")[0], err)
+                self.assertEqual(self.replace("contacts.yaml", new, "--records-reviewed")[0], 0)
+                p.unlink()
+
+    def test_orphan_anywhere_in_the_edits_ledger(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        for note in (f"{self.b} be brief\n", f"- 1 {self.a} x\n  {self.b} y\n",
+                     "## beto (friend of c-0001)\n\n- 1 c-0010 b\n", "## c-0001 / c-0010\n\n- 1 b\n",
+                     "## Preferences c-0010\n\n- 1 b\n"):
+            with self.subTest(note=note):
+                edits.write_text(note, encoding="utf-8")
+                book.write_text("contacts:\n" + self.ANA + "\tbroken\n", encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA)[0], 1)
+
+    def test_change_next_to_an_id_indented_too_far(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        for body in ('    c-0010:\n    match: ["b@example.com"]\n', '    c-0010: "b@example.com"\n',
+                     '    match: [c-0010: {match: ["b@example.com"]}]\n'):
+            with self.subTest(body=body):
+                old = "contacts:\n  c-0001:\n    category: friends\n" + body
+                book.write_text(old, encoding="utf-8")
+                self.assertEqual(self.replace("contacts.yaml", old.replace("b@", "n@"))[0], 1)
+
+    def test_id_in_a_comment_is_not_an_entry(self):
+        book = self.cfg / "contacts.yaml"
+        text = "contacts:\n" + self.ANA + "# example: {c-9999: unused}\n"
+        book.write_text(text, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", text)[0], 0)
+        self.assertFalse((self.state / "last-contact-id").exists())
+        self.assertEqual(self.write("contacts.yaml", self.BIA, "--append")[0], 0)
+        (self.state / "optout.jsonl").unlink()
+        self.assertEqual(self.replace("contacts.yaml", book.read_text(encoding="utf-8"))[0], 0)
+
+    def test_lost_entry_without_an_address_is_not_moved(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        stub = '  c-0011:\n    notes: "x"\n'
+        label, old_match = '    label: "Beto"\n', '    match: ["beto@example.com"]\n'
+        ana_label = '  c-0001:\n    label: "Ana"\n    match: ["ana@example.com"]\n'
+        for first, left in ((self.ANA, label), (ana_label, label), (self.ANA, "    category: friends\n"),
+                            ("  c-0001:\n" + old_match + '    match: ["ana@example.com"]\n', "")):
+            with self.subTest(first=first, left=left):
+                old = "contacts:\n" + first + left + stub
+                book.write_text(old, encoding="utf-8")
+                kept = first if left else self.ANA
+                new = "contacts:\n" + kept + stub + (left or old_match)
+                self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
+                self.assertEqual(book.read_text(encoding="utf-8"), old)
+        book.write_text("contacts:\n" + self.ANA + label + stub, encoding="utf-8")
+        renamed = "contacts:\n" + self.ANA + stub + label.replace("Beto", "Roberto")
+        self.assertEqual(self.replace("contacts.yaml", renamed)[0], 1)  # moved and edited at once
+        healthy = "contacts:\n" + ana_label + stub                    # edits that lose nothing
+        book.write_text(healthy, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", healthy.replace("Ana", "Aninha"))[0], 0)
+
+    def test_repair_checks_only_what_may_be_lost(self):
+        book, ledger = self.cfg / "contacts.yaml", self.state / "ledger.jsonl"
+        foreign = json.dumps({"contact_hmac": "d" * 64}) + "\n"
+        ledger.write_text(foreign, encoding="utf-8")                  # as after a key rotation
+        book.write_text(CONTACTS, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", CONTACTS.replace("Ana Ex", "Aninha Ex"))[0], 0)
+        book.write_text(CONTACTS.replace("c-0010:", "c-0010"), encoding="utf-8")
+        rc, _, err = self.replace("contacts.yaml", CONTACTS)
+        self.assertEqual(rc, 1)
+        self.assertIn("ledger.jsonl", err)
+        self.assertEqual(self.replace("contacts.yaml", CONTACTS, "--records-reviewed")[0], 0)
+        ledger.write_text(json.dumps({"contact_hmac": self.a, "sent_text_hash": "e" * 64}) + "\n",
+                          encoding="utf-8")
+        (self.state / "optout.jsonl").write_text("broken{\n", encoding="utf-8")
+        note = CONTACTS + '    notes: "met, c-9999: old friend"  # c-0009\n'
+        book.write_text(note, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", CONTACTS + '    notes: "ok"\n')[0], 0)
+        self.assertFalse((self.state / "last-contact-id").exists())
+        (self.state / "optout.jsonl").write_text("", encoding="utf-8")
+        book.unlink()                                                 # the whole file was lost
+        self.assertEqual(self.write("contacts.yaml", "contacts:\n" + self.BIA, "--expect", "new")[0], 1)
+        self.assertEqual(self.write("contacts.yaml", "contacts:\n" + self.BIA, "--expect", "new",
+                                    "--records-reviewed")[0], 0)
+        self.assertEqual(self.write("contacts.yaml", self.ANA, "--append")[0], 1)
+        self.assertEqual(self.write("contacts.yaml", self.ANA, "--append", "--restore", "c-0001")[0], 0)
+
+    def test_misplaced_entry_is_not_dropped_without_a_readable_optout(self):
+        book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
+        left = "contacts:\n" + self.ANA
+        out = '{"contact_id": "c-0010", "ai_disabled": true}\n'
+        body = 'match: ["beto@example.com"]'
+        for entry in (f"  - c-0010:\n      {body}\n", f'" c-0010":\n  {body}\n',
+                      f'"c-0010 ":\n  {body}\n', f"extra: {{c-0010: {{{body}}}}}\n",
+                      f"extra: [c-0010: {{{body}}}]\n",
+                      f"extra:\n  - c-0010:\n      {body}\n", f"  c-0010\n    {body}\n",
+                      f'  " c-0010":\n    {body}\n', f"beto:\n  {body}\n", f"  c-001:\n    {body}\n",
+                      f"    {body}\n", f"  c-0001:\n    {body}\n"):
+            for optout in ("broken{\n", out, None):
+                with self.subTest(entry=entry, optout=optout):
+                    rows.unlink(missing_ok=True)
+                    if optout is not None:
+                        rows.write_text(optout, encoding="utf-8")
+                    book.write_text(left + entry, encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", left)[0], 1)
+                    self.assertEqual(book.read_text(encoding="utf-8"), left + entry)
+
     def test_late_edit_and_rule_of_an_erased_contact_stay_out(self):
         (self.cfg / "contacts.yaml").write_text("contacts:\n" + self.BIA, encoding="utf-8")
         edits = self.state / "edits-ledger.md"

@@ -103,6 +103,18 @@ To remove a contact, use `erase`: `write` refuses to drop an entry that still ha
 an entry was lost by accident, its id may be refused as already used: ask the owner whether it is the
 same person, and only then repeat with `--restore <id>`.
 
+To repair or replace `contacts.yaml`:
+
+1. Keep every entry of the old text. To only add a contact, use `--append` instead.
+2. The run is refused if stored records or an opt-out would have no contact after a replacement that
+   drops a key from any entry, adds a contact, moves an address or a label, or repairs a misplaced entry, a
+   repeated key or a damaged file. The message says where the records are.
+   A ledger row without a full `contact_hmac`, or a draft whose name has no hash, also counts,
+   because it does not say whose it is: the owner repairs or deletes it, or confirms in step 4.
+3. Put the missing entry back from a backup, with `--restore <id>` if its id is refused.
+4. Only when the owner confirms that no entry is missing (old records after a key rotation, for
+   example), repeat with `--records-reviewed`. It never skips the opt-out check.
+
 Exit 1 = nothing was written. Exit 3 = only `last-edit-id` or `last-contact-id` changed: run the same
 command again. If that is refused because an id it adds is now reserved, give the new entry an id
 above the number in the message and update whatever cites it. Leave the `last-*-id` file as it is,

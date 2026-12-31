@@ -770,9 +770,58 @@ def _numbers(cids) -> list[str]:
     return [m[1] for cid in cids if (m := _CONTACT_ID.fullmatch(cid))]
 
 
-def _keys(text: str) -> set[str]:
-    """Every mapping key in a YAML text, at any depth, even where the parser would miss it."""
-    return set(re.findall(r"(?m)^\s*[\"']?([\w-]+)[\"']?\s*:", text))
+def _bare(line: str) -> str:
+    """A YAML line without its comment and quoted values; a quoted key loses only the quotes."""
+    return re.sub(r"([\"'])(.*?)\1(\s*:)?", lambda m: m[2].strip() + ":" if m[3] else "",
+                  _strip_comment(line))
+
+
+def _keys(text: str) -> Counter:
+    """How often each mapping key appears, at any depth, even where the parser would miss it."""
+    return Counter(k for ln in text.splitlines()
+                   for k in re.findall(r"(?:^|[{\[,]|-\s)\s*([\w-]+)\s*:(?=[\s{\[]|$)", _bare(ln)))
+
+
+def _repeats_a_key(text: str) -> bool:
+    """Whether one mapping has a key twice, as when the id line between two entries is deleted. The
+    parser keeps only the last one."""
+    above, seen = [], set()
+    for ln in text.splitlines():
+        if m := re.match(r"( *)([^\s:][^:]*?)\s*:(?:\s|$)", _bare(ln)):
+            above = [a for a in above if a[0] < len(m[1])] + [(len(m[1]), m[2])]
+            if tuple(above) in seen:
+                return True
+            seen.add(tuple(above))
+    return False
+
+
+def _misplaced(text: str) -> dict[tuple, str]:
+    """Where a readable file may hold an entry outside its place, and the content there."""
+    data = _parse_contacts(text)
+    found = {(k,): repr(v) for k, v in data.items() if k != "contacts"}
+    for cid, contact in (data.get("contacts") or {}).items():
+        if any(_CONTACT_ID.fullmatch(k) for k in contact):
+            found[cid,] = repr(contact)
+        for k, v in contact.items():
+            if k == "match" and any(
+                    re.search(r":\s|\{", re.sub(r"\{\w+\}", "", str(x))) for x in v or []):
+                found[cid, k] = repr(v)
+            if isinstance(v, dict) or isinstance(v, str) and v[:1] in ("{", "[") \
+                    or k != "match" and isinstance(v, list) and any(":" in str(x) for x in v):
+                found[cid, k] = repr(v)
+    return found
+
+
+def _visible_ids(text: str) -> Counter:
+    """How often each "c-<n>" appears outside comments and quoted values, for a damaged file."""
+    return Counter(k for ln in text.splitlines()
+                   for k in re.findall(r"(?<![\w-])c-\d+(?![\w-])", _bare(ln)))
+
+
+def _leading_ids(text: str) -> Counter:
+    """How often each "c-<n>" starts a line, where an entry may have lost its colon."""
+    return Counter(m[1] for ln in text.splitlines()
+                   if (m := re.match(r"\W*(c-\d+)(?![\w-])", _strip_comment(ln))))
 
 
 def _rule_ids(text: str) -> set[str]:
@@ -803,17 +852,103 @@ def _edit_contacts(text: str) -> Counter:
 
 def _have_records(cfg: Path, state: Path, cids: set[str]) -> bool:
     """Whether a profile, draft, ledger line or edit still belongs to one of these contacts."""
-    tree, hashes = Tree(cfg, state), {contact_hmac(cid) for cid in cids}
+    tree, stored = Tree(cfg, state), set()
     known = _any_of({_norm(cid) for cid in cids})
-    return any(
-        hashes & _hashes(p.name + "\n" + text).union(*map(_hashes, tree.as_wide(p)))
-        or p.parent == cfg / "profiles/contacts" and p.stem in cids
-        or p == state / "edits-ledger.md" and known.search(_norm(text))
-        for p, text in tree.text.items())
+    for p, text in tree.text.items():
+        stored |= _hashes(p.name + "\n" + text).union(*map(_hashes, tree.as_wide(p)))
+        if p.parent == cfg / "profiles/contacts" and p.stem in cids \
+                or p == state / "edits-ledger.md" and known.search(_norm(text)):
+            return True
+    return bool(stored and stored & {contact_hmac(cid) for cid in cids})
+
+
+def _has_state(cfg: Path, state: Path) -> bool:
+    """Whether the skill was already in use, so that a missing optout.jsonl is a loss. The name of
+    a contact profile or a draft says whose it is, even when the file is empty."""
+    kept = ("ledger.jsonl", "edits-ledger.md", LAST_ID, LAST_CONTACT)
+    return any(not p.name.startswith(".") and (
+        p.parent == cfg / "profiles/contacts" or state / "outbox" in p.parents
+        or bool(text.strip()) and (cfg / "profiles" in p.parents
+                                   or p.parent == state and p.name in kept))
+        for p, text in Tree(cfg, state).text.items())
+
+
+def _no_emphasis(text: str) -> str:
+    """"_c-0001_" is emphasis, but an id may end in "_": only a pair around a word is removed."""
+    return re.sub(r"(?<![^\W_])(_+)([^\W_].*?)\1(?![\w-])", r"\2", text)
+
+
+def _owns(title: str, ids: set[str]) -> bool | None:
+    """Whether a heading names a known contact as the owner of the edits below it. None when it
+    names nobody, so that the heading above it decides."""
+    if named := set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", title)):
+        return named <= ids
+    first = re.match(r"[\w-]+", title)
+    return True if _hashes(title) or first and first[0] in ids else None
+
+
+def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
+    """Where a stored record belongs to none of these contacts, or does not say whose it is. The ledger may be damaged too, so
+    its lines are searched and not parsed."""
+    tree, ids = Tree(cfg, state), {_norm(cid) for cid in contacts}
+    where: dict[str, set[str]] = {}  # place -> hashes that own a record there
+    found = set()
+    for p, text in tree.text.items():
+        if p.name == ".DS_Store":
+            continue
+        if p == state / "ledger.jsonl":
+            where["ledger.jsonl"] = set()
+            for ln in filter(str.strip, text.split("\n")):
+                owner = re.findall(r'"contact_hmac"\s*:\s*"([0-9a-fA-F]{64})"', ln)
+                where["ledger.jsonl"].update(h.lower() for h in owner)
+                if not owner:  # it may be about the contact that is being lost
+                    found.add("ledger.jsonl")
+        elif state / "outbox" in p.parents:
+            where.setdefault("outbox", set()).update(_hashes(p.name))
+            if not _hashes(p.name) and not p.name.startswith("."):
+                found.add("outbox")
+        elif p == state / "edits-ledger.md":
+            where["edits-ledger.md"] = _hashes(text).union(*map(_hashes, tree.as_wide(p)))
+            above: list[tuple[int, bool | None]] = []  # as in erase, a heading owns what is below
+            for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
+                titled = bool(sec and re.match(r"#{1,6}\s", sec[0]))
+                title = re.sub(r"^\W+|\W+$", "", _norm(sec[0])) if titled else ""
+                title = _no_emphasis(title)
+                if titled:
+                    level = len(sec[0]) - len(sec[0].lstrip("#"))
+                    above = [a for a in above if a[0] < level]
+                    above.append((level, _owns(title, ids)))
+                if (m := re.match(r"c-\d+(?![\w-])", title)) and m[0] not in ids:
+                    found.add("edits-ledger.md")
+                heir = next((owned for _, owned in reversed(above) if owned is not None), None)
+                for item in _items(sec[1:] if titled else sec):
+                    m = re.match(r"\s*[-*+]\s+(\d+\s+)?(\S+)", _first_line(item))
+                    if not m:
+                        continue
+                    raw = _norm(m[2])  # may be decorated: "[c-0001](contact)"
+                    # An id never starts with "_": what is left there opens a longer italic phrase.
+                    who = re.sub(r"(?<![\w-])_+", "", _no_emphasis(raw))
+                    exact, word = (re.search(r"[^\W_][\w-]*", t) for t in (raw, who))
+                    first = exact[0] if exact and exact[0] in ids else word[0] if word else ""
+                    cids = set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", who))
+                    named = cids or first in ids or _hashes(who)
+                    if cids - ids or first.endswith("_") and first not in ids \
+                            or not named and (heir is False or (m[1] and heir is None)):
+                        found.add("edits-ledger.md")
+        elif cfg / "profiles" in p.parents:
+            if p.parent == cfg / "profiles/contacts" and p.stem not in contacts:
+                found.add("profiles/contacts")
+            where.setdefault("profiles", set()).update(
+                _hashes(text).union(*map(_hashes, tree.as_wide(p))))
+    if any(where.values()):
+        known = {contact_hmac(cid) for cid in contacts}
+        found |= {place for place, hashes in where.items() if hashes - known}
+    return sorted(found)
 
 
 def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str | None,
-          delete: bool = False, restore: frozenset = frozenset()) -> dict:
+          delete: bool = False, restore: frozenset = frozenset(),
+          records_ok: bool = False) -> dict:
     """Add to, replace or delete one documented file. The caller holds the lock."""
     root = cfg if _CFG_FILE.fullmatch(rel) else state if _STATE_FILE.fullmatch(rel) else None
     if root is None:
@@ -822,8 +957,8 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         raise InputError("use either --append or --expect")
     if rel == "optout.jsonl" and not append:
         raise InputError("optout.jsonl only accepts --append")
-    if restore and rel != "contacts.yaml":
-        raise InputError("--restore is only for contacts.yaml")
+    if (restore or records_ok) and rel != "contacts.yaml":
+        raise InputError("--restore and --records-reviewed are only for contacts.yaml")
     p = root / rel
     if p.resolve() != p:
         raise InputError("a symbolic link was found under the config or state folder")
@@ -854,39 +989,55 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         _without_contacts(text, set())  # refuses a repeated id, which the parser would merge
         resolve(new, [])  # refuses one address in two contacts
         optout = state / "optout.jsonl"
-        was, gone = (old or b"").decode("utf-8", "replace"), set()
-        if old and not append:  # adding lines removes nobody
-            try:
-                gone = set(_contacts_in(old.decode("utf-8"))) - set(new)
-                parsed = True
-            except (InputError, UnicodeDecodeError):
-                parsed = False
-            if optout.is_file() or not parsed:
-                recorded, unreadable = set(), False
-                for ln in filter(str.strip, _read_text(str(optout), "optout").splitlines()):
-                    try:
-                        cid = json.loads(ln)["contact_id"]
-                    except (json.JSONDecodeError, KeyError, TypeError):
-                        cid = None
-                    if isinstance(cid, str):
-                        recorded.add(cid)
-                    else:
-                        unreadable = True
-                # An entry in the wrong place parses as if it were not there; look at the text.
-                gone |= {cid for cid in recorded - set(new) if not parsed or cid in _keys(was)}
-                # An unreadable line may be about any entry that the new text no longer has.
-                if unreadable and (gone or not parsed or _keys(was) - _keys(text)):
-                    raise InputError("optout.jsonl has a line that cannot be read")
-        if gone and not optout.is_file():
-            raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
-        if any(load_optout(str(optout), cid) for cid in gone):
-            raise InputError("the entry of a contact who opted out must stay")
+        was = (old or b"").decode("utf-8", "replace")
+        try:
+            before = _contacts_in(old.decode("utf-8")) if old else {}
+            had, readable = set(before), True
+        except (InputError, UnicodeDecodeError):  # being repaired: only the text tells
+            before, had, readable = {}, set(_keys(was)), False
+        # Any key that disappears may have been an entry: a damaged id line can still parse.
+        lost_keys = set() if append else set(_keys(was) - _keys(text))
+        seen = set(lost_keys)
+        if not readable:  # a mention in the new text does not keep an entry
+            seen |= set(_visible_ids(was) - _visible_ids(text))
+            seen |= set(_leading_ids(was) - _leading_ids(text) - _keys(text))
+        gone = {k for k in seen if _CONTACT_ID.fullmatch(k)} - set(new)
+        if readable and not append:
+            gone |= had - set(new)
+        # The lines of an entry whose id line was deleted may go to a new id or to another entry.
+        owner = {h: cid for cid, c in before.items() for h in _handles(c)}
+        moved = any(owner.get(h, cid) != cid for cid, c in new.items() for h in _handles(c))
+        moved |= any(before[cid].keys() - new[cid].keys() for cid in before.keys() & new.keys())
+        was_label, now_label = ({cid: _plain(c.get("label") or "") for cid, c in book.items()}
+                                for book in (before, new))
+        left = {v for cid, v in was_label.items() if v and now_label.get(cid) != v}
+        moved |= any(v in left and was_label.get(cid) != v for cid, v in now_label.items())
+        # An entry in the wrong place is not in `before`: compare whatever may hold one.
+        hidden = readable and old and bool(_misplaced(was).items() - _misplaced(text).items())
+        lossy = not append and (not old or not readable or moved or hidden or _repeats_a_key(was)
+                                or bool(lost_keys or gone or set(new) - had))
+        if lossy and (optout.is_file() or old or _has_state(cfg, state)):
+            if not optout.is_file():
+                raise InputError("optout.jsonl is missing; opt-outs cannot be checked; ask the owner "
+                                 "to restore it from a backup, or, without one, to create an empty "
+                                 "file as in setup and record the known opt-outs again")
+            recorded = set()
+            for ln in filter(str.strip, _read_text(str(optout), "optout").splitlines()):
+                try:
+                    cid = json.loads(ln)["contact_id"]
+                except (json.JSONDecodeError, KeyError, TypeError):
+                    cid = None
+                if not isinstance(cid, str):  # it may be about an entry that is being lost
+                    raise InputError("optout.jsonl has a line that cannot be read; ask the owner to "
+                                     "repair that line by hand")
+                recorded.add(cid)
+            out = [cid for cid in sorted(recorded - set(new)) if load_optout(str(optout), cid)]
+            if out:
+                shown = ", ".join(cid if ID_RE.fullmatch(cid) else "<invalid id>" for cid in out[:5])
+                raise InputError(f"the entry of a contact who opted out must stay: {shown}; if it was "
+                                 "lost, put it back with --restore <id>")
         mark = state / LAST_CONTACT
         last = mark.read_text(encoding="utf-8", errors="replace") if mark.exists() else None
-        try:
-            had, readable = set(_contacts_in(old.decode("utf-8"))) if old else set(), True
-        except (InputError, UnicodeDecodeError):  # being repaired: only the text tells
-            had, readable = _keys(was), False
         if restore - set(new):
             raise InputError("--restore names an id that is not in the new text")
         if any(not _CONTACT_ID.fullmatch(cid) or int(cid[2:]) <= _last_id(last, LAST_CONTACT)
@@ -894,14 +1045,18 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             free = _reserve(last, _numbers(new.keys() & had), LAST_CONTACT).strip()
             raise InputError(f"a new contact id must be c-<number>, above {free}; if the entry was "
                              "lost and is the same person, repeat with --restore <id>")
-        # An entry in the wrong place, or in a damaged file, is seen only as a key in the text.
-        dropped = {k for k in _keys(was) if _CONTACT_ID.fullmatch(k)} - set(new)
-        if readable:
-            dropped |= had - set(new)
-        if dropped and _have_records(cfg, state, dropped):
+        fresh = set(new) - had - restore
+        if fresh and _have_records(cfg, state, fresh):
+            raise InputError("a new contact id already has stored records; use another id, or if the "
+                             "entry was lost and is the same person, repeat with --restore <id>")
+        if gone and _have_records(cfg, state, gone):
             raise InputError("a removed contact still has stored records; keep the entry and use "
                              "'erase' to remove the contact")
-        if lost := _numbers(dropped):
+        if lossy and not records_ok and (places := _orphans(cfg, state, new)):
+            raise InputError(f"stored records match no contact in the new text, or do not say whose they are ({', '.join(places)}); "
+                             "put the missing entry back or load the right key; if the owner "
+                             "confirms that no entry is missing, repeat with --records-reviewed")
+        if lost := _numbers(gone):
             changes = {mark: _reserve(last, lost, LAST_CONTACT), p: text}
     else:  # a contact erased meanwhile must not come back through a late write
         contacts = load_contacts(cfg)
@@ -978,6 +1133,7 @@ def main(argv=None) -> int:
     p.add_argument("--expect")
     p.add_argument("--delete", action="store_true")
     p.add_argument("--restore", action="append", default=[])
+    p.add_argument("--records-reviewed", dest="records_reviewed", action="store_true")
     p.add_argument("--config-dir")
     p.add_argument("--state-dir")
     try:
@@ -994,7 +1150,7 @@ def main(argv=None) -> int:
             text = sys.stdin.buffer.read().decode("utf-8")
             with _locked(cfg, state):
                 code, out = 0, write(cfg, state, args.path, text, args.append, args.expect,
-                                args.delete, frozenset(args.restore))
+                                args.delete, frozenset(args.restore), args.records_reviewed)
         elif args.command == "hmac":
             if cid not in load_contacts(cfg):
                 raise InputError("unknown contact id")
