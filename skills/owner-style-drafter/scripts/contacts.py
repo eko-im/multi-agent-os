@@ -918,20 +918,25 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         optout = state / "optout.jsonl"
         was = (old or b"").decode("utf-8", "replace")
         try:
-            had, readable = set(_contacts_in(old.decode("utf-8"))) if old else set(), True
+            before = _contacts_in(old.decode("utf-8")) if old else {}
+            had, readable = set(before), True
         except (InputError, UnicodeDecodeError):  # being repaired: only the text tells
-            had, readable = set(_keys(was)), False
+            before, had, readable = {}, set(_keys(was)), False
         # Any key that disappears may have been an entry: a damaged id line can still parse.
         lost_keys = set() if append else set(_keys(was) - _keys(text))
         seen = lost_keys if readable else _visible_ids(was)
         gone = {k for k in seen if _CONTACT_ID.fullmatch(k)} - set(new)
         if readable and not append:
             gone |= had - set(new)
-        # A new id may be given to the lines of an entry whose id line was deleted.
-        lossy = not append and (not old or not readable or bool(lost_keys or gone or set(new) - had))
+        # The lines of an entry whose id line was deleted may go to a new id or to another entry.
+        owner = {h: cid for cid, c in before.items() for h in _handles(c)}
+        moved = any(owner.get(h, cid) != cid for cid, c in new.items() for h in _handles(c))
+        lossy = not append and (not old or not readable or moved
+                                or bool(lost_keys or gone or set(new) - had))
         if lossy and (optout.is_file() or old):
             if not optout.is_file():
-                raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
+                raise InputError("optout.jsonl is missing; opt-outs cannot be checked; ask the owner "
+                                 "to restore it from a backup")
             recorded = set()
             for ln in filter(str.strip, _read_text(str(optout), "optout").splitlines()):
                 try:
@@ -939,7 +944,8 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
                 except (json.JSONDecodeError, KeyError, TypeError):
                     cid = None
                 if not isinstance(cid, str):  # it may be about an entry that is being lost
-                    raise InputError("optout.jsonl has a line that cannot be read")
+                    raise InputError("optout.jsonl has a line that cannot be read; ask the owner to "
+                                     "repair that line by hand")
                 recorded.add(cid)
             out = [cid for cid in sorted(recorded - set(new)) if load_optout(str(optout), cid)]
             if out:

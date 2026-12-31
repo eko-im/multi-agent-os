@@ -958,6 +958,12 @@ class ContactsTests(unittest.TestCase):
                 book.write_text(merged, encoding="utf-8")
                 self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
                 self.assertEqual(book.read_text(encoding="utf-8"), merged)
+                self.assertEqual(self.write("contacts.yaml", '  c-0011:\n    notes: "x"\n', "--append")[0], 0)
+                step = book.read_text(encoding="utf-8")
+                moved = "contacts:\n" + self.ANA + '  c-0011:\n    notes: "x"\n' + body
+                self.assertEqual(self.replace("contacts.yaml", moved)[0], 1)  # in two steps
+                self.assertEqual(book.read_text(encoding="utf-8"), step)
+        book.write_text(merged, encoding="utf-8")
         rows.write_text('{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
         self.assertIn("c-0010", self.replace("contacts.yaml", new)[2])
         back = new.replace("c-0011", "c-0010")
