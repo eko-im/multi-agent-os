@@ -918,7 +918,9 @@ class ContactsTests(unittest.TestCase):
         records = (("ledger.jsonl", '{"contact_hmac": "%s"}\nbroken\n' % self.b),
                    ("edits-ledger.md", "- 1 c-0010 x\n"), (f"outbox/1-{self.b}.md", "oi\n"),
                    ("profiles/contacts/c-0010.md", "x\n"), ("profiles/global.md", f"| {self.b} |\n"))
-        for lost in ("  c-0010\n    match: [\"beto@example.com\"]\n", "  c-00\n\tx\n"):
+        body = '    match: ["beto@example.com"]\n'
+        for lost in ("  c-0010\n" + body, "  c-00\n\tx\n", "  c-001:\n" + body, body,
+                     "  c-0001:\n" + body, "c-0010:\n" + body):
             for name, text in records:
                 with self.subTest(lost=lost, name=name):
                     p = (self.cfg if name.startswith("profiles") else self.state) / name
@@ -928,11 +930,40 @@ class ContactsTests(unittest.TestCase):
                     self.assertEqual(self.replace("contacts.yaml", one_left)[0], 1)
                     self.assertEqual(book.read_text(encoding="utf-8"), one_left + lost)
                     fixed = one_left + '  c-0010:\n    match: ["beto@example.com"]\n'
-                    self.assertEqual(self.replace("contacts.yaml", fixed)[0], 0)
+                    rc, _, err = self.replace("contacts.yaml", fixed)  # is it the same person?
+                    self.assertEqual(rc, 1)
+                    self.assertIn("--restore", err)
+                    self.assertEqual(self.replace("contacts.yaml", fixed, "--restore", "c-0010")[0], 0)
                     p.unlink()
         book.write_text(one_left + "  c-0010\n", encoding="utf-8")   # no records: only reserved
         self.assertEqual(self.replace("contacts.yaml", one_left)[0], 0)
         self.assertEqual(self.write("contacts.yaml", self.BIA.replace("0002", "0010"), "--append")[0], 1)
+
+    def test_repair_checks_only_what_may_be_lost(self):
+        book, ledger = self.cfg / "contacts.yaml", self.state / "ledger.jsonl"
+        foreign = json.dumps({"contact_hmac": "d" * 64}) + "\n"
+        ledger.write_text(foreign, encoding="utf-8")                  # as after a key rotation
+        book.write_text(CONTACTS, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", CONTACTS.replace("Ana Ex", "Aninha Ex"))[0], 0)
+        book.write_text(CONTACTS.replace("c-0010:", "c-0010"), encoding="utf-8")
+        rc, _, err = self.replace("contacts.yaml", CONTACTS)
+        self.assertEqual(rc, 1)
+        self.assertIn("ledger.jsonl", err)
+        self.assertEqual(self.replace("contacts.yaml", CONTACTS, "--records-reviewed")[0], 0)
+        ledger.write_text(json.dumps({"contact_hmac": self.a, "sent_text_hash": "e" * 64}) + "\n",
+                          encoding="utf-8")
+        (self.state / "optout.jsonl").write_text("broken{\n", encoding="utf-8")
+        note = CONTACTS + '    notes: "met, c-9999: old friend"  # c-0009\n'
+        book.write_text(note, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", CONTACTS + '    notes: "ok"\n')[0], 0)
+        self.assertFalse((self.state / "last-contact-id").exists())
+        (self.state / "optout.jsonl").write_text("", encoding="utf-8")
+        book.unlink()                                                 # the whole file was lost
+        self.assertEqual(self.write("contacts.yaml", "contacts:\n" + self.BIA, "--expect", "new")[0], 1)
+        self.assertEqual(self.write("contacts.yaml", "contacts:\n" + self.BIA, "--expect", "new",
+                                    "--records-reviewed")[0], 0)
+        self.assertEqual(self.write("contacts.yaml", self.ANA, "--append")[0], 1)
+        self.assertEqual(self.write("contacts.yaml", self.ANA, "--append", "--restore", "c-0001")[0], 0)
 
     def test_misplaced_entry_is_not_dropped_without_a_readable_optout(self):
         book, rows = self.cfg / "contacts.yaml", self.state / "optout.jsonl"
@@ -942,10 +973,9 @@ class ContactsTests(unittest.TestCase):
         for entry in (f"  - c-0010:\n      {body}\n", f'" c-0010":\n  {body}\n',
                       f'"c-0010 ":\n  {body}\n', f"extra: {{c-0010: {{{body}}}}}\n",
                       f"extra:\n  - c-0010:\n      {body}\n", f"  c-0010\n    {body}\n",
-                      f'  " c-0010":\n    {body}\n', f"# c-0010:\n#   {body}\n"):
+                      f'  " c-0010":\n    {body}\n', f"beto:\n  {body}\n", f"  c-001:\n    {body}\n",
+                      f"    {body}\n", f"  c-0001:\n    {body}\n"):
             for optout in ("broken{\n", out, None):
-                if entry[0] == "#" and optout != "broken{\n":
-                    continue                                    # a comment is not an entry
                 with self.subTest(entry=entry, optout=optout):
                     rows.unlink(missing_ok=True)
                     if optout is not None:
