@@ -95,7 +95,8 @@ even after `erase all`; it holds only a number. Do not edit
 or delete it, unless a run says it is damaged: then replace it with a number at or above every edit
 id ever used. An id never moves to another contact. If an id in `contacts.yaml` is
 refused as repeated, another run took it: read the file again, use the entry if the sender is now
-there, or else the next id. The entry of a
+there, or else the next id. A new contact id is always `c-<number>` and never one that was removed:
+`$STATE/last-contact-id` keeps those reserved, under the same rules as `last-edit-id`. The entry of a
 contact who opted out stays after an erase, so writes about that contact are still accepted.
 
 Exit 1 = nothing was written. If the file changed since it was read, read it again and redo the
@@ -279,7 +280,7 @@ files by hand during an erase.
 It deletes that contact's profile, outbox entries, ledger lines, edit entries, the rules
 promoted from those edits to any profile (`ledger: <n>`; a rule whose reference also lists another
 contact's edit goes whole, and a rule with no reference counts as the owner's own) and the
-`contacts.yaml` entry, keeping `last-edit-id` (one number) and opt-out records
+`contacts.yaml` entry, keeping `last-edit-id`, `last-contact-id` (one number each) and opt-out records
 (they must outlive retention). The `contacts.yaml` entry of a contact who opted out stays,
 because without it the opt-out could not be matched to that person again. Comments in
 `contacts.yaml` are dropped, since they may describe a person. In the category and

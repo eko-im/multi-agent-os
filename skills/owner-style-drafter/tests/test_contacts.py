@@ -160,14 +160,14 @@ class ContactsTests(unittest.TestCase):
         self.assertNotIn("0198f7c869f8358b", g)
         self.assertIn("| length | stale: relearn |", g)
 
-    def test_erase_all_keeps_only_optouts_and_the_last_edit_id(self):
+    def test_erase_all_keeps_only_optouts_and_the_last_ids(self):
         self.seed()
         line = json.dumps({"contact_id": "c-0010", "ai_disabled": True, "ts": "t"}) + "\n"
         (self.state / "optout.jsonl").write_text(line, encoding="utf-8")
         rc, out, _ = self.run_cli("erase", "--contact-id", "all", "--apply", key=None)
         self.assertEqual((rc, out["remaining"]), (0, []))
         self.assertEqual(sorted(Path(k).name for k in self.snapshot()),
-                         ["contacts.yaml", "last-edit-id", "optout.jsonl"])
+                         ["contacts.yaml", "last-contact-id", "last-edit-id", "optout.jsonl"])
         self.assertRegex((self.state / "last-edit-id").read_text(encoding="utf-8"), r"\A\d+\n\Z")
         text = (self.cfg / "contacts.yaml").read_text(encoding="utf-8")
         self.assertIn("beto@example.com", text)
@@ -769,7 +769,7 @@ class ContactsTests(unittest.TestCase):
                 self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 1)
         book.write_text(CONTACTS, encoding="utf-8")
         rows.unlink()
-        new = '  c-0097:\n    label: "Novo"\n'
+        new = '  c-0197:\n    label: "Novo"\n'
         self.assertEqual(self.write("contacts.yaml", new, "--append")[0], 0)      # nobody removed
         self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 1)
         p = self.cfg / "profiles/global.md"
@@ -817,6 +817,35 @@ class ContactsTests(unittest.TestCase):
         sha = hashlib.sha256(edits.read_bytes()).hexdigest()          # removed by a replacement
         self.assertEqual(self.write("edits-ledger.md", f"- 4 {self.b} w\n", "--expect", sha)[0], 0)
         self.assertEqual(self.write("edits-ledger.md", f"- 3 {self.b} z\n", "--append")[0], 1)
+
+    def test_id_of_an_erased_contact_is_never_given_again(self):
+        import hashlib
+        book, mark = self.cfg / "contacts.yaml", self.state / "last-contact-id"
+        entry = '  %s:\n    match: ["novo@example.com"]\n'
+        late = (f"outbox/20261231-{self.a}.md", "oi", "--expect", "new")
+        for target in ("c-0001", "all"):
+            with self.subTest(target=target):
+                mark.unlink(missing_ok=True)
+                book.write_text(CONTACTS, encoding="utf-8")
+                self.assertEqual(self.run_cli("erase", "--contact-id", target)[0], 0)
+                self.assertFalse(mark.exists())                       # a plan writes nothing
+                self.assertEqual(self.run_cli("erase", "--contact-id", target, "--apply")[0], 0)
+                top = 1 if target == "c-0001" else 10
+                self.assertEqual(mark.read_text(encoding="utf-8"), f"{top}\n")
+                if target == "all":
+                    book.write_text("contacts:\n", encoding="utf-8")
+                for cid in ("c-0001", "c-1", "ana", "C-0050"):
+                    self.assertEqual(self.write("contacts.yaml", entry % cid, "--append")[0], 1)
+                self.assertEqual(self.write(*late)[0], 1)
+                self.assertEqual(self.write("contacts.yaml", entry % "c-0011", "--append")[0], 0)
+                self.assertEqual(self.write(*late)[0], 1)             # the late draft stays out
+        mark.unlink()                                                 # removed by a replacement
+        book.write_text(CONTACTS, encoding="utf-8")
+        only_a = CONTACTS[:CONTACTS.index("  c-0010:")] if CONTACTS.index("c-0001") < \
+            CONTACTS.index("c-0010") else 'contacts:\n  c-0001:\n    match: ["ana@example.com"]\n'
+        sha = hashlib.sha256(book.read_bytes()).hexdigest()
+        self.assertEqual(self.write("contacts.yaml", only_a, "--expect", sha)[0], 0)
+        self.assertEqual(self.write("contacts.yaml", entry % "c-0010", "--append")[0], 1)
 
     def test_last_edit_id_never_blocks_an_erase(self):
         edits, mark = self.state / "edits-ledger.md", self.state / "last-edit-id"

@@ -559,7 +559,8 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
                     "rules_to_fix_in": [], "rules_to_review_in": [],
                     "contact_entries_kept_for_optout": sorted(keep)}
 
-    mark = state / LAST_ID
+    mark, contact_mark = state / LAST_ID, state / LAST_CONTACT
+    reserved = _reserve(files.get(contact_mark), _numbers(ids - keep), LAST_CONTACT)
     if everyone:
         if edits in files:
             writes[mark] = _reserve(files.get(mark), _edit_ids(files[edits], contacts))
@@ -635,7 +636,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             who = ids
             if p == book:  # judged by its final content, where a kept entry is allowed
                 text, who = new_book, ids - keep
-            elif p == optout or p == mark and _MARK.fullmatch(text):  # a number names nobody
+            elif p == optout or p in (mark, contact_mark) and _MARK.fullmatch(text):  # a number names nobody
                 continue
             kinds = {names.mentions(rel, who, path=True)}
             for t in chain((rel, text), tree.as_utf16(p)):
@@ -672,7 +673,7 @@ def erase(cfg: Path, state: Path, target: str, apply: bool, labels_ok: bool,
             if clean and Tree(cfg, state).text != expected:  # read again: the search takes time
                 raise InputError("changed during the run")
             if clean and new_book != files[book]:
-                _replace_all({book: new_book})
+                _replace_all({contact_mark: reserved, book: new_book})
         except (OSError, InputError) as exc:
             raise Partial(exc.__class__.__name__) from exc
     report["contact_entries_removed"] = len(ids - keep) if clean else 0
@@ -740,19 +741,27 @@ LAST_ID = "last-edit-id"  # in $STATE: the highest line id in use when an edit w
 _MARK = re.compile(r"[0-9]{1,18}\s*")
 
 
-def _last_id(text: str | None) -> int:
+def _last_id(text: str | None, name: str = LAST_ID) -> int:
     if text is None:
         return 0
     if not _MARK.fullmatch(text):
-        raise InputError("last-edit-id is damaged; replace it with one number, at or above every "
-                         "edit id ever used")
+        raise InputError(f"{name} is damaged; replace it with one number, at or above every "
+                         "id of that kind ever used")
     return int(text)
 
 
-def _reserve(mark: str | None, ids) -> str:
-    """The new content of LAST_ID: a removed id must never be given to another edit, or a late
-    rule of an erased contact would count as someone else's. A longer id is refused by write."""
-    return f"{max([_last_id(mark), *(int(i) for i in ids if len(i) <= 18)])}\n"
+def _reserve(mark: str | None, ids, name: str = LAST_ID) -> str:
+    """The new content of LAST_ID or LAST_CONTACT: a removed id must never be given again, or late
+    data of an erased contact would count as someone else's. A longer id is refused by write."""
+    return f"{max([_last_id(mark, name), *(int(i) for i in ids if len(i) <= 18)])}\n"
+
+
+LAST_CONTACT = "last-contact-id"  # in $STATE: the highest n of a removed contact id "c-<n>"
+_CONTACT_ID = re.compile(r"c-([0-9]{1,18})")
+
+
+def _numbers(cids) -> list[str]:
+    return [m[1] for cid in cids if (m := _CONTACT_ID.fullmatch(cid))]
 
 
 def _keys(text: str) -> set[str]:
@@ -829,6 +838,19 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             raise InputError("optout.jsonl is missing; opt-outs cannot be checked")
         if any(load_optout(str(optout), cid) for cid in gone):
             raise InputError("the entry of a contact who opted out must stay")
+        mark = state / LAST_CONTACT
+        last = mark.read_text(encoding="utf-8", errors="replace") if mark.exists() else None
+        try:
+            had = _keys(was) | (set(_contacts_in(old.decode("utf-8"))) if old else set())
+        except (InputError, UnicodeDecodeError):  # being repaired: nothing tells which ids are new
+            had = _keys(was) | set(new)
+        fresh = set(new) - had
+        if fresh and any(not _CONTACT_ID.fullmatch(cid) or int(cid[2:]) <= _last_id(last, LAST_CONTACT)
+                         for cid in fresh):
+            free = _reserve(last, _numbers(new.keys() & had), LAST_CONTACT).strip()
+            raise InputError(f"a new contact id must be c-<number>, above {free}")
+        if lost := _numbers(had - set(new)):
+            changes = {mark: _reserve(last, lost, LAST_CONTACT), p: text}
     else:  # a contact erased meanwhile must not come back through a late write
         contacts = load_contacts(cfg)
         rows = [ln for ln in added.split("\n") if ln.strip()]
