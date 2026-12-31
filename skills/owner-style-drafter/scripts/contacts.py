@@ -337,7 +337,7 @@ class Tree:
                 raw.replace(b"\0", b"").decode("latin-1")
 
     def as_wide(self, p: Path):
-        """A file that is not UTF-8, read as UTF-16 and UTF-32, one reading at a time: only for finding
+        """A file that is not UTF-8, read as UTF-16 and UTF-32, one at a time: only for finding
         names, never parsed. A name glued to other letters in a binary file can still be missed."""
         if p in self.not_utf8:
             raw = p.read_bytes()
@@ -498,7 +498,12 @@ def _replace_all(writes: dict[Path, str]) -> None:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(text)
         while ready:
-            os.replace(*ready[0])
+            try:
+                os.replace(*ready[0])
+            except OSError as exc:
+                if len(ready) < len(writes):  # an earlier file was already swapped in
+                    raise Partial(exc.__class__.__name__) from exc
+                raise
             ready.pop(0)
     finally:
         for tmp, _ in ready:
@@ -773,8 +778,35 @@ def _rule_ids(text: str) -> set[str]:
     return {i for ref in _REF.findall(text) for i in re.findall(r"\d+", ref)}
 
 
+def _new_rule_ids(old: str, new: str) -> set[str]:
+    """Edits cited by lines that are not in the old text; a renumbered list item is the same line."""
+    def lines(t: str) -> Counter:
+        return Counter(re.sub(r"^\d+([.)])", r"1\1", ln.strip()) for ln in t.split("\n"))
+    return {i for ln in lines(new) - lines(old) for i in _rule_ids(ln)}
+
+
+# A contact id where an edit or a heading says whose it is.
+_EDIT_CONTACT = re.compile(
+    r"^\s*(?:#{1,6}\s.*?|[-*+]\s+(?:\d+\s+)?[^\w\s]*)(?<![\w-])(c-\d+)(?![\w-])")
+
+
+def _edit_contacts(text: str) -> Counter:
+    return Counter((m[1], ln) for ln in _norm(text).split("\n") if (m := _EDIT_CONTACT.match(ln)))
+
+
+def _have_records(cfg: Path, state: Path, cids: set[str]) -> bool:
+    """Whether a profile, draft, ledger line or edit still belongs to one of these contacts."""
+    tree, hashes = Tree(cfg, state), {contact_hmac(cid) for cid in cids}
+    known = _any_of({_norm(cid) for cid in cids})
+    return any(
+        hashes & _hashes(p.name + "\n" + text).union(*map(_hashes, tree.as_wide(p)))
+        or p.parent == cfg / "profiles/contacts" and p.stem in cids
+        or p == state / "edits-ledger.md" and known.search(_norm(text))
+        for p, text in tree.text.items())
+
+
 def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str | None,
-          delete: bool = False) -> dict:
+          delete: bool = False, restore: frozenset = frozenset()) -> dict:
     """Add to, replace or delete one documented file. The caller holds the lock."""
     root = cfg if _CFG_FILE.fullmatch(rel) else state if _STATE_FILE.fullmatch(rel) else None
     if root is None:
@@ -783,6 +815,8 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         raise InputError("use either --append or --expect")
     if rel == "optout.jsonl" and not append:
         raise InputError("optout.jsonl only accepts --append")
+    if restore and rel != "contacts.yaml":
+        raise InputError("--restore is only for contacts.yaml")
     p = root / rel
     if p.resolve() != p:
         raise InputError("a symbolic link was found under the config or state folder")
@@ -802,9 +836,11 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         text = before + ("\n" if before and not before.endswith("\n") else "") + added
     elif expect != ("new" if old is None else hashlib.sha256(old).hexdigest()):
         raise InputError("the file changed since it was read; read it again")
-    if "\0" in added or not added.strip():
+    # The last row of a ledger can be removed, which leaves it empty.
+    may_empty = old is not None and not append and rel in ("ledger.jsonl", "edits-ledger.md")
+    if "\0" in added or not added.strip() and not may_empty:
         raise InputError("the text is empty or has a NUL byte")
-    text = text.rstrip("\n") + "\n"
+    text = text.rstrip("\n") + "\n" if text.strip() else ""
     changes = {p: text}
     if rel == "contacts.yaml":
         new = _contacts_in(text)
@@ -841,15 +877,24 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         mark = state / LAST_CONTACT
         last = mark.read_text(encoding="utf-8", errors="replace") if mark.exists() else None
         try:
-            had = _keys(was) | (set(_contacts_in(old.decode("utf-8"))) if old else set())
-        except (InputError, UnicodeDecodeError):  # being repaired: nothing tells which ids are new
-            had = _keys(was) | set(new)
-        fresh = set(new) - had
-        if fresh and any(not _CONTACT_ID.fullmatch(cid) or int(cid[2:]) <= _last_id(last, LAST_CONTACT)
-                         for cid in fresh):
+            had, readable = set(_contacts_in(old.decode("utf-8"))) if old else set(), True
+        except (InputError, UnicodeDecodeError):  # being repaired: only the text tells
+            had, readable = _keys(was), False
+        if restore - set(new):
+            raise InputError("--restore names an id that is not in the new text")
+        if any(not _CONTACT_ID.fullmatch(cid) or int(cid[2:]) <= _last_id(last, LAST_CONTACT)
+               for cid in set(new) - had - restore):
             free = _reserve(last, _numbers(new.keys() & had), LAST_CONTACT).strip()
-            raise InputError(f"a new contact id must be c-<number>, above {free}")
-        if lost := _numbers(had - set(new)):
+            raise InputError(f"a new contact id must be c-<number>, above {free}; if the entry was "
+                             "lost and is the same person, repeat with --restore <id>")
+        # An entry in the wrong place, or in a damaged file, is seen only as a key in the text.
+        dropped = {k for k in _keys(was) if _CONTACT_ID.fullmatch(k)} - set(new)
+        if readable:
+            dropped |= had - set(new)
+        if dropped and _have_records(cfg, state, dropped):
+            raise InputError("a removed contact still has stored records; keep the entry and use "
+                             "'erase' to remove the contact")
+        if lost := _numbers(dropped):
             changes = {mark: _reserve(last, lost, LAST_CONTACT), p: text}
     else:  # a contact erased meanwhile must not come back through a late write
         contacts = load_contacts(cfg)
@@ -861,6 +906,9 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         if rel.startswith("profiles/contacts/") and p.stem not in contacts:
             raise InputError("unknown contact id")
         if rel == "edits-ledger.md":  # two runs may have picked the same next id
+            named = _edit_contacts(text) - _edit_contacts((old or b"").decode("utf-8", "replace"))
+            if {cid for cid, _ in named} - {_norm(cid) for cid in contacts}:
+                raise InputError("an edit names an unknown contact id")
             before_ids = _edit_ids((old or b"").decode("utf-8", "replace"), contacts)
             now_ids, mark = _edit_ids(text, contacts), state / LAST_ID
             last = mark.read_text(encoding="utf-8", errors="replace") if mark.exists() else None
@@ -882,7 +930,7 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             edits = state / "edits-ledger.md"
             lines = edits.read_text(encoding="utf-8").split("\n") if edits.is_file() else []
             known_ids = set(_edit_ids("\n".join(lines), contacts))
-            if _rule_ids(text) - _rule_ids((old or b"").decode("utf-8", "replace")) - known_ids:
+            if _new_rule_ids((old or b"").decode("utf-8", "replace"), text) - known_ids:
                 raise InputError("a rule cites an edit that is not in edits-ledger.md")
         if rel == "optout.jsonl":
             try:
@@ -922,6 +970,7 @@ def main(argv=None) -> int:
     p.add_argument("--append", action="store_true")
     p.add_argument("--expect")
     p.add_argument("--delete", action="store_true")
+    p.add_argument("--restore", action="append", default=[])
     p.add_argument("--config-dir")
     p.add_argument("--state-dir")
     try:
@@ -938,7 +987,7 @@ def main(argv=None) -> int:
             text = sys.stdin.buffer.read().decode("utf-8")
             with _locked(cfg, state):
                 code, out = 0, write(cfg, state, args.path, text, args.append, args.expect,
-                                args.delete)
+                                args.delete, frozenset(args.restore))
         elif args.command == "hmac":
             if cid not in load_contacts(cfg):
                 raise InputError("unknown contact id")

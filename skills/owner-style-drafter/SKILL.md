@@ -99,7 +99,12 @@ there, or else the next id. A new contact id is always `c-<number>` and never on
 `$STATE/last-contact-id` keeps those reserved, under the same rules as `last-edit-id`. The entry of a
 contact who opted out stays after an erase, so writes about that contact are still accepted.
 
-Exit 1 = nothing was written. If the file changed since it was read, read it again and redo the
+To remove a contact, use `erase`: `write` refuses to drop an entry that still has stored records. If
+an entry was lost by accident, its id may be refused as already used: ask the owner whether it is the
+same person, and only then repeat with `--restore <id>`.
+
+Exit 1 = nothing was written. Exit 3 = only `last-edit-id` or `last-contact-id` changed: run the same
+command again. If the file changed since it was read, read it again and redo the
 change; never retry with the old text. `config.yaml` is outside the lock, so `kill` never waits.
 
 ## Modes

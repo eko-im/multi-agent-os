@@ -759,14 +759,20 @@ class ContactsTests(unittest.TestCase):
         book.write_text(CONTACTS, encoding="utf-8")
         same = '  c-0099:\n    match: ["ana@example.com"]\n'
         self.assertEqual(self.write("contacts.yaml", same, "--append")[0], 1)
-        for broken in (CONTACTS + "  c-0099:\n    match: [5511999]\n", "\xff"):
+        same_people = ["--restore", "c-0001", "--restore", "c-0010"]
+        for broken, flags in ((CONTACTS + "  c-0099:\n    match: [5511999]\n", []),
+                              ("\xff", same_people)):  # no id can be read, and 99 is reserved
             with self.subTest(broken=broken[-5:]):
                 rows.write_text("", encoding="utf-8")
                 book.write_bytes(broken.encode("latin-1"))
-                self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 0)
+                if flags:
+                    self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 1)
+                self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book), *flags)[0], 0)
                 rows.write_text('{"contact_id": "c-0098", "ai_disabled": true, "ts": "1"}\n', "utf-8")
                 book.write_bytes(broken.encode("latin-1"))
-                self.assertEqual(self.write("contacts.yaml", CONTACTS, *expect(book))[0], 1)
+                rc, _, err = self.write("contacts.yaml", CONTACTS, *expect(book), *flags)
+                self.assertEqual(rc, 1)
+                self.assertIn("opted out", err)
         book.write_text(CONTACTS, encoding="utf-8")
         rows.unlink()
         new = '  c-0197:\n    label: "Novo"\n'
@@ -846,6 +852,113 @@ class ContactsTests(unittest.TestCase):
         sha = hashlib.sha256(book.read_bytes()).hexdigest()
         self.assertEqual(self.write("contacts.yaml", only_a, "--expect", sha)[0], 0)
         self.assertEqual(self.write("contacts.yaml", entry % "c-0010", "--append")[0], 1)
+
+    def replace(self, path, text, *flags):
+        import hashlib
+        root = self.cfg if path.startswith(("contacts", "profiles")) else self.state
+        sha = hashlib.sha256((root / path).read_bytes()).hexdigest()
+        return self.write(path, text, "--expect", sha, *flags)
+
+    ANA = '  c-0001:\n    match: ["ana@example.com"]\n'
+    BIA = '  c-0002:\n    match: ["bia@example.com"]\n'
+
+    def test_last_ledger_row_can_be_removed(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        for name, row in (("ledger.jsonl", json.dumps({"contact_hmac": self.a}) + "\n"),
+                          ("edits-ledger.md", f"- 1 {self.a} x\n")):
+            with self.subTest(name=name):
+                self.assertEqual(self.write(name, "", "--expect", "new")[0], 1)
+                self.assertEqual(self.write(name, row, "--expect", "new")[0], 0)
+                self.assertEqual(self.write(name, "", "--append")[0], 1)
+                self.assertEqual(self.replace(name, "")[0], 0)
+                self.assertEqual((self.state / name).read_bytes(), b"")
+                self.assertEqual(self.write(name, row.replace(" 1 ", " 2 "), "--append")[0], 0)
+        self.assertEqual(self.erase_ana()[0], 0)
+
+    def test_erased_id_does_not_return_through_metadata_or_a_repair(self):
+        book = self.cfg / "contacts.yaml"
+        for old in ("contacts:\n" + self.BIA + "    notes:\n      c-0001: x\n",
+                    "contacts:\n" + self.BIA + "\tbroken\n"):
+            with self.subTest(old=old):
+                (self.state / "last-contact-id").write_text("1\n", encoding="utf-8")
+                book.write_text(old, encoding="utf-8")
+                new = "contacts:\n" + self.BIA + self.ANA
+                self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
+                self.assertEqual(self.replace("contacts.yaml", new, "--restore", "c-0003")[0], 1)
+                self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.BIA)[0], 0)
+                rc, _, err = self.write("contacts.yaml", self.ANA, "--append")
+                self.assertEqual(rc, 1)
+                self.assertIn("--restore", err)
+                self.assertEqual(self.write("contacts.yaml", self.ANA, "--append",
+                                            "--restore", "c-0001")[0], 0)
+
+    def test_contact_with_records_is_not_dropped_by_a_replacement(self):
+        book, both = self.cfg / "contacts.yaml", "contacts:\n" + self.ANA + self.BIA
+        row = json.dumps({"contact_hmac": self.a}) + "\n"
+        for path, text in ((self.state / "ledger.jsonl", row),
+                           (self.state / "edits-ledger.md", "- 1 c-0001 x\n"),
+                           (self.state / f"outbox/1-{self.a}.md", "oi\n"),
+                           (self.cfg / "profiles/contacts/c-0001.md", "x\n"),
+                           (self.cfg / "profiles/global.md", f"| x | 1 | {self.a} |\n")):
+            for old in (both, both + "\tbroken\n"):
+                with self.subTest(path=path.name, old=old):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text, encoding="utf-8")
+                    book.write_text(old, encoding="utf-8")
+                    rc, _, err = self.replace("contacts.yaml", "contacts:\n" + self.BIA)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("erase", err)
+                    self.assertEqual(book.read_text(encoding="utf-8"), old)
+                    self.assertEqual(self.replace("contacts.yaml", both)[0], 0)
+                    path.unlink()
+                    self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.BIA)[0], 0)
+
+    def test_late_edit_and_rule_of_an_erased_contact_stay_out(self):
+        (self.cfg / "contacts.yaml").write_text("contacts:\n" + self.BIA, encoding="utf-8")
+        edits = self.state / "edits-ledger.md"
+        edits.write_text("- 2 c-0002 y\n", encoding="utf-8")
+        for late in ("- 1 c-0001 x\n", "- c-0001 x\n", "- 3 (C-0001) x\n", "## Ana c-0001\n- 3 x\n"):
+            with self.subTest(late=late):
+                self.assertEqual(self.write("edits-ledger.md", late, "--append")[0], 1)
+        self.assertEqual(self.write("edits-ledger.md", "- 3 c-0002 z\n", "--append")[0], 0)
+        old = "## Exemplars\n\n1. a\n2. texto (ledger: 1) (source: g)\n\n## Rules\n\n- r (ledger: 2)\n"
+        name = "profiles/categories/friends.md"
+        (self.cfg / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.cfg / name).write_text(old, encoding="utf-8")
+        self.assertEqual(self.write(name, "- volta (ledger: 1)\n", "--append")[0], 1)
+        self.assertEqual(self.write(name, "- nova (ledger: 3)\n", "--append")[0], 0)
+        self.assertEqual(self.replace(name, old.replace("1. a\n2. ", "1. "))[0], 0)
+
+    def test_failure_after_the_reserved_id_changed_is_partial(self):
+        import contextlib
+        import io
+        import os as real_os
+        from unittest import mock
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.pop, 0)
+        import contacts
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        import hashlib
+        edits, swap = self.state / "edits-ledger.md", real_os.replace
+        for fail_at, code in ((edits.name, 3), ("last-edit-id", 1)):
+            with self.subTest(fail_at=fail_at):
+                edits.write_text(f"- 1 {self.a} x\n- 2 {self.b} y\n", encoding="utf-8")
+                sha = hashlib.sha256(edits.read_bytes()).hexdigest()
+
+                def broken(src, dst, fail_at=fail_at):
+                    if Path(dst).name == fail_at:
+                        raise OSError("disk")
+                    swap(src, dst)
+                stdin = mock.Mock(buffer=io.BytesIO(f"- 1 {self.a} x\n".encode()))
+                with mock.patch.object(contacts.os, "replace", broken), \
+                        mock.patch.object(sys, "stdin", stdin), \
+                        mock.patch.dict(real_os.environ, {contacts.KEY_ENV: KEY}), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    rc = contacts.main(["write", "--path", edits.name, "--expect", sha,
+                                        "--config-dir", str(self.cfg), "--state-dir", str(self.state)])
+                self.assertEqual(rc, code)
+                self.assertIn(f"- 2 {self.b} y", edits.read_text(encoding="utf-8"))
+                self.assertEqual(self.replace(edits.name, f"- 1 {self.a} x\n")[0], 0)
 
     def test_last_edit_id_never_blocks_an_erase(self):
         edits, mark = self.state / "edits-ledger.md", self.state / "last-edit-id"
