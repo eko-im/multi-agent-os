@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed — `agentic-mind-seed` `0.1.1`: seed v6.0.1
 
 - The mother rule now names pre-authorized actions up front: act without asking when the user already
-  authorized exactly this action and the situation is still the one they authorized. The seed already
-  said this further down. English and pt-BR changed together; the behavior scenarios were not run again.
+  authorized exactly this action and the agent checked at the source that the situation is still the one
+  they authorized. The seed already said this further down; authorization never replaces that check. English and pt-BR changed together; the behavior scenarios were not run again.
 
 ### Added — `analise-estrategica-caso` and `alavanca-institucional` skills `1.1.0` (#689)
 
