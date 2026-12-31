@@ -782,6 +782,19 @@ def _keys(text: str) -> Counter:
                    for k in re.findall(r"(?:^|[{\[,]|-\s)\s*([\w-]+)\s*:(?=[\s{\[]|$)", _bare(ln)))
 
 
+def _repeats_a_key(text: str) -> bool:
+    """Whether one mapping has a key twice, as when the id line between two entries is deleted. The
+    parser keeps only the last one."""
+    above, seen = [], set()
+    for ln in text.splitlines():
+        if m := re.match(r"( *)([\w-]+)\s*:(?:\s|$)", _bare(ln)):
+            above = [a for a in above if a[0] < len(m[1])] + [(len(m[1]), m[2])]
+            if tuple(above) in seen:
+                return True
+            seen.add(tuple(above))
+    return False
+
+
 def _visible_ids(text: str) -> set[str]:
     """For a damaged file: keys, a word alone on its line (a lost colon) and every "c-<n>"."""
     found = set(_keys(text))
@@ -931,7 +944,11 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
         # The lines of an entry whose id line was deleted may go to a new id or to another entry.
         owner = {h: cid for cid, c in before.items() for h in _handles(c)}
         moved = any(owner.get(h, cid) != cid for cid, c in new.items() for h in _handles(c))
-        lossy = not append and (not old or not readable or moved
+        labels = {cid: _plain(c.get("label") or "") for cid, c in before.items()}
+        for cid, c in new.items():
+            label = _plain(c.get("label") or "")
+            moved |= bool(label) and labels.get(cid) != label and label in labels.values()
+        lossy = not append and (not old or not readable or moved or _repeats_a_key(was)
                                 or bool(lost_keys or gone or set(new) - had))
         if lossy and (optout.is_file() or old):
             if not optout.is_file():

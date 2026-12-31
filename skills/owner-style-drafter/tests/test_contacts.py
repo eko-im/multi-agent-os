@@ -971,6 +971,26 @@ class ContactsTests(unittest.TestCase):
         edits.write_text("## c-0001\n\n- 1 be brief\n", encoding="utf-8")  # its heading is the owner
         self.assertEqual(self.replace("contacts.yaml", back + self.BIA)[0], 0)
 
+    def test_lost_entry_without_an_address_is_not_moved(self):
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "c-0010", "ai_disabled": true}\n', encoding="utf-8")
+        stub = '  c-0011:\n    notes: "x"\n'
+        label, old_match = '    label: "Beto"\n', '    match: ["beto@example.com"]\n'
+        ana_label = '  c-0001:\n    label: "Ana"\n    match: ["ana@example.com"]\n'
+        for first, left in ((self.ANA, label), (ana_label, label),
+                            ("  c-0001:\n" + old_match + '    match: ["ana@example.com"]\n', "")):
+            with self.subTest(first=first, left=left):
+                old = "contacts:\n" + first + left + stub
+                book.write_text(old, encoding="utf-8")
+                kept = first if left else self.ANA
+                new = "contacts:\n" + kept + stub + (left or old_match)
+                self.assertEqual(self.replace("contacts.yaml", new)[0], 1)
+                self.assertEqual(book.read_text(encoding="utf-8"), old)
+        healthy = "contacts:\n" + ana_label + stub                    # edits that lose nothing
+        book.write_text(healthy, encoding="utf-8")
+        self.assertEqual(self.replace("contacts.yaml", healthy.replace("Ana", "Aninha"))[0], 0)
+
     def test_repair_checks_only_what_may_be_lost(self):
         book, ledger = self.cfg / "contacts.yaml", self.state / "ledger.jsonl"
         foreign = json.dumps({"contact_hmac": "d" * 64}) + "\n"
