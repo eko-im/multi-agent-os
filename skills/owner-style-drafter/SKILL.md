@@ -104,7 +104,9 @@ an entry was lost by accident, its id may be refused as already used: ask the ow
 same person, and only then repeat with `--restore <id>`.
 
 Exit 1 = nothing was written. Exit 3 = only `last-edit-id` or `last-contact-id` changed: run the same
-command again. If the file changed since it was read, read it again and redo the
+command again. If that is refused because an id it adds is now reserved, give the new entry an id
+above the number in the message and update whatever cites it. Leave the `last-*-id` file as it is,
+and never use `--restore` for a new person. If the file changed since it was read, read it again and redo the
 change; never retry with the old text. `config.yaml` is outside the lock, so `kill` never waits.
 
 ## Modes
