@@ -85,7 +85,13 @@ longer in `contacts.yaml`. `--path` is relative to `$CFG` or `$STATE`:
 - add lines: `python3 scripts/contacts.py write --path optout.jsonl --append < new-lines`
 - replace a file: read it, take its SHA-256, then
   `python3 scripts/contacts.py write --path profiles/global.md --expect <sha256> < whole-file`
-- create a file: the same with `--expect new`.
+- create a file: the same with `--expect new`;
+- delete a sent or rejected draft:
+  `python3 scripts/contacts.py write --path outbox/<file> --delete --expect <sha256> < /dev/null`.
+
+Write an edit to `edits-ledger.md` before the rule that cites it. If an id in `contacts.yaml` is
+refused as repeated, another run took it: read the file again and use the next one. The entry of a
+contact who opted out stays after an erase, so writes about that contact are still accepted.
 
 Exit 1 = nothing was written. If the file changed since it was read, read it again and redo the
 change; never retry with the old text. `config.yaml` is outside the lock, so `kill` never waits.

@@ -57,7 +57,8 @@ $STATE/optout.jsonl            {"contact_id", "ai_disabled", "ts"}; last line pe
   loaded from the owner's secret store at run time. It is never written to disk or logged.
 - Ledger line: `ts, channel, contact_hmac, category, jurisdiction, mode, disclosure_sent,
   approver, sent_text_hash, rule_id`. Sent-text retention 90 days by default.
-- Outbox drafts contain text the owner will send; delete them once sent or rejected.
+- Outbox drafts contain text the owner will send; delete them once sent or rejected
+  (`contacts.py write --delete`).
 - `kill --erase` (`scripts/contacts.py erase`) removes a contact's profile, outbox items,
   ledger lines, edit entries, the rules promoted from those edits and the
   `contacts.yaml` entry (kept if they opted out). In the category

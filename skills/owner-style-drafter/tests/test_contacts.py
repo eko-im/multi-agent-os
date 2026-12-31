@@ -715,6 +715,47 @@ class ContactsTests(unittest.TestCase):
                 self.assertEqual(self.write(path, text, *flags)[0], 1)
                 self.assertEqual(snapshot(), before)
 
+    def test_write_accepts_every_documented_step(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        new, sent = ["--expect", "new"], "cd" * 32
+        row = json.dumps({"contact_hmac": self.a, "mode": "draft", "sent_text_hash": sent})
+        self.assertEqual(self.write("ledger.jsonl", row, *new)[0], 0)
+        self.assertEqual(self.write("ledger.jsonl", row, "--append")[0], 0)
+        self.assertEqual(self.write("ledger.jsonl", row.replace(self.a, sent), "--append")[0], 1)
+        rule = "## Rules\n\n- curto (ledger: 1)\n"
+        self.assertEqual(self.write("profiles/categories/x.md", rule, *new)[0], 1)  # no such edit
+        self.assertEqual(self.write("edits-ledger.md", f"- 1 {self.a} curto\n", *new)[0], 0)
+        self.assertEqual(self.write("profiles/categories/x.md", rule, *new)[0], 0)
+        draft = f"outbox/20261231-{self.a}.md"
+        rc, out, _ = self.write(draft, "oi", *new)
+        self.assertEqual(self.write(draft, "", "--delete", "--expect", "0" * 64)[0], 1)
+        self.assertEqual(self.write(draft, "", "--delete", "--expect", out["sha256"])[0], 0)
+        self.assertFalse((self.state / draft).exists())
+        book = (self.cfg / "contacts.yaml").read_bytes()
+        self.assertEqual(self.write("contacts.yaml", "", "--delete", "--expect",
+                                    __import__("hashlib").sha256(book).hexdigest())[0], 1)
+
+    def test_write_keeps_contact_ids_unique_and_opted_out_entries(self):
+        import hashlib
+        book = self.cfg / "contacts.yaml"
+        book.write_text(CONTACTS, encoding="utf-8")
+        entry = '  c-0099:\n    match: ["%s@example.com"]\n'
+        self.assertEqual(self.write("contacts.yaml", entry % "joao", "--append")[0], 0)
+        self.assertEqual(self.write("contacts.yaml", entry % "maria", "--append")[0], 1)
+        text = book.read_text(encoding="utf-8")
+        self.assertNotIn("maria", text)
+        sha = ["--expect", hashlib.sha256(book.read_bytes()).hexdigest()]
+        self.write("optout.jsonl", '{"contact_id": "c-0099", "ai_disabled": true}', "--append")
+        self.assertEqual(self.write("contacts.yaml", CONTACTS, *sha)[0], 1)
+        self.assertEqual(book.read_text(encoding="utf-8"), text)
+
+    def test_copy_left_by_a_killed_run_is_removed(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        left = self.cfg / "profiles/.erase-ab12_xyz"
+        left.write_text(CONTACTS, encoding="utf-8")
+        self.assertEqual(self.erase_ana()[0], 0)
+        self.assertFalse(left.exists())
+
     def test_erase_and_write_wait_for_the_same_lock(self):
         import fcntl
         import time
