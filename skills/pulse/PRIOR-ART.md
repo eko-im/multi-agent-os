@@ -60,6 +60,24 @@ This `pulse` skill consolidates the 5 universal gaps into one cohesive protocol 
 | Fork agent-session-resume + 4 patches | Medium | Medium | Considered — but anti-NIH equally served by citing |
 | Build new with prior-art citations | Medium | Low | **Adopted** — full gap coverage + prior-art credit |
 
+## Course check: why extend Pulse?
+
+Pulse already covers objectives, evidence, dependency cycles, prioritization
+and routing. The missing question is whether work on **every branch** still
+serves the goal. Reuse the same phases; opt into a wider review, not a new
+coordinator. Keep execution separate.
+
+| Comparison | Adopt | Boundary |
+|---|---|---|
+| [Goal recovery](../goal-recovery/SKILL.md) and [briefing](../morning-briefing/SKILL.md) | Reconstruct intent and keep evidence with the status | A recap or one direction of travel is not a whole-tree decision. |
+| [Roadmap projector](../roadmap-tree-projector/SKILL.md) | Keep `parents` distinct from dependency edges | A rendered tree can repeat a shared node. Count its evidence once; a missing child list is not proof of a leaf. |
+| [Atlassian: goal alignment](https://www.atlassian.com/work-management/strategic-planning/goal-alignment) | Check that each task contributes to a higher goal | Alignment does not establish delivery or authorize the next step. |
+| [PostgreSQL: cycle detection](https://www.postgresql.org/docs/14/queries-with.html#QUERIES-WITH-CYCLE) | Track stable identities; detect loops independently of depth | The traversal needs no database. A repeated node on a different path can be valid. |
+| [Superpowers: executing plans](https://github.com/obra/superpowers/blob/main/skills/executing-plans/SKILL.md) | Review a plan against its goal and stop on blockers | Course check stops at a recommendation, even for unblocked work. |
+
+Retire this profile if an existing orientation workflow supplies the same
+authorized traversal, explicit coverage gaps and evidence-based verdicts.
+
 ## Maintenance protocol
 
 This `PRIOR-ART.md` should be re-validated **quarterly** against:
