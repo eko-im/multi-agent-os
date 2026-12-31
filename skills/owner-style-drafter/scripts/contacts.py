@@ -883,20 +883,25 @@ def _owns(title: str, ids: set[str]) -> bool | None:
 
 
 def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
-    """Where a stored record belongs to none of these contacts. The ledger may be damaged too, so
+    """Where a stored record belongs to none of these contacts, or does not say whose it is. The ledger may be damaged too, so
     its lines are searched and not parsed."""
     tree, ids = Tree(cfg, state), {_norm(cid) for cid in contacts}
-    known_id = _any_of(ids)
     where: dict[str, set[str]] = {}  # place -> hashes that own a record there
     found = set()
     for p, text in tree.text.items():
         if p.name == ".DS_Store":
             continue
         if p == state / "ledger.jsonl":
-            where["ledger.jsonl"] = {h.lower() for h in re.findall(
-                r'"contact_hmac"\s*:\s*"([0-9a-fA-F]{64})"', text)}
+            where["ledger.jsonl"] = set()
+            for ln in filter(str.strip, text.split("\n")):
+                owner = re.findall(r'"contact_hmac"\s*:\s*"([0-9a-fA-F]{64})"', ln)
+                where["ledger.jsonl"].update(h.lower() for h in owner)
+                if not owner:  # it may be about the contact that is being lost
+                    found.add("ledger.jsonl")
         elif state / "outbox" in p.parents:
             where.setdefault("outbox", set()).update(_hashes(p.name))
+            if not _hashes(p.name):
+                found.add("outbox")
         elif p == state / "edits-ledger.md":
             where["edits-ledger.md"] = _hashes(text).union(*map(_hashes, tree.as_wide(p)))
             above: list[tuple[int, bool | None]] = []  # as in erase, a heading owns what is below
@@ -915,9 +920,12 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                     if not m:
                         continue
                     who = _norm(m[2])  # may be decorated, as in "[c-0001](contact)"
-                    cid = re.match(r"\W*(c-\d+)(?![\w-])", who)
-                    if cid and cid[1] not in ids or not (cid or _hashes(who) or known_id.search(who)) \
-                            and (heir is False or m[1] and heir is None):
+                    word = re.search(r"[^\W_][\w-]*", who)
+                    first = {word[0], word[0].rstrip("_")} if word else set()
+                    cids = {c for c in first if re.fullmatch(r"c-\d+", c)} | set(
+                        re.findall(r"(?<![\w-])c-\d+(?![\w-])", who))
+                    named = cids or first & ids or _hashes(who)
+                    if cids - ids or not named and (heir is False or (m[1] and heir is None)):
                         found.add("edits-ledger.md")
         elif cfg / "profiles" in p.parents:
             if p.parent == cfg / "profiles/contacts" and p.stem not in contacts:
@@ -1037,7 +1045,7 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
             raise InputError("a removed contact still has stored records; keep the entry and use "
                              "'erase' to remove the contact")
         if lossy and not records_ok and (places := _orphans(cfg, state, new)):
-            raise InputError(f"stored records match no contact in the new text ({', '.join(places)}); "
+            raise InputError(f"stored records match no contact in the new text, or do not say whose they are ({', '.join(places)}); "
                              "put the missing entry back or load the right key; if the owner "
                              "confirms that no entry is missing, repeat with --records-reviewed")
         if lost := _numbers(gone):

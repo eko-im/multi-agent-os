@@ -915,7 +915,7 @@ class ContactsTests(unittest.TestCase):
 
     def test_repair_that_loses_an_unreadable_entry_is_refused(self):
         book, one_left = self.cfg / "contacts.yaml", "contacts:\n" + self.ANA
-        records = (("ledger.jsonl", '{"contact_hmac": "%s"}\nbroken\n' % self.b),
+        records = (("ledger.jsonl", '{"contact_hmac": "%s"}\n' % self.b),
                    ("edits-ledger.md", "- 1 c-0010 x\n"), (f"outbox/1-{self.b}.md", "oi\n"),
                    ("profiles/contacts/c-0010.md", "x\n"), ("profiles/global.md", f"| {self.b} |\n"))
         body = '    match: ["beto@example.com"]\n'
@@ -1066,6 +1066,8 @@ class ContactsTests(unittest.TestCase):
         for note, code in (("- 1 [c-0001](contact) be brief\n", 0), ("- 1 **c-0001**: x\n", 0),
                            ("## Edits: c-0001\n\n### Tone\n\n- 1 be brief\n", 0),
                            ("# notes on c-0009\n\n- 1 c-0001 x\n", 0),
+                           ("- 1 _c-0001_ x\n", 0), ("- 1 old-c-0001 x\n", 1),
+                           ("- 1 c-0001/c-0010 x\n", 1), ("- 1 _c-0010_ x\n", 1),
                            ("- 1 [c-0010](contact) x\n", 1), ("- [c-0010](contact) x\n", 1),
                            ("## c-0001\n\n- 1 c-0010 x\n", 1),
                            ("## Edits: c-0001\n\n### Edits: c-0010\n\n- 1 be brief\n", 1)):
@@ -1073,6 +1075,24 @@ class ContactsTests(unittest.TestCase):
                 edits.write_text(note, encoding="utf-8")
                 book.write_text("contacts:\n" + self.ANA, encoding="utf-8")
                 self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA + self.BIA)[0], code)
+
+    def test_record_that_does_not_say_whose_it_is_needs_the_owner(self):
+        book, new = self.cfg / "contacts.yaml", "contacts:\n" + self.ANA
+        for name, text in (("ledger.jsonl", '{"contact_hmac": "%s}\n' % self.b),
+                           ("ledger.jsonl", '{"contact_hmac": null}\n'),
+                           ("ledger.jsonl", '{"contact_hmac": "0198f7c8"}\n'),
+                           ("ledger.jsonl", '{"contact_hmac": "%s"}\nbroken\n' % self.a),
+                           ("outbox/20261220-0198f7c8.md", "oi\n")):
+            with self.subTest(name=name, text=text):
+                p = self.state / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text, encoding="utf-8")
+                book.write_text(new + "\tbroken\n", encoding="utf-8")
+                rc, _, err = self.replace("contacts.yaml", new)
+                self.assertEqual(rc, 1)
+                self.assertIn(name.split("/")[0], err)
+                self.assertEqual(self.replace("contacts.yaml", new, "--records-reviewed")[0], 0)
+                p.unlink()
 
     def test_orphan_anywhere_in_the_edits_ledger(self):
         book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
