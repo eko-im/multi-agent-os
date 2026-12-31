@@ -438,6 +438,10 @@ class Names:
                         for x, y in parts)
 
 
+def _first_line(lines: list[str]) -> str:
+    return next((ln for ln in lines if ln.strip()), "")
+
+
 def _line_id(line: str, names: Names) -> set[str]:
     """The id in "- <n> <contact> <edit>". Any other leading number is part of the edit."""
     m = re.match(r"\s*[-*+]\s+(\d+)\s+(\S+)", line)
@@ -468,7 +472,7 @@ def _erase_edits(text: str, names: Names, target: str,
             named = own or inherited
             if named == {target} and not (inherited and not own and names.mentions(body, others)):
                 removed += 1
-                ids |= _line_id(entry[0], names)
+                ids |= _line_id(_first_line(entry), names)
                 continue
             # In doubt: nobody named, or both the target and someone else are involved.
             keyed = own and names.record_owners(" ".join(body.split()[:3])) == own
@@ -712,13 +716,18 @@ _STATE_FILE = re.compile(r"optout\.jsonl|ledger\.jsonl|edits-ledger\.md|outbox/[
 def _edit_ids(text: str, contacts: dict) -> Counter:
     """How often each line id is used. As in erase, only the first line of an item counts, and
     only when a contact follows the number: "- <n> <contact> <edit>"."""
-    known, ids = {_norm(cid) for cid in contacts}, Counter()
+    known, ids = _any_of({_norm(cid) for cid in contacts}), Counter()
     for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
-        for item in _items(sec)[1:]:
-            m = re.match(r"\s*[-*+]\s+(\d+)\s+(\S+)", item[0])
-            if m and (HMAC_RE.search(m[2]) or _norm(m[2]) in known):
+        for item in _items(sec[1:] if sec and re.match(r"#{1,6}\s", sec[0]) else sec):
+            m = re.match(r"\s*[-*+]\s+(\d+)\s+(\S+)", _first_line(item))
+            if m and (HMAC_RE.search(m[2]) or known.search(_norm(m[2]))):
                 ids[m[1]] += 1
     return ids
+
+
+def _keys(text: str) -> set[str]:
+    """Every mapping key in a YAML text, at any depth, even where the parser would miss it."""
+    return set(re.findall(r"(?m)^\s*[\"']?([\w-]+)[\"']?\s*:", text))
 
 
 def _rule_ids(text: str) -> set[str]:
@@ -773,13 +782,17 @@ def write(cfg: Path, state: Path, rel: str, text: str, append: bool, expect: str
                 recorded, unreadable = set(), False
                 for ln in filter(str.strip, _read_text(str(optout), "optout").splitlines()):
                     try:
-                        recorded.add(str(json.loads(ln)["contact_id"]))
+                        cid = json.loads(ln)["contact_id"]
                     except (json.JSONDecodeError, KeyError, TypeError):
+                        cid = None
+                    if isinstance(cid, str):
+                        recorded.add(cid)
+                    else:
                         unreadable = True
                 # An entry in the wrong place parses as if it were not there; look at the text.
-                gone |= {cid for cid in recorded - set(new) if not parsed or re.search(
-                    rf"(?m)^\s*[\"']?{re.escape(cid)}[\"']?\s*:", was)}
-                if unreadable and (gone or not parsed):  # it may be about a removed contact
+                gone |= {cid for cid in recorded - set(new) if not parsed or cid in _keys(was)}
+                # An unreadable line may be about any entry that the new text no longer has.
+                if unreadable and (gone or not parsed or _keys(was) - _keys(text)):
                     raise InputError("optout.jsonl has a line that cannot be read")
         if gone and not optout.is_file():
             raise InputError("optout.jsonl is missing; opt-outs cannot be checked")

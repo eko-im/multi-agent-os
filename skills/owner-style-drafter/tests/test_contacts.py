@@ -792,6 +792,23 @@ class ContactsTests(unittest.TestCase):
             self.assertEqual(self.write(f"profiles/categories/k{code}.md",
                                         f"## Rules\n\n- r {path}\n", "--expect", "new")[0], code)
 
+    def test_edit_ids_are_read_as_erase_reads_them(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        edits = self.state / "edits-ledger.md"
+        for first in ("- 1 c-0001: x", "- 1 **c-0001** x", "- 1 (c-0001) x",
+                      f"    - 1 {self.a} x", f"## Ana\n\n    - 1 {self.a} x"):
+            with self.subTest(first=first[:16]):
+                edits.write_text(first + "\n", encoding="utf-8")
+                self.assertEqual(self.write("edits-ledger.md", f"- 1 {self.b} y\n", "--append")[0], 1)
+                p = self.cfg / "profiles/categories/k.md"
+                p.unlink(missing_ok=True)
+                self.assertEqual(self.write("profiles/categories/k.md", "## Rules\n\n- r (ledger: 1)\n",
+                                            "--expect", "new")[0], 0)
+                rc, out, _ = self.erase_ana()   # erase finds the same id, so the rule goes too
+                self.assertEqual((rc, out["rules_to_fix_in"]), (0, []))
+                self.assertNotIn("ledger: 1", p.read_text(encoding="utf-8"))
+                (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+
     def test_damaged_optout_blocks_only_a_removal(self):
         import hashlib
         book = self.cfg / "contacts.yaml"
@@ -803,6 +820,19 @@ class ContactsTests(unittest.TestCase):
                 only_b = 'contacts:\n  c-0010:\n    match: ["beto@example.com"]\n'
                 self.assertEqual(self.write("contacts.yaml", only_b, *sha)[0], 1)
                 self.assertEqual(self.write("contacts.yaml", CONTACTS + "# nota\n", *sha)[0], 0)
+        ana = '  c-0001:\n    match: ["ana@example.com"]\n'
+        hidden = ("contacts:\n" + ana + only_b, "contact:\n" + ana + only_b,
+                  only_b + '    c-0001:\n      match: ["ana@example.com"]\n')
+        for bad in ('{"contact_id": "c-0001", "ai_disabled": true\n',
+                    '{"contact_id": ["c-0001"], "ai_disabled": true}\n',
+                    '{"contact": "c-0001", "ai_disabled": true}\n'):
+            for old in hidden:
+                with self.subTest(bad=bad, old=old[:12]):
+                    (self.state / "optout.jsonl").write_text(bad, encoding="utf-8")
+                    book.write_text(old, encoding="utf-8")
+                    sha = ["--expect", hashlib.sha256(book.read_bytes()).hexdigest()]
+                    self.assertEqual(self.write("contacts.yaml", only_b, *sha)[0], 1)
+                    self.assertEqual(book.read_text(encoding="utf-8"), old)
 
     def test_hidden_entry_of_an_opted_out_contact_is_not_dropped(self):
         import hashlib
