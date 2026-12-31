@@ -89,7 +89,8 @@ longer in `contacts.yaml`. `--path` is relative to `$CFG` or `$STATE`:
 - delete a sent or rejected draft:
   `python3 scripts/contacts.py write --path outbox/<file> --delete --expect <sha256> < /dev/null`.
 
-Write an edit to `edits-ledger.md` before the rule that cites it. If an id in `contacts.yaml` is
+Write an edit to `edits-ledger.md` before the rule that cites it; if its id is refused as used, read
+the file again and take the next one. If an id in `contacts.yaml` is
 refused as repeated, another run took it: read the file again, use the entry if the sender is now
 there, or else the next id. The entry of a
 contact who opted out stays after an erase, so writes about that contact are still accepted.

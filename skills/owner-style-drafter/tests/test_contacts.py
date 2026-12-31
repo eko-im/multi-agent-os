@@ -775,6 +775,29 @@ class ContactsTests(unittest.TestCase):
         p.write_bytes(b"\xff\xfe")
         self.assertEqual(self.write("profiles/global.md", "ok", *expect(p))[0], 0)
 
+    def test_write_refuses_an_edit_id_already_used(self):
+        (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
+        edits = self.state / "edits-ledger.md"
+        self.assertEqual(self.write("edits-ledger.md", f"- 1 {self.a} x\n", "--expect", "new")[0], 0)
+        self.assertEqual(self.write("edits-ledger.md", f"- 1 {self.b} y\n", "--append")[0], 1)
+        self.assertEqual(self.write("edits-ledger.md", f"- 2 {self.b} y\n", "--append")[0], 0)
+        edits.write_text(f"- 1 {self.a} x\n- 1 {self.b} y\n", encoding="utf-8")  # older conflict
+        self.assertEqual(self.write("edits-ledger.md", f"- 3 {self.b} z\n", "--append")[0], 0)
+
+    def test_hidden_entry_of_an_opted_out_contact_is_not_dropped(self):
+        import hashlib
+        book = self.cfg / "contacts.yaml"
+        (self.state / "optout.jsonl").write_text(
+            '{"contact_id": "c-0001", "ai_disabled": true, "ts": "1"}\n', encoding="utf-8")
+        only_b = 'contacts:\n  c-0010:\n    match: ["beto@example.com"]\n'
+        nested = only_b + '    c-0001:\n      match: ["ana@example.com"]\n'
+        for broken in (nested, CONTACTS.replace("contacts:", "contact:", 1)):
+            with self.subTest(broken=broken[:9]):
+                book.write_text(broken, encoding="utf-8")
+                sha = ["--expect", hashlib.sha256(book.read_bytes()).hexdigest()]
+                self.assertEqual(self.write("contacts.yaml", only_b, *sha)[0], 1)
+                self.assertEqual(self.write("contacts.yaml", CONTACTS, *sha)[0], 0)
+
     def test_copy_left_by_a_killed_run_is_removed(self):
         (self.cfg / "contacts.yaml").write_text(CONTACTS, encoding="utf-8")
         left = self.cfg / "profiles/.erase-ab12_xyz"
