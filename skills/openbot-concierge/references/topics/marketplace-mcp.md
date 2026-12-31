@@ -1,6 +1,6 @@
 # Topic: Marketplace, apps and MCP
 
-> Facts checked on **0.96.9** (2026-12-28). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `openbot.list_mcp_servers`, `openbot.test_mcp_server`, `openbot.suggest_marketplace_app` (an unknown name returns the list of apps).
 **Docs:** `guides/openbot-marketplace`, `docs/architecture/integrations.md`, `docs/architecture/skills-and-plugins.md`, `docs/openbot-mcp.md`, `docs/openbot-mcp-remote.md`.
@@ -18,7 +18,9 @@
 - An MCP access key is shown **once**. To change its permissions, revoke it and create another (`docs/openbot-mcp.md`).
 - The public HTTPS address passes through OpenBot's relay, which can read requests in transit and does not store them (`docs/openbot-mcp-remote.md`).
 
+- A Notion Custom Agent can call OpenBot agents through an **MCP access** key (`docs/openbot-mcp-remote.md`, Use OpenBot from Notion Custom Agents).
+
 ## Traps
 - There is no access rule for each **tool** of an MCP server, only for the whole server (`docs/architecture/integrations.md`, "Not covered").
-- A task that comes in through MCP has no connected apps and no Computer Use, even when the agent has them (`docs/openbot-mcp.md`).
+- A task that comes in through MCP has no MCP apps and no Computer Use, even when the agent has them (`docs/openbot-mcp.md`). `docs/openbot-mcp-remote.md` also names a key option, **Use agents' connected apps**: how it applies to tasks is NOT VERIFIED.
 - A plugin link opens the listing. It installs nothing by itself.

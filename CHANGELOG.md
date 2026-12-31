@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `openbot-concierge` `0.2.0`: facts refreshed to OpenBot 0.98.1
+
+- Topic notes and acceptance questions re-checked against the official sources at `v0.98.1`: routine
+  slow-down and pause, Local scripts levels, Glide, remote desktop on arm64, per-person licenses and
+  organizations, 50 files per message, password redaction limits.
+
 ## [1.26.0] - 2026-12-31
 
 ### Changed — `agentic-mind-seed` `0.1.1`: seed v6.0.1

@@ -1,6 +1,6 @@
 # Topic: memory, files and tables
 
-> Facts checked on **0.96.9** (2026-12-28). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `openbot.search_memories`, `openbot.list_tables`, `openbot.list_library_folders`.
 **Docs:** `docs/architecture/providers.md` (Background memory review, Memory archive), `README.md` (Local data, Chat attachments), `PRIVACY.md`.
@@ -16,11 +16,12 @@
 ## Facts
 - A memory is active or archived. Only active ones count toward the limit. At the limit, OpenBot archives the least recently used memory that the agent saved itself, if it is not essential and the user did not choose how it is included; a search can bring it back. When no memory can move, the save is refused (`docs/architecture/providers.md`, Memory archive).
 - Clearing the memories also deletes the archive (same section).
-- Attachments: 100 MB for each file, 250 MB for each message, 10 files for each message (`README.md`).
+- Attachments: 100 MB for each file, 250 MB for each message, 50 files for each message, 10 on an older server (`README.md`).
 - Chats, files and workspaces stay on the computer that runs OpenBot; the phone also keeps an encrypted copy of recent chats. The provider still receives messages and the context that it needs (`guides/openbot-101`).
 
 ## Traps
 - **Local-first is not offline.**
 - The workspace folders alone cannot restore agents, chats and routines: the database is needed (`docs/TROUBLESHOOTING.md`).
+- OpenBot can restore a missing `openbot.db` at start from its `kept-data` folder; this does not help if the whole data folder is gone. It is not a backup (`docs/TROUBLESHOOTING.md`).
 - Never tell a user to delete, move or replace `openbot.db` to fix something.
 - The exact memory limit is a setting of the installation: read it live.

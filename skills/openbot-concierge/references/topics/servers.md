@@ -1,6 +1,6 @@
 # Topic: servers, phone and Server Links
 
-> Facts checked on **0.96.9** (2026-12-28). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `openbot version`, `openbot.show_setting` with "server links" or "publish server".
 **Docs:** `docs/self-hosted-server.md`, `docs/docker.md`, `docs/hosted-servers.md`, `docs/web-client.md`, `guides/install-openbot-vps`, `guides/server-links`, `guides/openbot-hosted-servers`.
@@ -15,6 +15,9 @@
 ## Facts
 - `sudo openbot update` installs the newest release now. The automatic update switch of a self-hosted server is **off by default** (`docs/self-hosted-server.md`).
 - An older OpenBot cannot open data that a newer one changed. The installer refuses a downgrade (`docs/self-hosted-server.md`).
+- Server updates follow a staged rollout; `sudo openbot update` or Server Settings → Updates takes a rolling-out release at once unless it is paused. The desktop app installs updates by itself while the computer is idle; turn that off in Settings → Updates (`CHANGELOG.md`, 0.97.0 and 0.98.0).
+- A message to an offline joined server waits on the sender's desktop or web app and goes out when the server is back; after 24 hours it needs "Send now" (`CHANGELOG.md`, 0.97.0).
+- Members of a self-hosted server with no hosted plan or custom limit: one for each license the owner bought, at least 3 (`docs/architecture/servers.md`, Licensed seats). Organization rules: `pricing-license.md`.
 - A server has at most 100 agents by default; an owner or admin can choose up to 500 (`docs/self-hosted-server.md`, Memory).
 - Phone: sign in with the account e-mail, or scan the code of `openbot mobile-connect`, valid for two minutes (`docs/self-hosted-server.md`, Phone app).
 - **Server Links:** Server settings → MCP access → Server links. One account must own **both** servers; being an admin is not enough. No key or public address is needed (`guides/server-links`).
