@@ -873,6 +873,11 @@ def _has_state(cfg: Path, state: Path) -> bool:
         for p, text in Tree(cfg, state).text.items())
 
 
+def _no_emphasis(text: str) -> str:
+    """"_c-0001_" is emphasis, but an id may end in "_": only a pair around a word is removed."""
+    return re.sub(r"(?<![^\W_])(_+)([^\W_].*?)\1(?![\w-])", r"\2", text)
+
+
 def _owns(title: str, ids: set[str]) -> bool | None:
     """Whether a heading names a known contact as the owner of the edits below it. None when it
     names nobody, so that the heading above it decides."""
@@ -908,7 +913,7 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
             for sec in _chunks(text.split("\n"), re.compile(r"#{1,6}\s")):
                 titled = bool(sec and re.match(r"#{1,6}\s", sec[0]))
                 title = re.sub(r"^\W+|\W+$", "", _norm(sec[0])) if titled else ""
-                title = re.sub(r"(?<![^\W_])_+|_+(?![^\W_])", "", title)  # "_c-0001_" is emphasis
+                title = _no_emphasis(title)
                 if titled:
                     level = len(sec[0]) - len(sec[0].lstrip("#"))
                     above = [a for a in above if a[0] < level]
@@ -920,13 +925,13 @@ def _orphans(cfg: Path, state: Path, contacts: dict) -> list[str]:
                     m = re.match(r"\s*[-*+]\s+(\d+\s+)?(\S+)", _first_line(item))
                     if not m:
                         continue
-                    who = _norm(m[2])  # may be decorated, as in "[c-0001](contact)"
+                    who = _no_emphasis(_norm(m[2]))  # may be decorated: "[c-0001](contact)"
                     word = re.search(r"[^\W_][\w-]*", who)
-                    first = {word[0], word[0].rstrip("_")} if word else set()
-                    cids = {c for c in first if re.fullmatch(r"c-\d+", c)} | set(
-                        re.findall(r"(?<![\w-])c-\d+(?![\w-])", who))
-                    named = cids or first & ids or _hashes(who)
-                    if cids - ids or not named and (heir is False or (m[1] and heir is None)):
+                    first = word[0] if word else ""
+                    cids = set(re.findall(r"(?<![\w-])c-\d+(?![\w-])", who))
+                    named = cids or first in ids or _hashes(who)
+                    if cids - ids or first.endswith("_") and first not in ids \
+                            or not named and (heir is False or (m[1] and heir is None)):
                         found.add("edits-ledger.md")
         elif cfg / "profiles" in p.parents:
             if p.parent == cfg / "profiles/contacts" and p.stem not in contacts:

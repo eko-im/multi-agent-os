@@ -1078,6 +1078,20 @@ class ContactsTests(unittest.TestCase):
                 book.write_text("contacts:\n" + self.ANA, encoding="utf-8")
                 self.assertEqual(self.replace("contacts.yaml", "contacts:\n" + self.ANA + self.BIA)[0], code)
 
+    def test_id_that_ends_in_an_underscore_is_not_emphasis(self):
+        book, edits = self.cfg / "contacts.yaml", self.state / "edits-ledger.md"
+        one_id = '  %s:\n    match: ["%s@example.com"]\n'
+        for known, lost in (("ana_", "x-1"), ("c-0001_", "x-1"), ("ana", "ana_"), ("c-0001", "c-0001_")):
+            for note in ("- 1 %s be brief\n", "## %s\n\n- 1 be brief\n"):
+                kept = "contacts:\n" + one_id % (known, "k")
+                with self.subTest(known=known, lost=lost, note=note):
+                    edits.write_text(note % known, encoding="utf-8")
+                    book.write_text(kept, encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", kept + self.BIA)[0], 0)
+                    edits.write_text(note % lost, encoding="utf-8")
+                    book.write_text(kept + "\tbroken\n", encoding="utf-8")
+                    self.assertEqual(self.replace("contacts.yaml", kept)[0], 1)
+
     def test_hidden_file_in_the_outbox_is_not_a_draft(self):
         (self.state / "outbox").mkdir(exist_ok=True)
         (self.state / "outbox/.gitkeep").write_text("", encoding="utf-8")
