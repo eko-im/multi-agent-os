@@ -1,6 +1,6 @@
 # Topic: permissions and approvals
 
-> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.99.0** (2027-01-01). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `openbot.read_agent` (`access`, `permissionLevels`), `openbot.show_setting` with "access".
 **Docs:** `guides/openbot-101` (Choose your agent's permissions), `SECURITY.md`, `docs/architecture/agents.md`.

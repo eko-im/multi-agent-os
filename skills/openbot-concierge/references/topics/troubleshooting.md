@@ -1,6 +1,6 @@
 # Topic: troubleshooting
 
-> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.99.0** (2027-01-01). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** the exact error text, the installed version of the app **and** of the server, and the provider.
 **Docs:** `docs/TROUBLESHOOTING.md`, `guides/fix-agent-errors`, `docs/messaging.md` (Troubleshooting), `CHANGELOG.md`, `SUPPORT.md`.

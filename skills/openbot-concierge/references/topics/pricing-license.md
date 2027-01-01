@@ -1,6 +1,6 @@
 # Topic: pricing and license
 
-> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.99.0** (2027-01-01). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `https://openbot.run/pricing`, live. Prices change with currency, billing period and bundle, so none is stored here.
 **Docs:** `guides/is-openbot-open-source`, `https://openbot.run/commercial-license`, `LICENSE`, `guides/openbot-hosted-servers`, `docs/provider-terms.md`.

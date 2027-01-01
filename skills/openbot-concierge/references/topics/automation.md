@@ -1,6 +1,6 @@
 # Topic: routines, webhooks, workflows and local scripts
 
-> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.99.0** (2027-01-01). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `openbot.list_routines`, `openbot.list_workflows`, `openbot.tool_describe` for `create_routine` and `create_webhook_routine`.
 **Docs:** `docs/architecture/agents.md` (Routine…, Workflows), `docs/webhooks.md`, `docs/automation.md`.
@@ -18,9 +18,10 @@
 - The computer that runs OpenBot must be available when a routine runs (`guides/openbot-101`). A run that came due while OpenBot was closed is **skipped** by default; a one-time routine runs when OpenBot opens (`openbot.create_routine`, `missedPolicy`).
 - A **scheduled** run can start with a **check script** that ends it with no model turn when nothing is new. Manual, test and webhook runs skip the script. Only the agent sets it; an owner or admin can remove it. When it wakes the agent, up to 8,000 characters of its redacted output go to the run (`docs/architecture/agents.md`, Routine check scripts).
 - Repeated failed scheduled runs slow a routine from the third failure and later **pause** it; how soon depends on the cause (from 3 failures over 1 day to 10 over 14 days). One-time, webhook and channel routines are not slowed or paused (`docs/architecture/agents.md`, Routines that fail again and again).
-- With "Skip this run", a scheduled run that waits in the queue until the next scheduled time is skipped too; a run less than an hour late still starts (`CHANGELOG.md`, 0.97.0).
+- With "Skip this run", a scheduled run still queued when the next scheduled time comes is skipped too. Still started: a run less than an hour late, and one that waited for a usage limit to reset. Channel and one-time routines are outside this rule (`CHANGELOG.md`, 0.97.0).
+- At a usage limit with no ready backup model, the routine's limit setting decides: wait or skip (`docs/architecture/agents.md`).
 - Agents finish routines and workflow steps without stopping to ask. To be asked, say so in the task. Approvals are still required (`CHANGELOG.md`, 0.97.0).
-- A workflow triggered by email, webhook or chat message queues the next event while a run is open. To drop events, select "Skip the new event" again in each workflow's run settings (`CHANGELOG.md`, 0.98.1).
+- A workflow triggered by email, webhook or chat message queues the next event while a run is open, by default. Exception: when it also has a GitHub trigger, up to 10 of these events run at once. The run settings (**While a run is open**) can skip, queue or run at once; to drop events, select "Skip the new event" again (`CHANGELOG.md`, 0.98.1; `docs/architecture/agents.md`, Workflows).
 - A webhook routine also takes signed Notion webhooks, set up from the menu next to **New secret** (`docs/webhooks.md`, Notion webhooks).
 - A one-time routine does not keep an end time (`docs/architecture/agents.md`, Routine end times).
 - Webhooks: at most 64 webhook routines for each host; the signing secret is shown one time; only the owner or an admin manages them (`docs/webhooks.md`).

@@ -1,6 +1,6 @@
 ---
 name: openbot-concierge
-version: "0.2.0"
+version: "0.3.0"
 description: >-
   Front desk for OpenBot (openbot.run), the desktop and server app that runs AI agents as a team. Use for
   how-to, "can it do X?", limits, errors and release news on agents, providers, permissions, Vault, apps
@@ -139,7 +139,7 @@ Example. *"Can my agent widen its own access to Full access?"*
 
 > No: an agent can only restrict access, for itself or a teammate; only the user widens it.
 > Who: the user, in agent settings → Permissions.
-> Source: `docs/architecture/agents.md@v0.98.1`, checked 2026-12-31; installed: 0.98.1.
+> Source: `docs/architecture/agents.md@v0.99.0`, checked 2027-01-01; installed: 0.99.0.
 
 ## Limits of this skill
 
@@ -164,6 +164,9 @@ Then follow the refresh procedure in [`references/sources.md`](./references/sour
 
 ## Changelog
 
+- 2027-01-01 — v0.3.0 — Refreshed to OpenBot 0.99.0 (agents on another computer, shared computer without a message,
+  browsing through the user's computer) and fixed review findings on routines, workflows, WhatsApp, MCP tasks,
+  recovery and guest licenses.
 - 2026-12-31 — v0.2.0 — Refreshed to OpenBot 0.98.1: routine slow-down and pause, Local scripts levels, Glide, arm64
   remote desktop, per-person licenses and organizations, 50 files per message, redaction limits.
 - 2026-12-29 — v0.1.1 — `check_sources.py` reports a cut download or a broken HTTP answer as an error (exit 1). Two

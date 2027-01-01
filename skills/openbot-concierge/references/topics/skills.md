@@ -1,6 +1,6 @@
 # Topic: local skills
 
-> Facts checked on **0.98.1** (2026-12-31). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.99.0** (2027-01-01). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `openbot.list_local_skills`, `openbot.read_local_skill`; the built-in `openbot-skill-creator` skill has the current format and size limits.
 **Docs:** `README.md` (Local skills), `docs/architecture/skills-and-plugins.md`, `guides/openbot-marketplace`.
