@@ -45,11 +45,12 @@ else
   no '--demo still renders the sample data'
 fi
 
-# Every documented call that pipes the session must pass --params -
-if grep -F '"$params" | bin/scorecard.py' "$SKILL" | grep -v -e '--params -' >/dev/null; then
-  no 'postflight SKILL.md pipes the session with --params -'
-else
+# Every documented call that pipes the session must pass --params -. No call found is a failure too.
+calls="$(grep -F '"$params" | bin/scorecard.py' "$SKILL" 2>/dev/null)"
+if [ -n "$calls" ] && ! printf '%s\n' "$calls" | grep -v -e '--params -' >/dev/null; then
   ok 'postflight SKILL.md pipes the session with --params -'
+else
+  no 'postflight SKILL.md pipes the session with --params -'
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
