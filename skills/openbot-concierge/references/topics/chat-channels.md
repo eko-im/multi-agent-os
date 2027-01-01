@@ -17,7 +17,7 @@ Slack, Discord, Telegram and WhatsApp (`docs/messaging.md`). Anything else is no
 | WhatsApp, linked number | contacts and groups that you allow | **unofficial client: WhatsApp can restrict or block the number**; the phone app links with a pairing code only |
 
 ## Facts
-- The computer that runs the agents must be on. A hosted server that sleeps starts for a Slack, Discord or Telegram message, but **not** for WhatsApp (`docs/messaging.md`, Limits).
+- The computer that keeps the chats must be on; another computer that only runs an agent is not enough. A hosted server that sleeps starts for a Slack, Discord or Telegram message, but **not** for WhatsApp (`docs/messaging.md`, Limits).
 - One workspace, Discord server or Telegram chat answers to one OpenBot server.
 - Only the person who made the request can approve it in the chat platform; the OpenBot host always can.
 - Any agent can post to a connected place, also from a routine, with `messaging_post`. There is no list of allowed channels and no approval (`docs/messaging.md`, Posts that an agent sends).

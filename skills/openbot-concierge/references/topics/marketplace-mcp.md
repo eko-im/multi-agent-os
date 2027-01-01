@@ -20,7 +20,7 @@
 
 - A Notion Custom Agent can call OpenBot agents through an **MCP access** key (`docs/openbot-mcp-remote.md`, Use OpenBot from Notion Custom Agents).
 - **Google Search Console** is an app under Marketplace → Apps; agents only read. A joined server needs 0.99.0 (`CHANGELOG.md`, 0.99.0).
-- A task that an agent gives to another model can use the agent's connected apps, under its access and approval settings; a model that cannot ask for approval gets none (`CHANGELOG.md`, 0.99.0).
+- A task that an agent gives to another model can use the agent's connected apps, under its access and approval settings; if the agent asks before it uses an app, a model that cannot ask gets no apps (`CHANGELOG.md`, 0.99.0).
 
 ## Traps
 - There is no access rule for each **tool** of an MCP server, only for the whole server (`docs/architecture/integrations.md`, "Not covered").
