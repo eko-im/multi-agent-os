@@ -200,7 +200,7 @@ governance the target repo exposes right now** and adapt (do NOT hardcode):
    (honours `POSTFLIGHT_SCORECARD_MODEL` pin; `--mode round-robin` keeps the legacy
    rotation) — then build the params JSON from the P1/P2 state (verdict · autonomy
    pulse · vitals · checklist · whats_left · tickets) and
-   `printf '%s' "$params" | bin/scorecard.py --model "$N" --auto-git --repo <repo>`.
+   `printf '%s' "$params" | bin/scorecard.py --model "$N" --params - --auto-git --repo <repo>`.
    The renderer is PURE (no side-effects); selection policy lives in the selector.
 2.5 P2.5 TICKET-SYNC (between DEBRIEF and HANDOFF — SSOT: references/ticket-sync-protocol.md):
    (a) triage the P2 atoms (gaps · pendings · undecided · unasked-Qs · out-of-scope) →
