@@ -13,6 +13,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   slow-down and pause, Local scripts levels, Glide, remote desktop on arm64, per-person licenses and
   organizations, 50 files per message, password redaction limits.
 
+## [1.27.0] - 2026-12-31
+
+### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
+
+- `contacts.py write` refuses a replacement of `contacts.yaml` when stored records would match no
+  contact, if it drops a key from any entry, adds a contact, moves an address or a label to another
+  contact, or repairs a misplaced entry, a repeated key or a damaged or missing file. This covers an id line that
+  was deleted, truncated or lost its colon. `--records-reviewed` is the owner's confirmation.
+- The same replacement is refused when an opted-out contact is not in the new text, or when
+  `optout.jsonl` is damaged or missing.
+- A new contact cannot take an id that already has stored records.
+
+### Fixed — `owner-style-drafter`: erase finds contacts in UTF-16 and UTF-32 files
+
+- An id that may be a common word, such as `contacts`, no longer blocks an erase for good: the owner
+  reads the files in `label_only` and repeats with `--labels-reviewed`.
+- A label written with `_` in a file name is found.
+- New `contacts.py write`: every mode writes through it, under the same lock as `erase --apply`, so a
+  contact or an opt-out added during an erase is not lost. Erase also stops when a file changed
+  outside the lock.
+- `contacts.py erase` finds a contact named by the first word of a UTF-16 or UTF-32 file, and labels with
+  letters outside Latin-1 there.
+- The report masks a number at the start of an outbox file name unless it looks like a timestamp
+  (a landline may look like one), and a refusal names the file
+  that is not UTF-8 or has a NUL byte.
+
+### Added — `owner-style-drafter` `0.3.0`: contact identity and tested per-contact erase
+
+- New `skills/owner-style-drafter/scripts/contacts.py` (stdlib). `hmac` defines `contact_hmac`
+  over the opaque contact id; `resolve` tells `learn` whether every recipient of a message is a
+  known contact (unattributable messages are dropped); `erase --contact-id ID|all` prints a plan
+  by default and, with `--apply`, removes the contact and re-reads the files. A contact who
+  opted out keeps their `contacts.yaml` entry so the opt-out still matches. `kill --erase` was
+  documented before but had no code.
+
 ## [1.26.0] - 2026-12-31
 
 ### Changed — `agentic-mind-seed` `0.1.1`: seed v6.0.1

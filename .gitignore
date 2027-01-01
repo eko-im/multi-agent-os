@@ -36,3 +36,6 @@ out/
 
 # OMC harness state/cache (replay logs, project-memory, cooldowns) — never committed
 .omc/
+
+# Entire: worktrees created by `entire trail checkout --worktree`. The other local files are in .entire/.gitignore
+.entire/worktrees/
