@@ -15,7 +15,7 @@ ONE renderer · ONE param schema · 8 layout MODELS. Design contract:
 Usage:
   scorecard.py --model N [--params FILE|-] [--demo] [--auto-git] [--repo DIR]
                [--no-color] [--all]
-  echo '<json>' | scorecard.py --model 2
+  echo '<json>' | scorecard.py --model 2 --params -
   scorecard.py --all --demo            # render every model with demo data
 
 Param schema (all keys optional; sane fallbacks):
@@ -187,7 +187,10 @@ def load_params(args):
         with open(args.params, encoding="utf-8") as f:
             raw = f.read()
     if not raw.strip():
-        return DEMO
+        # Never fall back to DEMO: it reads like a real session report (#263).
+        print("scorecard: no session params — pass --params FILE|- with JSON, "
+              "or --demo for sample data", file=sys.stderr)
+        sys.exit(2)
     return json.loads(raw)
 
 

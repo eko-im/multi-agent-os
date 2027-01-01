@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `scorecard.py` rendered sample data as a real session report
+
+- Without `--params`, or with empty input, it printed the built-in sample session and exited 0. It now
+  prints nothing to stdout, explains on stderr and exits 2. Sample data needs `--demo`.
+- `skills/postflight`: the P2 command now passes `--params -`, so the piped session is the one rendered.
+  New test: `bin/tests/scorecard-params.test.sh` (#263).
+
 ## [1.27.0] - 2026-12-31
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact

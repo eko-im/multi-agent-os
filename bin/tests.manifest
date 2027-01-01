@@ -8,6 +8,7 @@ run 0 context-budget.test.sh
 run 0 continuation-broadcast.test.sh
 run 0 research-dossier.test.sh
 run 0 run-tests.test.sh
+run 0 scorecard-params.test.sh
 run 0 test_find_old_names.py
 
 observe 1 artifact-registry.test.sh
