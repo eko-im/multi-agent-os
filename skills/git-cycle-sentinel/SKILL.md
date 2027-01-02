@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "1d1452c461b96385a4502f7cdb620df37d99e2ae19cafbd37f92b80e7c6be8f0"
+  body_sha256: "0c69c300e98908ff8b4ff556e316632a7b366e837af7548a2232f57a244da2fa"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -246,7 +246,8 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   leva só a diferença para o que o histórico do destino já tem. Cada `left out` da saída é um arquivo que
   não foi levado: vai para a linha de status. Se os arquivos já estão na worktree do ciclo, só o stage escopado. Antes do push,
   `git log <base-de-publicação>..HEAD` lista exatamente os commits do escopo. Origin que não deriva `owner/repo` (ex. caminho local)
-  → `STOP-ERROR` (§A6 em `references/mecanica.md`).
+  → `STOP-ERROR` (§A6 em `references/mecanica.md`). Toda chamada `gh` do ciclo, de leitura ou de escrita, usa
+  o host e o repo que a A6 verificou (`GH_HOST` e `GH_REPO`), nunca o repo que o `gh` infere dos remotos locais.
 - **ENFORCE · repo-aware** — **hooks em clone novo, no preflight** (antes de qualquer commit).
   Hook é **código do repositório** que roda com as permissões do executor: nunca se ativa só porque
   o diretório existe. Ordem: (1) detectar os mecanismos presentes — `core.hooksPath` já definido
@@ -409,9 +410,15 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   permitido pelo repo (`allow_squash_merge`/`allow_merge_commit`/`allow_rebase_merge`) e compatível
   com `required_linear_history` · aprovação exigida (o maior número entre a API, `aprovacoes_minimas` e **1**: piso de um
   aprovador válido do registro, mesmo que a API exija 0) cumprida por aprovadores **do registro de capacitados** (ou pelo dono humano), com `APPROVED` justificado (corpo ou comentário vinculado ao head) no head · nenhum
-  revisor que só comenta contado como aprovação · nenhuma refutação justificada em aberto · nenhum marcador
+  revisor que só comenta contado como aprovação · nenhuma refutação justificada em aberto · **nenhum
+  `CHANGES_REQUESTED` ativo, em qualquer commit** (regra abaixo) · nenhum marcador
   [NÃO MESCLAR]/label `do-not-merge` · nenhuma conta proibida detectada no portão. Portão
   **desconhecido** → nunca merge autônomo (o resumo `branches/<b>` não libera).
+- **ENFORCE** — **pedido de mudança ativo bloqueia**, mesmo num commit antigo, em portão fraco ou com uma
+  aprovação no head e zero thread aberta. A sentinela lê as reviews na fonte (consulta em
+  `references/mecanica.md`; leitura falha = desconhecido, sem merge). Pedido de **pessoa**: só ela o libera. Pedido de
+  **bot**: cada achado corrigido ou refutado com evidência, uma revisão independente que confirme isso no head
+  atual e, então, a decisão do mantenedor (`STOP-HITL`). A sentinela nunca dispensa a review (piso, item 2).
 - **ENFORCE** — **update-branch × histórico linear**: com `required_linear_history`, nunca o
   update-branch por merge (cria merge commit na branch); usar o update-branch por rebase
   (`gh pr update-branch --rebase` / `update_method: rebase`), que reescreve a branch e por isso
@@ -612,7 +619,7 @@ Emite exatamente UM marcador terminal como última linha de cada turno:
 - HUMAN_DOMAIN + guardrails não-negociáveis (segredos/PII, force-push em protegida, instalar
   terceiro, cross-org, custo) SEMPRE param → HITL.
 - §0 vale sempre: nenhum gate pulado; sem dismiss, `--no-verify` ou `--admin`.
-- Merge só com `--match-head-commit`, checks verdes e zero thread aberta; force-push só com
+- Merge só com `--match-head-commit`, checks verdes, zero thread aberta e nenhum pedido de mudança ativo; force-push só com
   `--force-with-lease` em branch criada pelo próprio agente.
 - Processos encerrados só pelo PID registrado, nunca pela porta (ela só confere a identidade); nunca `pkill`/`killall`/por nome.
 - Overlays só apertam; o piso inviolável vale sempre. Push por lote (P7).
@@ -622,7 +629,7 @@ Emite exatamente UM marcador terminal como última linha de cada turno:
 Carregue só quando precisar:
 - `references/mecanica.md` — ao executar ou depurar §A6 (slug inválido → `STOP-ERROR`), §A7 (key
   `idmp` sondada antes de cada mutação; PR CLOSED → `STOP-HITL`), self-heal (só harness de
-  assinatura já paga, 6 tentativas), achados abertos por thread, autoria do dono, repo-awareness
+  assinatura já paga, 6 tentativas), achados abertos por thread, pedidos de mudança ativos, autoria do dono, repo-awareness
   ou o fluxo completo;
 - `references/rastreabilidade.md` — ao revisar, fazer dogfood ou mudar esta skill: critérios
   A1–A7 com verificação, casos de regressão, casos D4 (overlays), Quality Tests, DUED e changelog.

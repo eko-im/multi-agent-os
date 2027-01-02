@@ -26,6 +26,7 @@ merge() { # publish branch $1 as a squash on main, as a provider would
   && git -C "$P" checkout -q main && git -C "$P" merge -q --squash "$1" >/dev/null 2>&1 \
   && git -C "$P" commit -qm "squash $1" && git -C "$P" checkout -q --detach; }
 sedi() { sed -i.bak "$1" "$2" && rm "$2.bak"; }
+locks() { ls "$R/.git/git-cycle" | wc -l | tr -d ' '; }
 linked() { [ -e "$D/$1" ] && echo worktree; git -C "$R" show-ref -q "refs/heads/$1" && echo branch; true; }
 staged() { git -C "$D/$1" diff --cached --no-renames --name-status | tr '\t\n' ' ;'; }
 
@@ -113,6 +114,9 @@ check "and are named" 2 "$(grep -c 'left out (hidden' "$D/out")"
 new; (cd "$P" && git checkout -q main && mkdir src/many && for i in $(seq 1 3000); do echo "$i" > "src/many/a-rather-long-name-for-one-file-$i"; done && git add . && git commit -qm many && git checkout -q --detach); git -C "$R" pull -q
 git -C "$R" ls-files src | git -C "$R" update-index --skip-worktree --stdin; echo local >> "$R/src/a.txt"; echo n > "$R/src/n.txt"
 move one -- src; check "a long list of hidden files is still honoured" "0 A src/n.txt;" "$? $(staged one)"
+new; (cd "$P" && git checkout -q main && mkdir $'zz\nsrc' && echo k > $'zz\nsrc/a.txt' && git add . && git commit -qm nl && git checkout -q --detach); git -C "$R" pull -q
+git -C "$R" update-index --skip-worktree $'zz\nsrc/a.txt'; echo local >> "$R"/$'zz\nsrc/a.txt'; echo e >> "$R/src/a.txt"
+move one -- .; check "line break in a hidden name hides only that file" "0 M src/a.txt; 1" "$? $(staged one) $(grep -c 'left out (hidden' "$D/out")"
 new; echo 'src/*.log' > "$R/.git/info/exclude"; echo l > "$R/src/x.log"; git -C "$R" add -f src/x.log; echo n > "$R/src/n.txt"
 move one -- src; check "ignored file staged by hand is named" "0 A src/n.txt; 1" "$? $(staged one) $(grep -c 'left out (ignored' "$D/out")"
 new; rm "$R/src/a.txt"; mkdir "$R/src/a.txt"; echo d > "$R/src/a.txt/d"; move one -- src; merge one; echo z > "$R/src/z"
@@ -153,13 +157,23 @@ new; git -C "$R" branch one; (cd "$P" && git checkout -q main); echo c > "$R/src
 move one --reuse -- src; check "conflict on a reused branch keeps only the branch" "2 branch" "$? $(linked one)"
 new; echo n > "$R/src/n.txt"; mkdir "$D/bin"; G="$(command -v git)"
 printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in "worktree add"*) kill -TERM "$PPID"; sleep 1;; esac\nexit $rc\n' "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
-PATH="$D/bin:$PATH" move one -- src; check "interrupted run leaves nothing behind" "143 " "$? $(linked one)"
+PATH="$D/bin:$PATH" move one -- src; check "interrupted run leaves nothing behind" "143 0" "$? $(linked one)$(locks)"
 new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; echo mine > "$D/one/foreign"; git -C "$D/one" add foreign
 move one --reuse -- src; check "foreign change stops even with nothing new to carry" 2 $?
 new; echo n > "$R/src/n.txt"; echo m > "$R/other2"; mkdir "$D/bin"; G="$(command -v git)"
 printf '#!/bin/sh\nif [ "$1 $2" = "update-ref refs/worktree/git-cycle/carried" ] && [ ! -e "%s/raced" ]; then : > "%s/raced"\n  (PATH="%s:$PATH"; cd "%s" && bash "%s" move --url "%s" --base main --branch rival --worktree "%s/rival" -- other2) >/dev/null 2>&1; fi\nexec "%s" "$@"\n' \
   "$D" "$D" "$(dirname "$G")" "$R" "$ST" "$P" "$D" "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
 PATH="$D/bin:$PATH" move one -- src; check "two moves at once keep both records" "0 A other2; 2" "$? $(staged rival) $(git -C "$R" rev-list refs/worktree/git-cycle/carried --not HEAD | wc -l | tr -d ' ')"
+
+new; for f in m n z; do echo "$f" > "$R/src/$f"; done; move one -- src/n; echo theirs > "$D/one/src/m"; git -C "$D/one" add .; git -C "$D/one" commit -qm one
+mkdir "$D/bin"; G="$(command -v git)"   # the first move conflicts in src/m; right before its merge, a second one brings src/z
+printf '#!/bin/sh\ncase "$*" in *cherry-pick*) (PATH="%s:$PATH"; cd "%s" && bash "%s" move --url "%s" --base main --branch one --worktree "%s/one" --reuse -- src/z) >"%s/rival" 2>&1; echo "$?" >"%s/rc";; esac\nexec "%s" "$@"\n' \
+  "$(dirname "$G")" "$R" "$ST" "$P" "$D" "$D" "$D" "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
+PATH="$D/bin:$PATH" move one --reuse -- src/m; check "two moves on one branch: the second is refused, not erased" "2 1 1" "$? $(cat "$D/rc") $(grep -c 'another move is using branch one' "$D/rival")"
+move one --reuse -- src/z; check "and goes when the first one ends" "0 A src/z; 0" "$? $(staged one) $(locks)"
+new; echo n > "$R/src/n.txt"; mkdir "$R/.git/git-cycle"; l="$R/.git/git-cycle/$(printf one | git hash-object --stdin).lock"; echo "999999 gone" > "$l"
+move one -- src; check "a lock left by a killed run stops, is named and stays" "1  1 999999 gone" "$? $(linked one) $(grep -cF "delete $l" "$D/out") $(cat "$l")"
+rm "$l"; move one -- src; check "and deleting it is enough" "0 A src/n.txt; 0" "$? $(staged one) $(locks)"
 
 echo "hooks"
 hooks() { (cd "$R" && bash "$ST" hooks) >"$D/out" 2>&1; }

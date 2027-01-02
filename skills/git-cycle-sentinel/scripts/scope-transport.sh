@@ -26,6 +26,7 @@ STAGED=refs/worktree/git-cycle/staged
 tmp=""
 adding=""    # branch whose worktree this run is creating
 created=""   # branch this run is creating
+lock="" token=""
 cleanup() { # a failed or interrupted move leaves no temporary file and nothing half-made behind
   local at=""
   trap '' HUP INT TERM
@@ -37,6 +38,8 @@ cleanup() { # a failed or interrupted move leaves no temporary file and nothing 
     git update-ref -d "refs/heads/$created" "$target" >/dev/null 2>&1 || true
   fi
   [ -z "$tmp" ] || rm -rf "$tmp"
+  # Last, and only the lock this run wrote.
+  if [ -n "$lock" ] && [ "$(cat "$lock" 2>/dev/null)" = "$token" ]; then rm -f "$lock"; fi
 }
 trap cleanup EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -151,6 +154,17 @@ with() { local i="$1"; shift; GIT_INDEX_FILE="$tmp/$i" git "$@"; }
 lines() { LC_ALL=C tr '\0\n' '\n\002'; }   # NUL records to lines; a newline inside a path becomes \002
 raw() { git diff-tree -r -z --raw --no-abbrev --no-renames --no-commit-id "$@" | lines; } # meta line, path line
 
+# One move at a time per branch: between the clean-worktree check and the reset after a failed merge,
+# another move would lose what it had staged. Created only if absent (set -C), so two runs cannot both get it.
+token="$$ ${tmp##*/}"
+lock="$(git rev-parse --path-format=absolute --git-common-dir)/git-cycle/$(printf '%s' "$branch" | git hash-object --stdin).lock"
+mkdir -p "${lock%/*}"
+if ! (set -C; printf '%s\n' "$token" > "$lock") 2>/dev/null; then
+  [ -e "$lock" ] || die "cannot lock branch $branch, nothing was changed: $lock"
+  holder="$(cat "$lock" 2>/dev/null || true)"
+  die "another move is using branch $branch (process ${holder%% *}), nothing was changed: run again when it ends; if that process is gone, delete $lock"
+fi
+
 fetch_base
 reused=0 at="" stale="" target="$(git rev-parse "$pub")"
 if git show-ref -q --verify "refs/heads/$branch"; then
@@ -170,15 +184,16 @@ fi
 # 1. What the root holds for the scope. Read before anything is created, in a temporary index.
 with now read-tree "$head"
 with now add -A -- "$@" 2>"$tmp/err" || { cat "$tmp/err" >&2; die "cannot read the scope"; }
-git ls-files -v -z | while IFS= read -r -d '' line; do   # skip-worktree (S) and assume-unchanged (lowercase)
-  case "$line" in S*|[a-z]*) printf '%s\n' "${line#* }" ;; esac
+git ls-files -v -s -z | while IFS= read -r -d '' line; do   # skip-worktree (S) and assume-unchanged (lowercase)
+  case "$line" in S*|[a-z]*) printf '%s\0' "${line#* }" ;; esac
 done > "$tmp/hidden"
+with hid update-index -z --index-info < "$tmp/hidden"   # an index, so that any file name is looked up exactly
 with now diff-index --cached -r -z --raw --no-abbrev --no-renames "$head" -- > "$tmp/changed"
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   read -r oldmode newmode oldid _ <<< "${meta#:}"
   if [ "$newmode" = 160000 ] && [ "$oldmode" = 000000 ]; then
     echo "left out (another repository or worktree): $path" >&2
-  elif [ -s "$tmp/hidden" ] && grep -Fxq -- "$path" "$tmp/hidden"; then
+  elif [ -s "$tmp/hidden" ] && with hid rev-parse -q --verify ":0:$path" >/dev/null; then
     # Absent from disk is the normal state of a sparse checkout: nothing worth a notice.
     if [ -e "$path" ] || [ -L "$path" ]; then echo "left out (hidden from git status in the root): $path" >&2; fi
   else continue; fi

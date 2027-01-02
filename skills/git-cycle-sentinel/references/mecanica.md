@@ -49,7 +49,19 @@ apihost=$(ssh -G "$rawhost" 2>/dev/null | awk '/^hostname /{print $2; exit}'); a
 gh api --hostname "$apihost" "repos/$slug" >/dev/null 2>&1 || die "repo $slug não resolve em $apihost"
 ```
 
-404/erro aqui → STOP-ERROR, não push. (O `ssh -G` resolve só o HostName; só o endpoint de transporte conhecido
+**Prender o `gh` a esse destino** — passada a sonda, todo comando `gh` do ciclo usa a mesma identidade:
+
+```
+export GH_HOST="$apihost" GH_REPO="$apihost/$slug"
+```
+
+Sem isso, `gh pr list`, `gh pr create` e `gh pr merge` inferem o repo dos remotos locais; com fetch e push em
+repos distintos, consultam ou mesclam no repo errado. O `export` vale só no shell em que roda: harness que abre
+um shell por comando repete a linha em cada chamada. Com `GH_REPO`, os comandos de PR levam o **número** do
+PR (ou `--head <branch>`, no `create` e no `list`), porque a branch atual deixa de ser inferida. `<owner>/<repo>`
+nos caminhos de `gh api` é sempre o `$slug`.
+
+404/erro na sonda → STOP-ERROR, não push. (O `ssh -G` resolve só o HostName; só o endpoint de transporte conhecido
 `ssh.github.com` é normalizado para o host de API `github.com`; outros hosts não são alterados.)
 
 ## §A7 — sonda de idempotência (não-decorativa)
@@ -121,6 +133,10 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
 - **Falha não deixa resto**: o escopo é lido antes de criar a worktree, e uma falha ou interrupção posterior
   remove a branch e a worktree que esta execução criou, então repetir o comando funciona. Com `--reuse`, a branch
   fica. A remoção nunca é forçada: worktree com algo inesperado fica, com a branch e um aviso.
+- **Um `move` por vez em cada branch**: o segundo sai com `STOP-ERROR` sem mudar nada, e basta repeti-lo quando o
+  primeiro terminar. A trava é um arquivo em `git-cycle/`, na pasta comum do git, apagado até em falha ou
+  interrupção. Só um processo morto à força a deixa para trás: a mensagem dá o número do processo e o caminho, e
+  quem confere que ele não existe mais apaga o arquivo.
 - **Base de publicação**: `<base-de-publicação>` = `refs/git-cycle/pub/<base>`, nunca `origin/<base>`. É a ref
   usada na worktree, no `rebase`, em `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
 - **Raiz intocada**: o escopo é lido com um índice temporário; arquivos e índice da raiz não mudam.
@@ -136,7 +152,8 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
 - **Raiz que voltou atrás**: conteúdo, modo ou exclusão já publicados que sumiram da raiz podem ser limpeza ou
   reversão desejada; o script para em `STOP-HITL` antes de criar a worktree, mesmo que outra parte do arquivo
   tenha edição nova. Reversão feita no destino é respeitada e não conta como perda da raiz. Limites, que seguem como edição e
-  aparecem no diff do PR: edição nova no mesmo trecho publicado, arquivo binário e arquivo que volta a uma
+  aparecem no diff do PR: edição nova no mesmo trecho publicado, volta de só uma parte
+  de um trecho publicado de uma vez, arquivo binário e arquivo que volta a uma
   versão intermediária já levada.
 - **Publicado diferente do levado**: se o destino já tinha outra mudança no arquivo, ou o review o corrigiu na
   worktree, a versão publicada não é a da raiz. O ciclo seguinte parte então do `HEAD`: nada se perde, mas uma
@@ -176,6 +193,18 @@ linha ainda existe, e o filtro por head passa a mostrar como novos achados que j
   merge exige **zero thread aberta** pela fonte primária; resolver thread sem a correção continua
   proibido (piso, item 2). Thread `isOutdated=true` e não resolvida ainda é aberta para o merge:
   quem a corrigiu pede ao autor do achado que a resolva, ou a resolve citando o commit da correção.
+
+## Pedidos de mudança ativos: por revisor, não por head
+O modo-falha que esta regra **recusa**: portão fraco, uma aprovação no head, zero thread aberta e um
+`CHANGES_REQUESTED` esquecido num commit antigo. O `reviewDecision` não basta, porque vem vazio quando o repo não
+exige review; nem o `latestReviews`, de onde o pedido some quando se pede nova revisão à
+mesma pessoa.
+
+- **Fonte**: `latestOpinionatedReviews`, a última opinião formal de cada revisor, com ou sem permissão de escrita:
+  `gh api graphql --paginate --hostname "$apihost" -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){latestOpinionatedReviews(first:100,after:$endCursor,writersOnly:false){pageInfo{hasNextPage endCursor} nodes{state commit{oid} author{__typename login}}}}}}' -F o=<owner> -F r=<repo> -F n=<n>`
+- **Ativo** = nó com `state: CHANGES_REQUESTED`, seja qual for o `commit`. `__typename: Bot` separa bot de pessoa; autor
+  vazio ou em dúvida conta como pessoa. O que libera cada um está na Fase 4 da `SKILL.md`.
+- Erro, 403 ou página que falha → **desconhecido**, sem merge autônomo (`STOP-HITL`).
 
 ## Autoria e aprovação com a conta do dono (efeito esperado)
 Quando agentes commitam ou abrem o PR com a conta (ou o token) do dono humano, o provedor registra o
@@ -255,7 +284,7 @@ Per o mandato do operador (`pref.tool_hybrid_and_selfheal_mandate`):
 ```text
 agente escreve arquivos → dispara git-cycle-sentinel "<theme>" --scope <globs>
       │  Fase 1 ESCOPO    → lista os arquivos do trabalho; índice da raiz intocado
-      │  Fase 2 WORKTREE  → preflight fail-closed → worktree da base de publicação → patch do escopo (§A8) → stage scoped (nunca -A) → gitleaks
+      │  Fase 2 WORKTREE  → preflight fail-closed → worktree da base de publicação → transporte do escopo (§A8) → stage scoped (nunca -A) → gitleaks
       │  Fase 3 PR-CYCLE  → LÊ ruleset → classifica forte/fraco → commit (assina se puder) → PR (sempre)
       │  Fase 4 MERGE     → rebase+retry (base móvel) → push refspec-literal → Merge Queue / mergify / hierarchical
       │  Fase 5 BOY-SCOUT → remove worktree+branch → ff-only sync raiz → triage Eisenhower

@@ -28,7 +28,7 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
 | **1 ESCOPO** | lista os arquivos do trabalho, sem tocar no índice da raiz | `ship`/`pr` · `corpus-git-persistence-discipline` |
 | **2 WORKTREE** | preflight fail-closed · raiz fora da default segue em worktree nova a partir da branch alvo do PR no remoto de publicação, com os commits do escopo por `cherry-pick --no-commit` e os arquivos não commitados por `scripts/scope-transport.sh` (§A8 da mecânica) · stage scoped na worktree (nunca `-A` cego) · gitleaks · hooks só em repo do operador e sem alteração no stage (mecanismo existente é respeitado; `.githooks/` não é ativado por presença) · pre-commit explícito antes do commit · branch `agent/<owner>-<theme>` (ou o tipo que o repo aceitar, ex. `chore/agent-...`) | `worktree-policy` · `worktree-gate.sh` · `anti-conflict` |
 | **3 PR-CYCLE** | **une** proteção clássica + rulesets (403 estrito = desconhecido, sem forte-parcial) → classifica (PR · checks · ator contorna) → lê automações que mesclam → commit assinado + trailer `idmp: <theme>-<repo>-<YYYYMMDD>-<6 hex>` → PR; [NÃO MESCLAR] abre rascunho com `do-not-merge` | `gh api` · `pr-review-protocol` · `ai-code-review-bots-rotation` · `converge` |
-| **4 MERGE** | update-branch por rebase se histórico linear · merge só com `--match-head-commit` (checks verdes, zero thread, `APPROVED` justificado, sem refutação aberta, sem [NÃO MESCLAR], sem conta proibida; desconhecido bloqueia) → **Merge Queue** (só com regra `merge_queue` explícita; sem ela, espera os checks e mescla na hora; auto-merge comum não é ligado) / mergify / hierarchical | `hierarchical-merge` · `mergify-*` · `definition-of-well-done` · `converge` |
+| **4 MERGE** | update-branch por rebase se histórico linear · merge só com `--match-head-commit` (checks verdes, zero thread, `APPROVED` justificado, sem refutação aberta, sem `CHANGES_REQUESTED` ativo em qualquer commit, sem [NÃO MESCLAR], sem conta proibida; desconhecido bloqueia) → **Merge Queue** (só com regra `merge_queue` explícita; sem ela, espera os checks e mescla na hora; auto-merge comum não é ligado) / mergify / hierarchical | `hierarchical-merge` · `mergify-*` · `definition-of-well-done` · `converge` |
 | **5 BOY-SCOUT** | só após `MERGED` confirmado: remove worktree+branch → `ff-only` sync da raiz → triage Eisenhower | `sync-to-git` · `ship` · `careful` |
 
 ## Comportamento (obedece-ou-supre, nunca regride)
@@ -55,7 +55,9 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
   para contorno.
 - **Merge preso ao SHA**: só com `--match-head-commit`, checks obrigatórios verdes, zero thread
   aberta (lida por GraphQL; sem ela, o estado é desconhecido), `APPROVED` justificado de
-  aprovador que está no registro do projeto, sem refutação justificada em aberto, sem marcador
+  aprovador que está no registro do projeto, sem refutação justificada em aberto, sem
+  `CHANGES_REQUESTED` ativo em qualquer commit (de pessoa, só ela libera; de bot, achados tratados, revisão
+  independente no head e decisão do mantenedor; nunca dispensado pelo agente), sem marcador
   [NÃO MESCLAR] nem label `do-not-merge`, e sem conta proibida no portão. A linha de status cita
   o SHA do head e o SHA do merge. Portão desconhecido nunca mescla sozinho.
   Decisão técnica é autônoma; política, credenciais, gastos, irreversível, produção e ampliação de
