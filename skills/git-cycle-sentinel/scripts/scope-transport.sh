@@ -24,19 +24,22 @@ unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PA
 CARRIED=refs/worktree/git-cycle/carried
 STAGED=refs/worktree/git-cycle/staged
 tmp=""
-created=""
-cleanup() { # a failed move leaves no temporary file and no half-made branch behind
-  local rc=$? at
-  if [ "$rc" -ne 0 ] && [ -n "$created" ]; then
-    at="$(worktree_of "$created")"
-    # Never forced: a worktree holding anything unexpected stays, with its branch.
-    if [ -z "$at" ] || git worktree remove "$at" >/dev/null 2>&1; then
-      git update-ref -d "refs/heads/$created" "$target" >/dev/null 2>&1 || true
-    else echo "kept, could not be removed cleanly: branch $created, worktree $at" >&2; fi
+adding=""    # branch whose worktree this run is creating
+created=""   # branch this run is creating
+cleanup() { # a failed or interrupted move leaves no temporary file and nothing half-made behind
+  local at=""
+  trap '' HUP INT TERM
+  [ -z "$adding" ] || at="$(worktree_of "$adding")"
+  # Never forced: a worktree holding anything unexpected stays, with its branch.
+  if [ -n "$at" ] && ! git worktree remove "$at" >/dev/null 2>&1; then
+    echo "kept, could not be removed cleanly: branch $adding, worktree $at" >&2
+  elif [ -n "$created" ]; then
+    git update-ref -d "refs/heads/$created" "$target" >/dev/null 2>&1 || true
   fi
   [ -z "$tmp" ] || rm -rf "$tmp"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 die()  { echo "STOP-ERROR: $*" >&2; exit 1; }
 hitl() { echo "STOP-HITL: $*" >&2; exit 2; }
 
@@ -137,22 +140,22 @@ if [ "$cmd" = fetch ]; then fetch_base; echo "$pub"; exit 0; fi
 [ -n "$wt" ] || die "move needs --worktree"
 [ $# -gt 0 ] || die "move needs at least one pathspec after --"
 head="$(git rev-parse -q --verify 'HEAD^{commit}')" || die "the root checkout has no commit"
-none="0 $(printf '%s' "$head" | tr '0-9a-f' '0')"
+none="000000 $(printf '%s' "$head" | tr '0-9a-f' '0')"
 tmp="$(mktemp -d)"
 with() { local i="$1"; shift; GIT_INDEX_FILE="$tmp/$i" git "$@"; }
-entry() { # "<mode> <object>" of path $2 in tree $1, or $none when absent
-  local mode type id _
-  read -r mode type id _ < <(git --literal-pathspecs ls-tree -z "$1" -- "$2" | tr '\0' '\n') || true
-  case "${type:-tree}" in tree) echo "$none" ;; *) echo "$mode $id" ;; esac
-}
-put() { printf '%s\t%s\0' "$3" "$2" | with "$1" update-index -z --index-info; } # index, path, entry
+lines() { LC_ALL=C tr '\0\n' '\n\002'; }   # NUL records to lines; a newline inside a path becomes \002
+raw() { git diff-tree -r -z --raw --no-abbrev --no-renames --no-commit-id "$@" | lines; } # meta line, path line
 
 fetch_base
-reused=0 target="$(git rev-parse "$pub")"
+reused=0 at="" stale="" target="$(git rev-parse "$pub")"
 if git show-ref -q --verify "refs/heads/$branch"; then
   [ "$reuse" -eq 1 ] || die "branch $branch already exists; --reuse only if it belongs to this cycle"
   reused=1 target="$(git rev-parse "refs/heads/$branch")"
   at="$(worktree_of "$branch")"
+  if [ -n "$at" ] && [ ! -e "$at" ] && [ -d "$(dirname "$wt")" ] \
+     && [ "$at" = "$(cd "$(dirname "$wt")" && pwd -P)/$(basename "$wt")" ]; then
+    stale="$at" at=""   # its folder was deleted by hand: only the registration is left
+  fi
   if [ -n "$at" ]; then
     [ -d "$at" ] && [ -d "$wt" ] && [ "$(cd "$at" && pwd -P)" = "$(cd "$wt" && pwd -P)" ] \
       || die "branch $branch is checked out in another worktree"
@@ -178,70 +181,78 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
 done < "$tmp/changed" > "$tmp/restore"
 with now update-index -z --index-info < "$tmp/restore"
 now="$(with now write-tree)"
-git ls-files -c -i --exclude-standard -z -- "$@" > "$tmp/ignored"
-while IFS= read -r -d '' path; do
-  [ "$(entry "$now" "$path")" != "$none" ] || echo "left out (ignored by git, staged by hand in the root): $path" >&2
-done < "$tmp/ignored"
-
+with now ls-files -z -- "$@" | lines > "$tmp/inscope"
+git ls-files -c -i --exclude-standard -z -- "$@" | lines > "$tmp/ignored"
+LC_ALL=C awk 'N {in_now[$0]; next} !($0 in in_now) {print "left out (ignored by git, staged by hand in the root): " $0}' \
+  N=1 "$tmp/inscope" N=0 "$tmp/ignored" >&2
 # 2. Where each file starts from: the root HEAD, or the version this checkout already published to
 #    the target. Proof of publication is the target's own history, never the record alone.
-records="" r="$(git rev-parse -q --verify "$CARRIED" || true)" last=""
+r="$(git rev-parse -q --verify "$CARRIED" || true)" last=""
 if [ -n "$r" ] && [ "$(git rev-parse "$r^1")" = "$head" ]; then last="$r"; else r=""; fi
-while [ -n "$r" ]; do
-  records="$records $r"
+: > "$tmp/carried"
+while [ -n "$r" ]; do # newest first
+  raw "$head" "$r" >> "$tmp/carried"
+  with rec read-tree "$r"; with rec ls-files -z -- "$@" | lines >> "$tmp/inscope"
   r="$(git rev-parse -q --verify "$r^2" || true)"
 done
-published() { # newest carried version of path $1 found in the target's history; empty when none
-  local c e h; h="$(entry "$head" "$1")"
-  for c in $(git rev-list --full-history "$head..$target" -- ":(top,literal)$1"); do entry "$c" "$1"; done > "$tmp/history"
-  for c in $records; do
-    e="$(entry "$c" "$1")"
-    if [ "$e" != "$h" ] && grep -Fxq -- "$e" "$tmp/history"; then echo "$e"; return; fi
+: > "$tmp/published"
+if [ -s "$tmp/carried" ]; then
+  git rev-list "$head..$target" | raw --stdin -m --root > "$tmp/history"
+  raw "$head" "$target" > "$tmp/target"; raw "$head" "$now" > "$tmp/now"
+  # One line per path whose carried version is in the target's history:
+  # HEAD entry, published entry, target entry, root entry, in scope?, path (closed by "/").
+  LC_ALL=C awk '
+    F=="scope" {scope[$0]; next}
+    FNR%2 {split(substr($0,2),m," "); old=m[1] " " m[3]; new=m[2] " " m[4]; next}
+    F=="history" {seen[new "\t" $0]; next}
+    F=="target" {target[$0]=new; next}
+    F=="now" {now[$0]=new; next}
+    !($0 in done) && ((new "\t" $0) in seen) {
+      done[$0]
+      print old "\t" new "\t" (($0 in target)?target[$0]:old) "\t" (($0 in now)?now[$0]:old) "\t" (($0 in scope)?1:0) "\t" $0 "/"
+    }' F=scope "$tmp/inscope" F=history "$tmp/history" F=target "$tmp/target" F=now "$tmp/now" F=carried "$tmp/carried" > "$tmp/published"
+fi
+# True when root entry $4 may be dropping something already published ($2, over HEAD $1) that the target
+# still has ($3), instead of editing it.
+undoes() {
+  local e n=0
+  if [ "$2" = "$none" ]; then [ "$3" = "$none" ]; return; fi         # published as deleted, back with edits
+  for e in "$@"; do [ "$e" != "$none" ] || return 1; done
+  if [ "${4%% *}" = "${1%% *}" ] && [ "${2%% *}" != "${1%% *}" ] && [ "${3%% *}" = "${2%% *}" ]; then return 0; fi  # mode
+  for e in "$@"; do
+    case "$e" in 100*) ;; *) return 1 ;; esac
+    n=$((n+1)); git cat-file blob "${e#* }" > "$tmp/v$n"
   done
-}
-content() { git cat-file blob "${1#* }" > "$2"; }
-undoes() { # true when root content $4 may be dropping published lines instead of editing them
-  local e n; for e in "$1" "$2" "$3" "$4"; do case "$e" in 100*) ;; *) return 1 ;; esac; done
-  n=0; for e in "$1" "$2" "$3" "$4"; do n=$((n+1)); content "$e" "$tmp/v$n"; done
-  git merge-file -p "$tmp/v3" "$tmp/v1" "$tmp/v4" > "$tmp/from-head" 2>/dev/null || return 1
+  # Over HEAD, only what the root changed wins; over the published version, what it dropped wins too.
+  git merge-file -p --theirs "$tmp/v3" "$tmp/v1" "$tmp/v4" > "$tmp/from-head" 2>/dev/null || return 1
   git merge-file -p "$tmp/v3" "$tmp/v2" "$tmp/v4" > "$tmp/from-pub" 2>/dev/null || return 1
   ! cmp -s "$tmp/from-head" "$tmp/from-pub"
 }
+while IFS=$'\t' read -r h p t w inscope path; do
+  path="${path%/}"; path="${path//$'\002'/$'\n'}"
+  if [ "$w" = "$h" ]; then
+    [ "$inscope" = 1 ] && [ "$w" != "$t" ] || continue
+    hitl "the root is back to its old commit in $path, already published: cleanup or reversal?"
+  fi
+  if [ "$w" != "$p" ] && undoes "$h" "$p" "$t" "$w"; then
+    undoes "$h" "$p" "$p" "$w" || hitl "the target no longer has what was published in $path, the root still does: keep which?"
+    hitl "the root no longer has content already published in $path: cleanup or reversal?"
+  fi
+  printf '%s\t%s\0' "$p" "$path" >&3
+done < "$tmp/published" 3> "$tmp/start-entries"
 with start read-tree "$head"
-if [ -n "$records" ]; then
-  git diff-tree -r -z --no-renames --name-only "$head" "$now" > "$tmp/changed"
-  while IFS= read -r -d '' path; do
-    p="$(published "$path")"; [ -n "$p" ] || continue
-    w="$(entry "$now" "$path")"
-    if [ "$w" != "$p" ] && undoes "$(entry "$head" "$path")" "$p" "$(entry "$target" "$path")" "$w"; then
-      hitl "the root no longer has lines already published in $path: cleanup or reversal?"
-    fi
-    put start "$path" "$p"
-  done < "$tmp/changed"
-  : > "$tmp/seen"
-  for r in $records; do
-    with rec read-tree "$r"
-    { with rec ls-files -z -- "$@"; with now ls-files -z -- "$@"; } | tr '\0' '\n' > "$tmp/inscope"
-    git diff-tree -r -z --no-renames --name-only "$head" "$r" > "$tmp/changed"
-    while IFS= read -r -d '' path; do
-      [ "$(entry "$now" "$path")" = "$(entry "$head" "$path")" ] || continue
-      grep -Fxq -- "$path" "$tmp/inscope" || continue
-      if grep -Fxq -- "$path" "$tmp/seen"; then continue; fi
-      printf '%s\n' "$path" >> "$tmp/seen"
-      [ -z "$(published "$path")" ] \
-        || hitl "the root is back to its old commit in $path, already published: cleanup or reversal?"
-    done < "$tmp/changed"
-  done
-fi
+with start update-index --replace -z --index-info < "$tmp/start-entries"
 start="$(with start write-tree)"
 
 # 3. The cycle worktree.
 if [ "$reused" -eq 0 ]; then
-  # Two steps, so that cleanup only ever removes a branch this run created.
-  git branch --no-track "$branch" "$target" >&2 || die "cannot create branch $branch"
+  # Branch first, on its own, so that cleanup only ever removes a branch this run created.
   created="$branch"
-  git worktree add -q "$wt" "$branch" >&2 || die "cannot create the worktree"
-elif [ -z "$at" ]; then
+  git branch --no-track "$branch" "$target" >&2 || { created=""; die "cannot create branch $branch"; }
+fi
+if [ -n "$stale" ]; then git worktree remove "$stale" >&2 || die "cannot drop the registration of $stale"; fi
+if [ -z "$at" ]; then
+  adding="$branch"
   git worktree add -q "$wt" "$branch" >&2 || die "cannot create the worktree"
 fi
 
@@ -271,5 +282,5 @@ else
   # Without the record the next cycle on the same file may stop, but never drops or reverts anything.
   git update-ref "$CARRIED" "$r" || echo "warning: this move was not recorded" >&2
 fi
-created=""
+adding="" created=""
 echo "$pub"

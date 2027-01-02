@@ -80,6 +80,22 @@ sedi 's/^5$/FIVE/' "$R/src/l"; move one -- src; merge one; git -C "$R" checkout 
 move two -- src; check "published lines gone, new ones added: stops" "2 " "$? $(linked two)"
 new; echo n > "$R/src/n.txt"; move one -- src; merge one; rm "$R/src/n.txt"; git -C "$R" commit -q --allow-empty -m local; echo z > "$R/src/z.txt"
 move two -- src; check "a record from another root commit is ignored" "0 A src/z.txt;" "$? $(staged two)"
+new; echo n > "$R/src/n.txt"; move one -- src; merge one; rm "$R/src/n.txt"; echo z > "$R/src/z"
+move two -- src; check "a published new file removed from the root stops" "2 " "$? $(linked two)"
+
+echo "partly undone after publishing"
+lined() { new; printf '%s\n' $(seq 1 40) > "$P/src/l"; (cd "$P" && git checkout -q main && git add . && git commit -qm l && git checkout -q --detach); git -C "$R" pull -q; }
+lined; sedi 's/^5$/FIVE/;s/^30$/THIRTY/' "$R/src/l"; move one -- src; merge one; sedi 's/^FIVE$/5/;s/^THIRTY$/30 again/' "$R/src/l"
+move two -- src; check "one line dropped, another rewritten: stops" "2 " "$? $(linked two)"
+sedi 's/^5$/FIVE/' "$R/src/l"; move two -- src; check "only rewritten: goes" "0 1 1 src/l" "$? $(git -C "$D/two" diff --cached --numstat | tr '\t' ' ')"
+new; chmod +x "$R/run.sh"; move one -- .; merge one; chmod -x "$R/run.sh"; echo e >> "$R/run.sh"
+move two -- .; check "mode undone under an edit: stops" "2 " "$? $(linked two)"
+new; rm "$R/gone"; move one -- .; merge one; echo back > "$R/gone"
+move two -- .; check "deleted file back with an edit: stops" "2 " "$? $(linked two)"
+new; echo n > "$R/src/n.txt"; move one -- src; merge one; (cd "$P" && git checkout -q main && git rm -q src/n.txt && git commit -qm rm && git checkout -q --detach)
+rm "$R/src/n.txt"; echo z > "$R/src/z"; move two -- src; check "gone on both sides: goes" "0 A src/z;" "$? $(staged two)"
+lined; sedi 's/^5$/FIVE/' "$R/src/l"; move one -- src; merge one; (cd "$P" && git checkout -q main && git revert --no-edit HEAD >/dev/null && git checkout -q --detach)
+sedi 's/^30$/THIRTY/' "$R/src/l"; move two -- src; check "reverted on the target: stops and says so" "2 1" "$? $(grep -c 'the target no longer has' "$D/out")"
 
 echo "scope is exactly what was asked"
 new; mkdir "$R/src/s"; echo k > "$R/src/s/k"; echo n > "$R/src/n.txt"; echo wip >> "$R/other"
@@ -125,6 +141,13 @@ new; git -C "$R" sparse-checkout set --no-cone '/src/' 2>/dev/null; echo n > "$R
 check "sparse root deletes nothing" "0 A src/n.txt;" "$? $(git -C "$D/one" diff --cached --no-renames --name-status | tr '\t\n' ' ;')"
 new; git -C "$R" commit -q --allow-empty -m localonly; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm s
 check "local-only commits stay out" 1 "$(git -C "$R" rev-list --count refs/git-cycle/pub/main..one)"
+new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; rm -rf "$D/one"; echo z > "$R/src/z"
+move one --reuse -- src; check "worktree folder deleted by hand can be reused" "0 A src/z;" "$? $(staged one)"
+new; git -C "$R" branch one; (cd "$P" && git checkout -q main); echo c > "$R/src/c"; git -C "$R" worktree add -q "$D/x" one; echo other > "$D/x/src/c"; git -C "$D/x" add .; git -C "$D/x" commit -qm c; git -C "$R" worktree remove "$D/x"
+move one --reuse -- src; check "conflict on a reused branch keeps only the branch" "2 branch" "$? $(linked one)"
+new; echo n > "$R/src/n.txt"; mkdir "$D/bin"; G="$(command -v git)"
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in "worktree add"*) kill -TERM "$PPID"; sleep 1;; esac\nexit $rc\n' "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
+PATH="$D/bin:$PATH" move one -- src; check "interrupted run leaves nothing behind" "143 " "$? $(linked one)"
 
 echo "hooks"
 hooks() { (cd "$R" && bash "$ST" hooks) >"$D/out" 2>&1; }

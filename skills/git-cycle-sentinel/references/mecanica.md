@@ -118,9 +118,9 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
 
 - **Saídas**: 0 ok · 1 `STOP-ERROR` · 2 `STOP-HITL` · 3 programa do repo ativo. Com saída 3, `move` e `fetch`
   recusam antes de gravar qualquer coisa; `--hooks-trusted` só depois da regra de confiança da Fase 2.
-- **Falha não deixa resto**: o escopo é lido antes de criar a worktree, e uma falha posterior remove a branch
-  e a worktree que esta execução criou, então repetir o comando funciona. A remoção nunca é forçada: worktree com
-  algo inesperado fica, com a branch e um aviso.
+- **Falha não deixa resto**: o escopo é lido antes de criar a worktree, e uma falha ou interrupção posterior
+  remove a branch e a worktree que esta execução criou, então repetir o comando funciona. Com `--reuse`, a branch
+  fica. A remoção nunca é forçada: worktree com algo inesperado fica, com a branch e um aviso.
 - **Base de publicação**: `<base-de-publicação>` = `refs/git-cycle/pub/<base>`, nunca `origin/<base>`. É a ref
   usada na worktree, no `rebase`, em `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
 - **Raiz intocada**: o escopo é lido com um índice temporário; arquivos e índice da raiz não mudam.
@@ -133,10 +133,14 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   commitado. O `move` guarda o que a raiz tinha em `refs/worktree/git-cycle/carried`, mas **levado não é
   publicado**: uma versão só vira ponto de partida se estiver no histórico da branch de destino daquele
   arquivo. Não há comando a rodar depois do merge. Se o `HEAD` da raiz muda, o registro deixa de valer.
-- **Raiz que voltou atrás**: conteúdo publicado que sumiu da raiz pode ser limpeza ou reversão desejada; o
-  script para em `STOP-HITL` antes de criar a worktree. Limite: se a edição nova cai sobre as mesmas linhas
-  publicadas, ou se o arquivo é binário, isso não se distingue de uma reescrita e segue como edição; o diff
-  do PR mostra.
+- **Raiz que voltou atrás**: conteúdo, modo ou exclusão já publicados que sumiram da raiz podem ser limpeza ou
+  reversão desejada; o script para em `STOP-HITL` antes de criar a worktree, mesmo que outra parte do arquivo
+  tenha edição nova. Se quem reverteu foi o destino, a mensagem diz isso. Limites, que seguem como edição e
+  aparecem no diff do PR: edição nova no mesmo trecho publicado, arquivo binário e arquivo que volta a uma
+  versão intermediária já levada.
+- **Publicado diferente do levado**: se o destino já tinha outra mudança no arquivo, ou o review o corrigiu na
+  worktree, a versão publicada não é a da raiz. O ciclo seguinte parte então do `HEAD`: nada se perde, mas uma
+  edição vizinha à publicada para em `STOP-HITL`. Atualizar a raiz por `--ff-only` resolve.
 - **Branch que já existe**: recusada, salvo com `--reuse`, que só se usa com a prova de "próprio" da §A7.
   Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`.
 - **Limites do `hooks`**: cobre hooks instalados, `core.hooksPath`, `core.fsmonitor`, `filter.*`, `merge.*.driver`

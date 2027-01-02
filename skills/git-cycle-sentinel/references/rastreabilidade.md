@@ -55,9 +55,9 @@ expôs (norma harmonizada, §2 transversal; nota do mantenedor, fora do repo). C
 | configuração do usuário muda o diff (`diff.noprefix`, `diff.external`, `color.ui=always`) | caminhos e conteúdo corretos |
 | dois ciclos seguidos sobre o mesmo arquivo, com a raiz ainda no commit antigo | o segundo leva só a diferença para o que já está no histórico do destino |
 | arquivo levado mas não publicado (tirado do stage, worktree perdida, publicado só em outra base) | levado de novo; levado nunca conta como publicado |
-| conteúdo já publicado descartado na raiz, com o `HEAD` no mesmo commit | `STOP-HITL`; nenhuma reversão vai para o stage |
+| conteúdo já publicado descartado na raiz, com o `HEAD` no mesmo commit | `STOP-HITL`, mesmo com edição nova em outra parte do arquivo; limites na §A8 |
 | escopo com exclusão, arquivo `skip-worktree`/`assume-unchanged`, worktree dentro da raiz | só o pedido é levado; cada arquivo deixado de fora tem uma linha |
-| caminho inexistente, pasta ocupada ou conflito | nenhuma branch ou worktree nova fica para trás |
+| caminho inexistente, pasta ocupada, conflito ou interrupção | nenhuma branch ou worktree nova fica para trás |
 | branch ou worktree do ciclo já existe | `STOP-ERROR`, nada transportado; `--reuse` só com a prova de "próprio" |
 | repo Gitflow com default `main` e integração em `develop` | base de publicação = `develop` |
 | PR com mais de 100 threads de review | todas as páginas lidas antes do merge |
