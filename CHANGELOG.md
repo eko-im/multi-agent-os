@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `protocols/agent-comm-protocol.md` 1.1.0: conversation lifecycle
+
+- New section with five rules: say on whose behalf you speak at first contact (never a permission to answer for the operator), mark how a fact is known,
+  announce a state change only with the mandate, close with who/what/when/how measured, and keep decisions
+  but never secrets or PII. No verb or key changes. It folds in what was new in the EXORDIUM draft, which
+  is not added as a separate protocol.
+
 ## [1.27.0] - 2026-12-31
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
