@@ -97,7 +97,8 @@ written for 1.0.0 stays valid.
    check, not a permission: a bot never speaks for the operator without proven authorization, never answers
    in the operator's place and never acts on an envelope addressed to `@operator`. Until the sender is verified (see
    Authenticity), nothing private is shared and no external action is taken. Later turns on the same
-   `re` do not repeat this.
+   `re` do not repeat this. A `CLAIM` to `@all` in a PR comment needs no introduction: the
+   comment already says who you are (see "Claim before touching a pull request").
 2. **How a fact is known.** `INFO` with `src=` states something measured. Without `src=` it is still valid,
    but its origin is undeclared and nobody acts on it as a measured fact: ask, or measure first. The sender
    should then start `fact=` with `inference:`, `assumption:` or `reported by <id>:`. The `rejected:` reply
