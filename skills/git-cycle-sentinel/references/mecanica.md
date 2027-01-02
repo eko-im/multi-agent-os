@@ -132,7 +132,8 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
 
 - **Saídas**: 0 ok · 1 `STOP-ERROR` · 2 `STOP-HITL` · 3 programa do repo ativo. Com saída 3, `move` e `fetch`
   recusam antes de gravar qualquer coisa; `--hooks-trusted` só depois da regra de confiança da Fase 2. Sem essa
-  opção, os dois também rodam com os hooks e o `fsmonitor` do git desligados, mesmo os do operador.
+  opção, os dois rodam com o `fsmonitor` desligado e com a pasta de hooks que passou na checagem fixada: os hooks do
+  operador rodam e podem recusar, e nenhum outro roda. Worktree reusada com outra pasta de hooks → `STOP-HITL`.
 - **Requisitos**: git 2.36 ou mais novo (abaixo disso, `STOP-ERROR`) e bash 3.2 ou mais novo.
 - **Falha não deixa resto**: o escopo é lido antes de criar a worktree, e uma falha ou interrupção posterior
   remove a branch e a worktree que esta execução criou, então repetir o comando funciona. Com `--reuse`, a branch
@@ -143,8 +144,10 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   primeiro terminar. A trava é um arquivo em `git-cycle/`, na pasta comum do git, apagado até em falha,
   disco cheio ou interrupção. Só um processo morto à força a deixa para trás: a mensagem dá o número do processo e o caminho, e
   quem confere que ele não existe mais apaga o arquivo.
-- **Base de publicação**: `<base-de-publicação>` = `refs/git-cycle/pub/<base>`, nunca `origin/<base>`. É a ref
-  usada na worktree, no `rebase`, em `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
+- **Base de publicação**: `<base-de-publicação>` = a ref que `move` e `fetch` imprimem
+  (`refs/git-cycle/pub/<hash da URL>/<base>`), nunca `origin/<base>`. Cada destino tem a sua, então ciclos
+  simultâneos para destinos diferentes não trocam de base. É a ref usada na worktree, no `rebase`, em
+  `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
 - **Raiz intocada**: o escopo é lido com um índice temporário, dentro da pasta do git; arquivos, índice e
   `FETCH_HEAD` da raiz não mudam. Só vale o que está no disco: o que existe apenas no stage da raiz não vai, e
   arquivo removido só do stage sai com `left out`. Conflito de merge não resolvido no escopo → `STOP-HITL`; pasta
@@ -175,13 +178,15 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   commitado na raiz, então quem resolve é o dono do arquivo.
 - **Branch que já existe**: recusada, salvo com `--reuse`, que só se usa com a prova de "próprio" da §A7.
   Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`, mesmo sem nada novo a levar. O
-  mesmo vale para o que o `status` dela esconde e o `move` perderia: arquivo ignorado no caminho do escopo e
-  arquivo marcado `assume-unchanged`, os dois checados só quando há algo a levar. Edição marcada `skip-worktree` na
-  worktree não se perde, mas passa sem aviso. A
-  configuração própria dela passa pela mesma checagem de `hooks` antes de qualquer gravação.
+  mesmo vale para o que o `status` dela esconde: arquivo marcado `assume-unchanged`, arquivo marcado
+  `skip-worktree` que esteja no disco (ausente é o normal do checkout esparso) e, quando há algo a levar, arquivo
+  ignorado no caminho do escopo. A configuração própria dela passa pela mesma checagem de `hooks` antes de
+  qualquer gravação.
 - **Limites do `hooks`**: cobre hooks instalados, `core.hooksPath`, `core.fsmonitor`, `filter.*`, `merge.*.driver`
   e `hook.*.command`, na raiz e em cada submódulo baixado. `includeIf` na configuração do repo também para, porque
-  pode valer só na branch ou pasta nova. Configuração global ou de sistema é tratada como do operador, salvo se a
+  pode valer só na branch ou pasta nova. Submódulo com `core.worktree` desviado para outra pasta não é examinado
+  nem apontado. Se um `includeIf` global der outra pasta de hooks à worktree nova, vale a da raiz. Configuração
+  global ou de sistema é tratada como do operador, salvo se a
   primeira palavra do comando for um caminho relativo (`sh ./x` passa); hook em caminho absoluto fora do repo
   também, mesmo que chame arquivos do repo. Com `--worktree`, vê também o caminho de hooks que cai na worktree
   ainda não criada. Outros programas e desvios da configuração (ssh, credencial, assinatura, paginador,

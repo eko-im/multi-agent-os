@@ -7,12 +7,13 @@
 #   move  --url U --base B --branch N --worktree W [--reuse] -- <pathspec>...
 #
 # fetch and move refuse to run while `hooks` reports something, unless --hooks-trusted is given.
-# Without that option they also run with git hooks and fsmonitor switched off.
+# Without that option they also run with fsmonitor off and with the hooks folder that passed the check,
+# the operator's own, pinned: none of the operator's hooks is skipped.
 # Run from the root checkout; pathspecs are relative to its top directory. Needs git 2.36.
 # Exit: 0 ok | 1 STOP-ERROR | 2 STOP-HITL (needs a person) | 3 repository program active
 #
 # Local refs (never pushed):
-#   refs/git-cycle/pub/<base>          publication base
+#   refs/git-cycle/pub/<id>/<base>     publication base; <id> is the hash of --url
 #   refs/worktree/git-cycle/carried    what this checkout held each time `move` ran
 #   refs/worktree/git-cycle/staged     in the cycle worktree: what `move` left staged there
 # "carried" never means "published". A carried version only becomes the starting point of a later
@@ -37,7 +38,8 @@ cleanup() { # a failed or interrupted move leaves no temporary file and nothing 
   if [ -n "$at" ] && ! git worktree remove "$at" >/dev/null 2>&1; then
     echo "kept, could not be removed cleanly: branch $adding, worktree $at" >&2
   elif [ -n "$created" ]; then
-    git update-ref -d "refs/heads/$created" "$target" >/dev/null 2>&1 || true
+    git update-ref -d "refs/heads/$created" "$target" >/dev/null 2>&1 \
+      || ! git show-ref -q --verify "refs/heads/$created" || echo "kept, could not be removed: branch $created" >&2
   fi
   [ -z "$tmp" ] || rm -rf "$tmp"
   # Last, and only the lock this run wrote.
@@ -108,9 +110,11 @@ submodule() { # is $1 a checked-out submodule: a repository of its own, with no 
 }
 
 # Reads configuration only: no command here writes a ref or an index, so none of them runs a hook.
-hooks_report() {
+hooks_report() { # also sets "hooks_path" to the configured hooks folder, empty when there is none
   local hp dir f scope item key value first found=0
-  if hp="$(git config --type=path --get core.hooksPath)" && [ -n "$hp" ]; then
+  hp="$(git config --type=path --get core.hooksPath)" || hp=""
+  hooks_path="$hp"
+  if [ -n "$hp" ]; then
     case "$hp" in
       /*) if inside_repo "$hp"; then echo "core.hooksPath inside the repository: $hp"; found=1; fi ;;
       # Resolved in each worktree: the folder may be missing here and come with the base.
@@ -159,7 +163,7 @@ fetch_base() {
           [ "$old" != "$pub" ] || continue
           case "$old/" in "$pub"/*) git update-ref -d "$old" 2>/dev/null || true ;; esac
           case "$pub/" in "$old"/*) git update-ref -d "$old" 2>/dev/null || true ;; esac
-        done < <(git for-each-ref --format='%(refname)' refs/git-cycle/pub) ;;
+        done < <(git for-each-ref --format='%(refname)' "${pub%"/$base"}") ;;
       *"cannot lock ref"*|*"incorrect old value"*) ;;   # another move is refreshing the same base
       *) break ;;
     esac
@@ -191,7 +195,8 @@ case "$wt" in ""|/*) ;; *) wt="$PWD/$wt" ;; esac
 [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || die "not inside a git checkout"
 up="$(git rev-parse --show-cdup)"; cd -P "./$up"   # -P: the current folder may be a link into the checkout
 git worktree list --porcelain -z >/dev/null 2>&1 || die "git 2.36 or newer is needed"
-pub="refs/git-cycle/pub/$base"
+# One folder per destination: a move to another --url never rewrites the base this one starts from.
+pub="refs/git-cycle/pub/$(printf '%s' "$url" | git hash-object --stdin)/$base"
 
 case "$cmd" in
   hooks) hooks_report || exit 3; exit 0 ;;
@@ -202,11 +207,15 @@ case "$cmd" in
       hooks_report >&2 || blocked
       if [ "$cmd" = move ] && [ "$reuse" -eq 1 ] && [ -n "$branch" ]; then   # it may have its own configuration
         worktree_of "$branch"
-        if [ -d "$at" ]; then (cd "$at" && hooks_report) >&2 || blocked; fi
+        if [ -d "$at" ]; then
+          (cd "$at" && hooks_report) >&2 || blocked
+          [ "$(git -C "$at" config --type=path --get core.hooksPath || true)" = "$hooks_path" ] \
+            || hitl "the cycle worktree uses another hooks folder than the root: $at"
+        fi
       fi
-      # Second barrier, in case the report missed something: no hook and no fsmonitor in any command below.
+      # Second barrier, in case the report missed something: no fsmonitor, and no hook but the operator's.
       n="${GIT_CONFIG_COUNT:-0}"
-      export "GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=/dev/null"
+      export "GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=${hooks_path:-/dev/null}"
       export "GIT_CONFIG_KEY_$((n+1))=core.fsmonitor" "GIT_CONFIG_VALUE_$((n+1))=false" GIT_CONFIG_COUNT=$((n+2))
     fi ;;
   *) die "usage: scope-transport.sh hooks|fetch|move" ;;
@@ -409,6 +418,16 @@ record() { # add this move on top of the newest record, even if another move in 
   return 1
 }
 
+# What "status" does not show would pass unnoticed, or be overwritten by the merge or by the reset when it
+# fails. A skip-worktree file absent from disk is the normal state of a sparse checkout.
+while IFS= read -r -d '' line; do
+  path="${line#* }"
+  case "$line" in
+    [[:lower:]]*) hitl "the cycle worktree has a file marked assume-unchanged: $path, in $wt" ;;
+    S*) if [ -e "$wt/$path" ] || [ -L "$wt/$path" ]; then hitl "the cycle worktree has a file marked skip-worktree: $path, in $wt"; fi ;;
+  esac
+done < <(git -C "$wt" ls-files -v -z)
+
 # 4. Three-way merge by content: no patch text, so user diff/apply settings cannot redirect a path.
 if [ -n "$(git -C "$wt" status --porcelain --untracked-files=normal --ignore-submodules=none)" ]; then
   # Same root content, still staged exactly as an earlier move left it: nothing to repeat.
@@ -421,10 +440,6 @@ if [ -n "$(git -C "$wt" status --porcelain --untracked-files=normal --ignore-sub
 elif [ "$now" = "$start" ]; then
   echo "no uncommitted change left to carry" >&2
 else
-  # What "status" does not show would be overwritten by the merge, or by the reset when it fails.
-  case "$(git -C "$wt" ls-files -v | LC_ALL=C sed -n '/^[a-z]/{p;q;}')" in
-    ?*) hitl "the cycle worktree has files marked assume-unchanged: $wt" ;;
-  esac
   raw "$start" "$now" > "$tmp/carry"
   quoted -C "$wt" ls-files -o -i --exclude-standard > "$tmp/local"
   clash="$(LC_ALL=C awk '

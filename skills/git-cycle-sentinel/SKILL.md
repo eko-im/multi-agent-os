@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "816d1fcddbe466e36ef6f24ed95907450716049be8044d3ce701fbc85558e359"
+  body_sha256: "f1443a5e40224cb6fff97a4a9773931822df7cd7858be297032c2f65dc8c2e90"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -232,7 +232,7 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   **Base e escopo da worktree**: a base é a **branch alvo do PR** segundo o modelo do repo (Fase 4: ex.
   `develop` onde o Gitflow é adotado; a default só quando não há outro alvo), lida **no remoto de
   publicação** (o destino que a A6 verificou, que pode ser o `pushurl` e diferir do remoto de fetch): `fetch` dele para uma ref
-  própria (`<base-de-publicação>` = `refs/git-cycle/pub/<base>`, §A8 em `references/mecanica.md`) e worktree
+  própria (`<base-de-publicação>` = a ref que `move` e `fetch` imprimem, uma por destino e base, §A8 em `references/mecanica.md`) e worktree
   criada **dessa** ref, nunca da base de fetch; a mesma ref serve ao rebase, ao retry e às sondas, para a branch publicada
   não carregar commits que o destino não conhece. Os commits do **escopo pedido** que só existem
   localmente (na raiz ou numa branch local) entram na branch nova por `cherry-pick --no-commit` dos SHAs

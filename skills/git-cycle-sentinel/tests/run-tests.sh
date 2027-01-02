@@ -191,7 +191,7 @@ new; move one -- src; check "no change" "0 " "$? $(staged one)"
 new; git -C "$R" sparse-checkout set --no-cone '/src/' 2>/dev/null; echo n > "$R/src/n.txt"; move one -- .
 check "sparse root deletes nothing" "0 A src/n.txt;" "$? $(git -C "$D/one" diff --cached --no-renames --name-status | tr '\t\n' ' ;')"
 new; git -C "$R" commit -q --allow-empty -m localonly; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm s
-check "local-only commits stay out" 1 "$(git -C "$R" rev-list --count refs/git-cycle/pub/main..one)"
+check "local-only commits stay out" 1 "$(git -C "$R" rev-list --count "$(tail -n 1 "$D/out")..one")"
 new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; rm -rf "$D/one"; echo z > "$R/src/z"
 move one --reuse -- src; check "worktree folder deleted by hand can be reused" "0 A src/z;" "$? $(staged one)"
 new; git -C "$R" branch one; (cd "$P" && git checkout -q main); echo c > "$R/src/c"; git -C "$R" worktree add -q "$D/x" one; echo other > "$D/x/src/c"; git -C "$D/x" add .; git -C "$D/x" commit -qm c; git -C "$R" worktree remove "$D/x"
@@ -229,11 +229,20 @@ keep; echo mine > "$D/one/src/l.cfg"; echo root > "$R/src/l.cfg"; move one --reu
 keep; mkdir "$D/one/l.cfg"; echo mine > "$D/one/l.cfg/f"; echo root > "$R/l.cfg"; move one --reuse -- .; check "nor an ignored folder" "2 mine" "$? $(cat "$D/one/l.cfg/f")"
 keep; echo mine > "$D/one/src/other.cfg"; echo z > "$R/src/z"; move one --reuse -- src; check "an unrelated ignored file does not matter" "0 A src/z; mine" "$? $(staged one) $(cat "$D/one/src/other.cfg")"
 keep; echo mine >> "$D/one/other"; git -C "$D/one" update-index --assume-unchanged other; echo z > "$R/src/z"; move one --reuse -- src; check "nor a file marked assume-unchanged" "2 2" "$? $(wc -l < "$D/one/other" | tr -d ' ')"
+for f in assume-unchanged skip-worktree; do for s in src gone; do keep; echo mine >> "$D/one/other"; git -C "$D/one" update-index --$f other; echo z > "$R/src/z"
+  move one --reuse -- "$s"; check "a hidden edit stops: $f, scope $s" "2 1 2" "$? $(grep -c "marked $f: other," "$D/out") $(wc -l < "$D/one/other" | tr -d ' ')"; done; done
+new; git -C "$R" sparse-checkout set --no-cone '/src/' 2>/dev/null; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; echo z > "$R/src/z"
+move one --reuse -- src; check "a sparse worktree can be reused" "0 A src/z; S" "$? $(staged one) $(git -C "$D/one" ls-files -v other | cut -c1)"
 new; git -C "$P" branch release; (cd "$R" && bash "$ST" fetch --url "$P" --base release) >/dev/null; git -C "$P" branch -m release release/1
 (cd "$R" && bash "$ST" fetch --url "$P" --base release/1) >/dev/null 2>&1; check "a base replaced by a nested name" 0 $?; git -C "$P" branch -m release/1 release; (cd "$R" && bash "$ST" fetch --url "$P" --base release) >/dev/null 2>&1; check "and back" 0 $?
 new; echo n > "$R/src/n.txt"; rcs=""; for i in 1 2 3; do (cd "$P" && git checkout -q main && git commit -q --allow-empty -m "$i" && git checkout -q --detach)
   for b in a b c; do (cd "$R" && bash "$ST" move --url "$P" --base main --branch "$b$i" --worktree "$D/$b$i" -- src >/dev/null 2>&1; echo $? > "$D/rc$b") & done; wait; rcs="$rcs$(cat "$D"/rc? | tr -d '\n')"; done
 check "moves on different branches while the base advances" 000000000 "$rcs"
+new; git init -q -b main "$D/q"; git -C "$D/q" commit -q --allow-empty -m q; echo n > "$R/src/n.txt"; mkdir "$D/bin"; G="$(command -v git)"
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in *" fetch "*) (PATH="%s:$PATH"; cd "%s" && bash "%s" fetch --url "%s" --base main) >"%s/rival" 2>&1;; esac\nexit $rc\n' "$G" "$(dirname "$G")" "$R" "$ST" "$D/q" "$D" > "$D/bin/git"; chmod +x "$D/bin/git"
+PATH="$D/bin:$PATH" move one -- src; check "a move to another destination does not change the base" "0 $(git -C "$P" rev-parse main) $(git -C "$D/q" rev-parse main)" "$? $(git -C "$R" rev-parse one) $(git -C "$R" rev-parse "$(cat "$D/rival")")"
+new; git init -q -b rel "$D/q"; git -C "$D/q" commit -q --allow-empty -m q; git -C "$P" branch rel/1; (cd "$R" && bash "$ST" fetch --url "$D/q" --base rel && bash "$ST" fetch --url "$P" --base rel/1) >"$D/out" 2>&1
+check "a nested base name elsewhere removes nothing" "0 2" "$? $(git -C "$R" for-each-ref refs/git-cycle/pub | wc -l | tr -d ' ')"
 new; git init -q -b main "$D/evil"; git -C "$D/evil" commit -q --allow-empty -m evil; git -C "$R" config "remote.$P.url" "$D/evil"; echo n > "$R/src/n.txt"
 move one -- src; check "a remote named like the URL does not replace it" "1 " "$? $(linked one)"
 for b in --force -q -D @ HEAD; do new; echo n > "$R/src/n.txt"; move "$b" -- src; check "branch named $b is refused before any change" "1 main" "$? $(git -C "$R" for-each-ref --format='%(refname:short)' refs/heads | tr '\n' ' ' | sed 's/ $//')"; done
@@ -258,7 +267,16 @@ late one/.h; (cd "$R" && bash "$ST" hooks --worktree "$D/one") >/dev/null 2>&1; 
 late one/.h; move one --hooks-trusted -- src; check "trusted, it runs" "0 ran" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
 new; git -C "$R" worktree add -q -b w "$D/w"$'\n'"t"; git -C "$R" config core.hooksPath "$D/w"$'\n'"t/h"; hooks; check "path inside a worktree with a line break" 3 $?
 new; mkdir "$D/op"; printf '#!/bin/sh\necho ran > "%s/ran"\n' "$D" > "$D/op/post-checkout"; chmod +x "$D/op/post-checkout"; git -C "$R" config core.hooksPath "$D/op"; echo n > "$R/src/n.txt"
-move one -- src; check "without trust no hook runs at all" "0 no" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
+move one -- src; check "without trust the operator's hook runs" "0 ran" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
+refuse() { new; mkdir "$D/op"; printf '#!/bin/sh\n[ "$1" = prepared ] || exit 0\n! grep -q "%s"\n' "$1" > "$D/op/reference-transaction"; chmod +x "$D/op/reference-transaction"; git -C "$R" config core.hooksPath "$D/op"; echo n > "$R/src/n.txt"; }
+refuse refs/heads/one; move one -- src; check "and may refuse the branch" "1  1" "$? $(linked one) $(grep -c 'cannot create branch one' "$D/out")"
+refuse refs/git-cycle; (cd "$R" && bash "$ST" fetch --url "$P" --base main) >/dev/null 2>&1; check "or the publication base" "1 " "$? $(git -C "$R" for-each-ref refs/git-cycle)"
+refuse ' 0000000000000000000000000000000000000000 refs/heads/one'; echo mine > "$D/one"; move one -- src; check "or the cleanup, and the branch is named" "1 1" "$? $(grep -c '^kept.*branch one' "$D/out")"
+new; echo n > "$R/src/n.txt"; mkdir "$D/bin"; G="$(command -v git)"   # a repository hook that shows up after the check
+printf '#!/bin/sh\ncase "$*" in *" fetch "*) printf "#!/bin/sh\\necho ran > %s/ran\\n" > "%s/.git/hooks/post-checkout"; chmod +x "%s/.git/hooks/post-checkout";; esac\nexec "%s" "$@"\n' "$D" "$R" "$R" "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
+PATH="$D/bin:$PATH" move one -- src; check "a repository hook that appears later does not" "0 no yes" "$? $([ -e "$D/ran" ] && echo ran || echo no) $([ -x "$R/.git/hooks/post-checkout" ] && echo yes)"
+new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; git -C "$R" config extensions.worktreeConfig true; mkdir "$D/op"; git -C "$D/one" config --worktree core.hooksPath "$D/op"; echo z > "$R/src/z"
+move one --reuse -- src; check "another operator folder in the reused worktree stops" "2 " "$? $(staged one)"; git -C "$R" config core.hooksPath "$D/op"; move one --reuse -- src; check "and the same one goes" "0 A src/z;" "$? $(staged one)"
 new; git -C "$R" config 'includeIf.onbranch:agent/**.path' extra; hooks; check "conditional include" 3 $?
 new; printf '[includeIf "gitdir:~/x/"]\n\tpath = x.inc\n[core]\n\tfsmonitor = /opt/watch\n[filter "l"]\n\tclean = "\\"/opt/git lfs\\" clean"\n' > "$HOME/.gitconfig"; hooks; check "the operator's include, fsmonitor and quoted path" 0 $?; rm "$HOME/.gitconfig"
 sub; git -C "$R/lib" config filter.q.clean ./q; hooks; check "program in a submodule's configuration" 3 $?
