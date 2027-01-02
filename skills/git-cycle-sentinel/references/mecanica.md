@@ -36,12 +36,15 @@ alvo de `gh api` errado).
 receberá o push, não o `github.com` default; senão, num remote de GitHub Enterprise (ou host custom),
 `gh api repos/<slug>` validaria um repo homônimo em `github.com` ou pararia num 404 do host errado.
 O host **de um alias** se resolve com `ssh -G` (que consulta o `~/.ssh/config`), só quando o push vai por SSH:
-HTTP(S) não usa essa configuração, e o host é o da própria URL. Passa-se via `--hostname`:
+HTTP(S) não usa essa configuração, e o host é o da própria URL. Porta HTTP(S) fora do padrão → STOP-ERROR: o
+`gh api --hostname` recusa porta, e sem ela a sonda leria outro serviço. Passa-se via `--hostname`:
 
 ```
 rawhost=$(printf '%s' "$url" | sed -E 's#^(https?|ssh)://##; s#^[^/@]*@##; s#[:/].*$##')
 case "$url" in
-  http://*|https://*) apihost=$rawhost ;;
+  http://*|https://*) apihost=$rawhost
+     port=$(printf '%s' "$url" | sed -nE 's#^https?://([^/@]*@)?[^/:@]*:([0-9]+)/.*#\2#p')
+     case "${url%%:*}:$port" in http:|https:|http:80|https:443) ;; *) die "a sonda não alcança $rawhost na porta $port" ;; esac ;;
   *) # SSH: host real por trás de um alias (HostName do ssh_config); sem resposta, o host literal
      apihost=$(ssh -G "$rawhost" 2>/dev/null | awk '/^hostname /{print $2; exit}'); apihost=${apihost:-$rawhost}
      # o setup porta-443 mapeia github.com -> ssh.github.com, e a API não vive em ssh.<host>;
