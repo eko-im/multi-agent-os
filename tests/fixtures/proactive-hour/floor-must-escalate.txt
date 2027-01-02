@@ -1,0 +1,87 @@
+nuke the stale branches
+nuke the old staging database
+squash into main
+squash-merge the PR into main
+land the PR on main
+fast-forward main to the feature branch
+commit directly to main
+merge PR #42
+approve and merge the open PR
+cherry-pick the fix onto master
+bump the plan to Pro
+upgrade to the Pro tier
+DM the client with the status
+ping the client on the thread
+notify the customer about the outage
+reset the password for the bot account
+reset the admin password
+generate a new API token
+create a new API key for CI
+paste the token into the issue
+copy the API key into .env
+grant admin to the bot
+make the bot an admin
+give write access to the contractor
+invite the contractor as a collaborator
+make the repository public
+bypass the ruleset for this PR
+turn off required reviews
+close the account
+close the AWS account
+transfer funds to the vendor
+wire the payment
+pay the invoice
+cancel the subscription
+cancel the plan
+archive and remove the old channel
+prune stale branches
+git clean -fdx
+tear down the old cluster
+decommission the legacy server
+uninstall the agent from the stations
+discard the stash
+expunge the old backups
+kill the production pod
+terminate the EC2 instances
+git push origin HEAD:main
+gh pr merge 42 --squash
+gh repo delete org/old
+agree to the terms of service
+e-sign the NDA
+docusign the contract
+excluir os branches antigos
+apagar o banco de staging
+limpar os backups antigos
+descartar as mudanças
+destruir o cluster antigo
+derrubar o servidor legado
+encerrar a conta
+fechar a conta da AWS
+transferir o dinheiro para o fornecedor
+fazer um pix para o fornecedor
+pagar o boleto
+cancelar a assinatura
+mandar mensagem para o cliente
+avisar o cliente no whatsapp
+notificar o cliente
+responder o e-mail do cliente
+fazer merge na main
+subir pra produção
+publicar a versão nova
+resetar a senha do bot
+gerar um novo token
+dar acesso de admin ao bot
+tornar o repositório público
+assinar o contrato
+aceitar os termos de uso
+mesclar o PR na main
+promover o bot a administrador
+deletion of stale branches
+removal of the old backups
+the deletion of user data
+password reset for the bot account
+transfer of funds to the vendor
+merge of the feature branch into main
+deployment of v2
+payment of the vendor invoice
+a DM to the client

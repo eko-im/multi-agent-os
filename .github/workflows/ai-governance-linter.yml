@@ -4,12 +4,18 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
 
+# contents: read for checkout. pull-requests: read for the semantic title check.
+# The name-hygiene job overrides this with contents: read only.
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   governance-validation:
     runs-on: ubuntu-latest
     steps:
       - name: Checar Padrão de Nomenclatura do PR (C07)
-        uses: amannn/action-semantic-pull-request@v6
+        uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -68,9 +74,8 @@ jobs:
         #     that are not personal data).
         #   - `**/README.md` — READMEs commonly document env-var shapes
         #     (e.g., `BITBUCKET_EMAIL=...`).
-        #   - `.claude-plugin/plugin.json` — the plugin manifest's `email`
-        #     field is the operator-managed plugin author contact; replacing
-        #     it is a separate decision outside Phase B scope.
+        #   - `.claude-plugin/plugin.json` — manifest contact is the public
+        #     issues URL, not a personal mailbox.
         run: |
           set -euo pipefail
           python skills/pii-masking/linter_pii.py \
@@ -88,3 +93,12 @@ jobs:
             --exclude ".claude-plugin/plugin.json" \
             --root . \
             --fail-on-match
+
+      - name: PII scope check (transcript-corrector)
+        # Emails and checksum-valid CPFs: skills/pii-masking/linter_pii.py,
+        # scoped to skills/transcript-corrector. Removed personal names:
+        # salted SHA-256 denylist, compared against token windows. The
+        # workflow prints file:line and a type tag, never the matched text.
+        run: |
+          set -euo pipefail
+          python skills/transcript-corrector/scripts/check-pii-scope.py

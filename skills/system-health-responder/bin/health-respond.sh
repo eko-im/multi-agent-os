@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# /** health-respond.sh — EKO-90 part-2: system-health responder (deterministic engine)
+# /** health-respond.sh — TICKET-90 part-2: system-health responder (deterministic engine)
 #  *
 #  *  @what   End-of-action reflex executor. Reads the part-1 health-contract, engage-locks
 #  *          (so two reflexes never double-act), Eisenhower-ranks the warn/crit leaves, and:
@@ -49,7 +49,7 @@ PROC_DENYLIST=(
 
 usage() {
   cat <<'EOF'
-health-respond.sh — system-health responder (EKO-90 part-2)
+health-respond.sh — system-health responder (TICKET-90 part-2)
   (default)     DRY-RUN: read contract, rank, PROPOSE actions, seed HITL residue. Acts on nothing.
   --engage      Perform the Moderate autonomous renice of a clear cpu runaway (reversible-by-record).
                 REQUIRES SHR_READY=1 (the calling reflex sets it AFTER proving standing-autonomy
@@ -74,7 +74,7 @@ end run
 APPLESCRIPT
 }
 
-# portable mtime (BSD `stat -f` → GNU `stat -c` → 0) — os-agnostic per EKO-90 spec
+# portable mtime (BSD `stat -f` → GNU `stat -c` → 0) — os-agnostic per TICKET-90 spec
 mtime_of() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
 
 acquire_lock() {
@@ -237,8 +237,14 @@ main() {
   bd_trend="$(jq -r '.burn_down.trend // "?"' "$CONTRACT" 2>/dev/null)"
   bd_days="$(jq -r '.burn_down.days_to_threshold // "?"' "$CONTRACT" 2>/dev/null)"
   bd_drain="$(jq -r '.burn_down.drain_gb_per_hr // "?"' "$CONTRACT" 2>/dev/null)"
-  echo "System-health responder  [$([ "$DRY_RUN" -eq 1 ] && echo DRY-RUN || echo ENGAGE)]  contract.status=${overall}  burn_down=${bd}"
-  if [ "$overall" = "ok" ] && [ "$bd" != "warn" ] && [ "$bd" != "crit" ]; then
+  # memory_spine (EKO-106) is likewise TOP-LEVEL + advisory (never feeds .system.status / autonomy bands). Absent
+  # key = pre-1.7.0 collector → no-op. "unknown" is FAIL-CLOSED: an unmeasured spine surfaces, never reads as ok.
+  local msp msp_lag msp_reason
+  msp="$(jq -r '.memory_spine.status // "absent"' "$CONTRACT" 2>/dev/null)"
+  msp_lag="$(jq -r '.memory_spine.lag_h // "?"' "$CONTRACT" 2>/dev/null)"
+  msp_reason="$(jq -r '.memory_spine.reason // "?"' "$CONTRACT" 2>/dev/null)"
+  echo "System-health responder  [$([ "$DRY_RUN" -eq 1 ] && echo DRY-RUN || echo ENGAGE)]  contract.status=${overall}  burn_down=${bd}  memory_spine=${msp}"
+  if [ "$overall" = "ok" ] && [ "$bd" != "warn" ] && [ "$bd" != "crit" ] && { [ "$msp" = "ok" ] || [ "$msp" = "absent" ]; }; then
     echo "  ✅ all classes ok — nothing to do"; log "no-op overall=ok burn_down=${bd}"; return 0
   fi
 
@@ -282,6 +288,12 @@ main() {
   if [ "$bd" = "warn" ] || [ "$bd" = "crit" ]; then
     residue="${residue}- 🟠 disk burn-down=${bd} (trend=${bd_trend}, ~${bd_drain} GB/hr, ~${bd_days}d to threshold): leading indicator — prune caches / reclaim EARLY (session/operator) before the floor.\n"
   fi
+  # memory_spine (EKO-106) → observe-only: un-shipped memory is drained by a session/operator (push), never here.
+  case "$msp" in
+    warn|crit) residue="${residue}- 🟠 memory-spine=${msp}: persisted memory un-shipped for ~${msp_lag}h → drain it (commit + push the memory-home \`projects/\` tree) from a session/operator.\n";;
+    ok|absent) ;;
+    *) residue="${residue}- 🟠 memory-spine=${msp} (reason=${msp_reason}): lag UNMEASURED (fail-closed) → check the memory-home repo fetch/upstream.\n";;
+  esac
   # security → HITL (Q2 important, not autonomous)
   local secs; secs="$(jq -r '.system.branches.security.status // "ok"' "$CONTRACT" 2>/dev/null)"
   [ "$secs" != "ok" ] && residue="${residue}- 🟠 security=${secs} ($(jq -r '.system.branches.security.root_fail // "?"' "$CONTRACT")): re-enable firewall/SIP/gatekeeper = operator (System Settings).\n"
@@ -298,7 +310,7 @@ main() {
   # no-residue explicitly (it is NOT a measured "ok", but it is also NOT a fault to surface).
   [ "$net" != "ok" ] && [ "$net" != "informational" ] && residue="${residue}- 🟠 network=${net}: unexpected listener → operator review (never auto-close).\n"
 
-  # ── agentic-tools (EKO-90-ext v1.2.0): cache-producer + claude-runtime ─────────
+  # ── agentic-tools (TICKET-90-ext v1.2.0): cache-producer + claude-runtime ─────────
   # The 2026-07-14 lesson: the disk-guardian cleaned caches but could not beat a LIVE producer
   # (`uvx …@latest` MCP churn). This branch adds the producer-aware response: Tier-A autonomous
   # `uv cache prune` (LOW · non-destructive · Moderate-gated), Tier-B SEED a containment delegation

@@ -156,7 +156,7 @@ One item that always fails must never block the drain or burn the budget:
 - The untouched remainder is **listed** in the briefing (`overflow beyond --max-items`), never
   silently dropped. Re-invoke to continue — resumption is free (§ level-triggered).
 - `--max-attempts` caps per-item retries.
-- `quiesce`'s own bounds apply per item (`--max-pdca`, depth ≤ 2, 6-attempt escalation).
+- `quiesce`'s own bounds apply per item (`--max-pdca`, depth ≤ 2 (`skills/agentic-delegation` §8), 6-attempt escalation).
 - **No silent truncation, ever** — anything the drain declines to touch is named in the report.
 - HUMAN_DOMAIN + non-negotiable guardrails (secrets · production PII · force-push protected ·
   prod/irreversible · cross-org) halt the drain → HITL, regardless of item count.
@@ -214,7 +214,7 @@ demand opposite actions.
 /maos:work-drain sprint:current
 /maos:work-drain sprint:current --auto-merge=authorized --auto-merge-reason="sprint drain, operator-authorized"
 /maos:work-drain jql:"project = VKS AND assignee = currentUser() AND sprint IN openSprints() AND statusCategory != Done"
-/maos:work-drain issues:ekson73/multi-agent-os --tracker=github --max-items=5
+/maos:work-drain issues:eko-im/multi-agent-os --tracker=github --max-items=5
 /maos:work-drain prs:open --dry-run
 ```
 

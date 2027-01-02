@@ -18,16 +18,16 @@ Usage
   synopsis-fuse.py [--compass-json F|-] [--hitl-md F] [--hitl-json F|-]
                    [--format tree|mermaid|html|json]
                    [--scope current|session|repo|vault|all]
-                   [--session-id ID[,ID]]
+                   [--session-id ID[,ID]] [--this-session-only]
                    [--include pending|all] [--hitl-only] [--pending-only]
                    [--title TEXT] [--self-heal]
 
   --compass-json  path to a pre-captured `work-compass-aggregate.py --json` payload,
                   or '-' for stdin. If omitted, the script CALLS the engine itself
                   (slower: it runs the live collectors).
-  --hitl-md       path to the HITL SSOT markdown (default: discover the punch-list.md).
-                  Discovery resolves the WORKING-TREE copy, which is correct for a human
-                  editing the ledger on purpose. Every render therefore NAMES the file it
+  --hitl-md       path to the HITL SSOT markdown (default: HITL_LEDGER, then the active
+                  ~/Projects/eko-engram/hitl/punch-list.md). Reads the WORKING-TREE copy
+                  as is, preserving human edits. Every render therefore NAMES the file it
                   read, and WARNS when that file is modified relative to HEAD or its repo
                   is behind its upstream — an item count can match while the items differ.
   --hitl-json     path to a pre-parsed HITL JSON array, or '-' for stdin (skips the md parse).
@@ -47,6 +47,12 @@ Usage
                   uses the adjacent root file; recovered roots include only ancestors
                   explicitly named by parentSession. Overrides stay exact. Cyclic or
                   conflicting native headers leave the session scope unresolved.
+  --this-session-only
+                  ALIAS of `--scope session` for the HITL ledger slice: only the items
+                  whose ledger provenance names this conversation, in EVERY mode (the
+                  general panel included). It only narrows, so it never widens the
+                  ledger; combined with `--scope all` the contradiction is refused
+                  with a usage error (exit 2) instead of silently picking one.
   --self-heal     on a renderer/parse error, print a structured repair-request
                   envelope to stderr instead of a bare traceback (hybrid self-heal M.O.).
 
@@ -95,7 +101,7 @@ def find_work_compass() -> Path | None:
 
 def find_hitl_script() -> Path | None:
     cands = [
-        Path.home() / "Projects" / "eko-engram" / "scripts" / "hitl-punch-list.py",
+        Path.home() / "Projects" / "notes-vault" / "scripts" / "hitl-punch-list.py",
     ]
     hit = _first_existing(cands)
     if hit:
@@ -106,17 +112,10 @@ def find_hitl_script() -> Path | None:
     return None
 
 
-def find_hitl_md() -> Path | None:
-    cands = [
-        Path.home() / "Projects" / "eko-engram" / "hitl" / "punch-list.md",
-    ]
-    hit = _first_existing(cands)
-    if hit:
-        return hit
-    for base in (Path.home() / "Projects",):
-        for g in base.glob("**/hitl/punch-list.md"):
-            return g
-    return None
+def find_hitl_md() -> Path:
+    # The active vault is authoritative even when absent: never discover a
+    # different clone or backup and present its queue as the operator's.
+    return Path.home() / "Projects" / "eko-engram" / "hitl" / "punch-list.md"
 
 
 # ── ledger PROVENANCE (say which file was read; warn when it is not the tracked one) ─
@@ -151,10 +150,13 @@ def ledger_provenance(path: Path | None, kind: str = "md") -> dict:
     is unavailable — an absent signal is reported as unknown, never as "clean".
     """
     prov: dict = {"kind": kind, "path": str(path) if path else None,
+                  "available": path.is_file() if path else kind == "json-stdin",
                   "in_git": False, "dirty": None, "behind": None, "warning": None}
-    if not path:
-        prov["warning"] = "HITL ledger not found (rendering a tree with zero HITL items)"
+    if not prov["available"]:
+        prov["warning"] = "HITL ledger not found — source unavailable; this is NOT an empty queue"
         return prov
+    if not path:
+        return prov  # explicit JSON stdin is an available source without a file
     d = path.parent
     top = _git(d, "rev-parse", "--show-toplevel")
     if not top:
@@ -387,8 +389,21 @@ def resolve_hitl_scope(args) -> tuple[str, str]:
     ledger (legacy items included). Every other --scope value narrows to session,
     because widening must be asked for and never inferred. Outside --hitl-only the
     general panel keeps its historical behaviour: the whole ledger.
+
+    `--this-session-only` is the ALIAS of `--scope session`: the same slice, in
+    every mode. It only ever narrows, so it can never widen the ledger by
+    accident — and it is the one spelling that means "this conversation" even
+    where the general panel would otherwise show the whole queue.
     """
+    if getattr(args, "this_session_only", False):
+        return "session", ("--this-session-only: this conversation's items only "
+                           "(alias of --scope session)")
     if not args.hitl_only:
+        # The general panel is a landscape: the ledger slice stays whole UNLESS the
+        # caller explicitly asks for this conversation's items (--scope session,
+        # or its alias --this-session-only).
+        if args.scope == "session":
+            return "session", "--scope session: this conversation's items only"
         return "all", "general panel: whole ledger (unchanged behaviour)"
     if args.scope == "all":
         return "all", "explicit --scope all: whole ledger, legacy items included"
@@ -555,15 +570,15 @@ def load_hitl(args) -> tuple[list[dict], dict]:
     if args.hitl_json:
         p = Path(args.hitl_json)
         raw = p.read_text(encoding="utf-8").strip()
-        # empty file == no HITL ledger (valid)
+        # An available empty JSON file is a valid empty queue.
         items = json.loads(raw) if raw else []
         return _with_sessions(items), ledger_provenance(p, kind="json")
     md = Path(args.hitl_md) if args.hitl_md else find_hitl_md()
     explicit = bool(args.hitl_md)
-    if not md or not md.is_file():
-        # HITL ledger absent is not fatal — a tree with zero HITL is valid
-        return [], ledger_provenance(None, kind="md")
     prov = ledger_provenance(md, kind="md-explicit" if explicit else "md-discovered")
+    if not prov["available"]:
+        # Preserve the general panel's nonfatal degradation, not an empty-queue claim.
+        return [], prov
     return parse_hitl_md(md), prov
 
 
@@ -675,6 +690,7 @@ def fuse(compass: dict, hitl: list[dict], *, hitl_only: bool, pending_only: bool
             # this envelope must be able to tell a stale queue from a fresh one.
             "hitl_source": (hitl_prov or {}).get("path"),
             "hitl_source_kind": (hitl_prov or {}).get("kind"),
+            "hitl_source_available": (hitl_prov or {}).get("available"),
             "hitl_source_dirty": (hitl_prov or {}).get("dirty"),
             "hitl_source_behind": (hitl_prov or {}).get("behind"),
             "hitl_warning": (hitl_prov or {}).get("warning"),
@@ -708,6 +724,9 @@ def fuse(compass: dict, hitl: list[dict], *, hitl_only: bool, pending_only: bool
 def _hitl_norm(h: dict) -> dict:
     sev = _sev_word(h.get("sev", ""))
     return {
+        # Downstream routing/options consume these fields with their original
+        # types. An allowlist keeps raw metadata out of canonical scope/flags.
+        **{k: h[k] for k in ("title", "titulo", "options", "idade") if k in h},
         "id": h.get("id", ""),
         "sev": sev,
         "tipo": h.get("tipo", ""),
@@ -842,7 +861,7 @@ def render_html(fused: dict, title: str) -> str:
         kids = ""
         if n.get("hitl"):
             kids = "<ul>" + "".join(
-                f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["id"])} '
+                f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["sev"])} {e(h["id"])} '
                 f'<em>[{e(h["tipo"])}/{e(h["risk"])}]</em> {e(h["decidir"])}</li>'
                 for h in n["hitl"]) + "</ul>"
         return f"<li>{inner}{kids}</li>"
@@ -854,7 +873,7 @@ def render_html(fused: dict, title: str) -> str:
     orphan = fused.get("hitl_unattached", [])
     if orphan:
         lis = "".join(
-            f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["id"])} '
+            f'<li class="hl {h["sev"].lower()}">{h["glyph"]} {e(h["sev"])} {e(h["id"])} '
             f'<em>[{e(h["tipo"])}/{e(h["risk"])}]</em> {e(h["decidir"])} '
             f'<small>pediu {e(h["pediu"] or "?")} · prazo {e(h["prazo"] or "-")}</small></li>'
             for h in orphan)
@@ -882,15 +901,15 @@ def render_html(fused: dict, title: str) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{e(title)}</title>
 <style>
- :root{{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--line:#21262d;--hitl:#f85149;--alta:#d29922;--flag:#58a6ff}}
- @media(prefers-color-scheme:light){{:root{{--bg:#fff;--fg:#1f2328;--mut:#656d76;--line:#d0d7de}}}}
+ :root{{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--line:#21262d;--hitl:#f85149;--alta:#d29922;--flag:#58a6ff;--on-badge:#0d1117}}
+ @media(prefers-color-scheme:light){{:root{{--bg:#fff;--fg:#1f2328;--mut:#656d76;--line:#d0d7de;--hitl:#cf222e;--alta:#9a6700;--flag:#0969da;--on-badge:#fff}}}}
  body{{background:var(--bg);color:var(--fg);font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0;padding:2rem}}
  h1{{font-size:1.2rem;margin:0 0 .25rem}} .sub{{color:var(--mut);margin:0 0 1.5rem;font-size:.85rem}}
  details{{border:1px solid var(--line);border-radius:8px;margin:.5rem 0;padding:.5rem .75rem}}
  summary{{cursor:pointer;font-weight:600}} ul{{list-style:none;margin:.4rem 0;padding-left:1.1rem}}
  li{{margin:.2rem 0}} .id{{color:var(--flag);font-weight:600}}
  .b{{font-size:.72rem;padding:.05rem .4rem;border-radius:999px;margin-left:.3rem}}
- .b.hitl{{background:var(--hitl);color:#fff}} .b.flag{{background:var(--flag);color:#fff}}
+ .b.hitl{{background:var(--hitl);color:var(--on-badge)}} .b.flag{{background:var(--flag);color:var(--on-badge)}}
  .hl{{color:var(--mut)}} .hl.urgente{{color:var(--hitl)}} .hl.alta{{color:var(--alta)}}
  em{{color:var(--mut);font-style:normal}} small{{color:var(--mut)}}
  .warn{{border:1px solid var(--alta);border-left:4px solid var(--alta);border-radius:6px;
@@ -1029,8 +1048,17 @@ def _card_options(h: dict, raw: dict) -> tuple[list[dict], bool, str]:
 
 
 def _cols(text: str) -> int:
-    return sum(0 if unicodedata.combining(c) else
-               2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    """Display columns, the only measure of every digest surface (bin/hitl-scorecard.py
+    uses it as `cols`); spec §2: an emoji counts as 2, box drawing stays 1, and
+    combining marks, VS16 and ZWJ count 0."""
+    n = 0
+    for ch in text:
+        if unicodedata.combining(ch) or ch in "\ufe0f\u200d":
+            continue
+        wide = unicodedata.east_asian_width(ch) in "WF"
+        emoji = unicodedata.category(ch) == "So" and not "\u2500" <= ch <= "\u257f"
+        n += 2 if (wide or emoji) else 1
+    return n
 
 
 def _wrap_cols(text: str, n: int = 80) -> list[str]:
@@ -1068,12 +1096,30 @@ def _overflow_line(overflow: list[dict]) -> str:
     return prefix + ", ".join(shown) + (f" +{hidden}" if hidden else "")
 
 
+def _instant(now: int | None) -> dt.datetime:
+    return dt.datetime.fromtimestamp(now if now is not None else dt.datetime.now(dt.timezone.utc).timestamp(),
+                                     tz=dt.timezone.utc)
+
+
 def _digest_code(now: int | None, session_id: str | None) -> str | None:
+    """spec §2: `K<YYMMDD>-<HHMM>-<s8>`, date and minute in UTC. The only code generator:
+    bin/hitl-scorecard.py imports it."""
     if not session_id or len(session_id) < 8:
         return None  # spec §2: root session id unknown ⇒ no code (AUQ binds the answer)
-    t = dt.datetime.fromtimestamp(now if now is not None else dt.datetime.now(dt.timezone.utc).timestamp(),
-                                  tz=dt.timezone.utc).astimezone()
-    return f"K{t.strftime('%y%m%d-%H%M')}-{session_id[-8:]}"
+    return f"K{_instant(now).strftime('%y%m%d-%H%M')}-{session_id[-8:]}"
+
+
+def _local_time(now: int | None) -> str:
+    """spec §2 `<local>`: the same instant in the host zone, `HH:MM ±HH[MM]`; correlation only."""
+    return re.sub(r"([+-]\d{2})00$", r"\1", _instant(now).astimezone().strftime("%H:%M %z"))
+
+
+def _digest_head(code: str | None, now: int | None) -> str:
+    """spec §2 header `══ 🟠 HITL DIGEST · <code> (<local>) ══`; `(<local>)` dropped past 80 columns."""
+    if not code:
+        return "══ \U0001F7E0 HITL DIGEST ══"
+    head = f"══ \U0001F7E0 HITL DIGEST · {code} ({_local_time(now)}) ══"
+    return head if _cols(head) <= 80 else f"══ \U0001F7E0 HITL DIGEST · {code} ══"
 
 
 def render_ask_user_question(fused: dict, title: str, raw_hitl: list[dict], *,
@@ -1121,8 +1167,7 @@ def render_ask_user_question(fused: dict, title: str, raw_hitl: list[dict], *,
         record.append(line)
         if not has_rec:
             record.append("    sem recomendação: falta ponteiro de evidência")
-    head = f"══ \U0001F7E0 HITL DIGEST · {code} ══" if code else \
-        "══ \U0001F7E0 HITL DIGEST ══"
+    head = _digest_head(code, now)
     count = f"{len(cards)} + 0 estac." + (f" + {len(overflow)} próximo digest" if overflow else "")
     pre = [head, count, *record]
     meta = fused.get("meta", {})
@@ -1130,8 +1175,20 @@ def render_ask_user_question(fused: dict, title: str, raw_hitl: list[dict], *,
         pre.extend(_wrap_cols(f"HITL scope: session — {meta.get('hitl_scope_reason')}"))
     if meta.get("hitl_scope_unresolved"):
         pre.extend(_wrap_cols(f"⚠ session scope unresolved: {meta['hitl_scope_unresolved']}"))
+    elif meta.get("hitl_source_available") is False:
+        pre.append("fonte HITL indisponível — fila não verificada; não abra AskUserQuestion")
     elif not cards:
         pre.append("nenhuma decisão pendente — não abra AskUserQuestion")
+        # "0 shown" must never read as "0 exist": an empty slice of a full ledger
+        # says how many the ledger holds, and why none of them is this one's.
+        total = meta.get("hitl_ledger_total")
+        shown = meta.get("hitl_count", 0)
+        if (meta.get("hitl_scope") == "session" and meta.get("hitl_session_resolved")
+                and isinstance(total, int) and total > shown):
+            pre.extend(_wrap_cols(
+                f"{shown} of {total} ledger items are this conversation's — the other "
+                f"{total - shown} belong to other conversations or carry no provenance. "
+                f"`--scope all` shows the whole ledger."))
     if meta.get("hitl_source"):
         pre.extend(_wrap_cols(f"HITL ledger: {meta['hitl_source']}"))
     if meta.get("hitl_warning"):
@@ -1150,11 +1207,13 @@ def render_ask_user_question(fused: dict, title: str, raw_hitl: list[dict], *,
         "code": code,
         "preamble": pre,
         "ask_user_question": {"questions": questions} if questions else None,
-        "no_decisions": not questions and not meta.get("hitl_scope_unresolved"),
+        "no_decisions": (not questions and not meta.get("hitl_scope_unresolved")
+                         and meta.get("hitl_source_available") is not False),
         "cards": card_meta,
         "overflow": [h.get("id", "") for h in overflow],
         "hitl_source": meta.get("hitl_source"),
         "hitl_source_kind": meta.get("hitl_source_kind"),
+        "hitl_source_available": meta.get("hitl_source_available"),
         "hitl_source_dirty": meta.get("hitl_source_dirty"),
         "hitl_source_behind": meta.get("hitl_source_behind"),
         "hitl_warning": meta.get("hitl_warning"),
@@ -1191,7 +1250,8 @@ def self_heal_envelope(exc: Exception, ctx: dict) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="synopsis-panel — fuse pendencies N-Tree + HITL into one view")
     ap.add_argument("--compass-json", default=None, help="work-compass --json path, '-' for stdin, or omit to call the engine")
-    ap.add_argument("--hitl-md", default=None, help="punch-list.md path (default: discover)")
+    ap.add_argument("--hitl-md", default=os.environ.get("HITL_LEDGER") or None,
+                    help="punch-list.md path (default: HITL_LEDGER or ~/Projects/eko-engram/hitl/punch-list.md)")
     ap.add_argument("--hitl-json", default=None, help="pre-parsed HITL JSON array path or '-'")
     ap.add_argument("--format", choices=list(RENDERERS) + [AUQ_FORMAT], default="tree")
     ap.add_argument("--consumer", choices=["human-live", "human-deferred", "machine"], default="human-live",
@@ -1209,12 +1269,25 @@ def main(argv=None) -> int:
                          "compared exactly); default: MAOS_SELF_SESSION_ID, "
                          "CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID, then native "
                          "PI_SESSION_FILE headers and explicit parentSession ancestors")
+    ap.add_argument("--this-session-only", action="store_true",
+                    help="alias of --scope session for the HITL ledger slice: only the "
+                         "items the ledger attributes to THIS conversation, in every "
+                         "mode (it never widens; it contradicts --scope all)")
     ap.add_argument("--include", choices=["pending", "all"], default="pending")
     ap.add_argument("--hitl-only", action="store_true", help="render only the HITL branch")
     ap.add_argument("--pending-only", action="store_true", help="keep flagged/HITL-bearing pendency nodes")
     ap.add_argument("--title", default="Synopsis — pend\u00eancias + HITL (N-Tree)")
     ap.add_argument("--self-heal", action="store_true", help="emit a repair-request envelope on error instead of a traceback")
     args = ap.parse_args(argv)
+
+    # `--this-session-only` and `--scope all` ask for opposite slices: one narrows
+    # to this conversation, the other widens to the whole ledger. Rendering either
+    # one would silently ignore the other, so the contradiction is refused BEFORE
+    # anything is read or drawn (usage error, exit 2 — never a silent widening).
+    if args.this_session_only and args.scope == "all":
+        ap.error("--this-session-only contradicts --scope all: one narrows the HITL "
+                 "ledger to this conversation, the other widens it to the whole "
+                 "ledger. Pass only one.")
 
     ctx = {"format": args.format, "scope": args.scope or "all", "include": args.include}
     try:
@@ -1228,7 +1301,8 @@ def main(argv=None) -> int:
         # number in the output describes the slice that was actually shown.
         # Live decision cards use digest scope even alongside a pendency tree.
         # Deferred/machine consumers keep their existing renderer's scope.
-        scope_args = (argparse.Namespace(hitl_only=True, scope=args.scope)
+        scope_args = (argparse.Namespace(hitl_only=True, scope=args.scope,
+                                        this_session_only=args.this_session_only)
                       if args.format == AUQ_FORMAT and args.consumer == "human-live"
                       else args)
         scope, scope_reason = resolve_hitl_scope(scope_args)
@@ -1240,7 +1314,7 @@ def main(argv=None) -> int:
             "session_resolved": identity["resolved"],
             "session_source": identity["source"],
             "unresolved": None,
-            "ledger_total": len(hitl),
+            "ledger_total": len(hitl) if hitl_prov["available"] else None,
         }
         if scope == "session":
             if not identity["resolved"]:

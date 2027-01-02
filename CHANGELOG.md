@@ -7,6 +7,957 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-31
+
+### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
+
+- `contacts.py write` refuses a replacement of `contacts.yaml` when stored records would match no
+  contact, if it drops a key from any entry, adds a contact, moves an address or a label to another
+  contact, or repairs a misplaced entry, a repeated key or a damaged or missing file. This covers an id line that
+  was deleted, truncated or lost its colon. `--records-reviewed` is the owner's confirmation.
+- The same replacement is refused when an opted-out contact is not in the new text, or when
+  `optout.jsonl` is damaged or missing.
+- A new contact cannot take an id that already has stored records.
+
+### Fixed — `owner-style-drafter`: erase finds contacts in UTF-16 and UTF-32 files
+
+- An id that may be a common word, such as `contacts`, no longer blocks an erase for good: the owner
+  reads the files in `label_only` and repeats with `--labels-reviewed`.
+- A label written with `_` in a file name is found.
+- New `contacts.py write`: every mode writes through it, under the same lock as `erase --apply`, so a
+  contact or an opt-out added during an erase is not lost. Erase also stops when a file changed
+  outside the lock.
+- `contacts.py erase` finds a contact named by the first word of a UTF-16 or UTF-32 file, and labels with
+  letters outside Latin-1 there.
+- The report masks a number at the start of an outbox file name unless it looks like a timestamp
+  (a landline may look like one), and a refusal names the file
+  that is not UTF-8 or has a NUL byte.
+
+### Added — `owner-style-drafter` `0.3.0`: contact identity and tested per-contact erase
+
+- New `skills/owner-style-drafter/scripts/contacts.py` (stdlib). `hmac` defines `contact_hmac`
+  over the opaque contact id; `resolve` tells `learn` whether every recipient of a message is a
+  known contact (unattributable messages are dropped); `erase --contact-id ID|all` prints a plan
+  by default and, with `--apply`, removes the contact and re-reads the files. A contact who
+  opted out keeps their `contacts.yaml` entry so the opt-out still matches. `kill --erase` was
+  documented before but had no code.
+
+## [1.26.0] - 2026-12-31
+
+### Changed — `agentic-mind-seed` `0.1.1`: seed v6.0.1
+
+- The mother rule now names pre-authorized actions up front: act without asking when the user already
+  authorized exactly this action and the agent checked at the source that the situation is still the one
+  they authorized. The seed already said this further down; authorization never replaces that check. English and pt-BR changed together; the behavior scenarios were not run again.
+
+### Added — `analise-estrategica-caso` and `alavanca-institucional` skills `1.1.0` (#689)
+
+- `analise-estrategica-caso`: strategic analysis of a long-running dispute or claim. Separates facts from
+  hypotheses, scores risks, compares at least three options and ends in one revisable decision memo.
+- `alavanca-institucional`: runs the chosen strategy as a sequence of legitimate channels, each step with
+  a request, a deadline, evidence and a trigger to escalate or de-escalate.
+
+### Added — `cartoes-visuais-acessiveis` skill `1.0.0` (#691)
+
+- Visual task cards for elderly and deaf people: one task per card, very large type, high contrast and at
+  most three cards per block. Includes a Pillow template that renders 1080x1350 PNG files.
+
+### Added — CI check for executable-bit regressions
+
+- `mode-guard` fails pull requests that change a file from `100755` to `100644` unless the change is declared, with a reason, in `.github/mode-regressions-allowed.txt`.
+
+### Fixed — `synopsis-panel` HTML was hard to read in the light theme
+
+- Severity, item ID, code and badge text now reaches WCAG AA contrast (4.5:1) in the light and dark themes. Before,
+  urgent rows measured 3.35:1 and high rows 2.52:1 on the light background.
+- Each HITL row names its severity in a word next to the emoji. New test:
+  `skills/synopsis-panel/tests/test_html_legibility.py`.
+
+### Fixed — PII linter: `--paths` reads hidden folders and refuses patterns outside `--root`
+
+- `skills/pii-masking/linter_pii.py`: `.github/*.yml` and `./.github/*.yml` now find their files. Before,
+  the leading dot was removed, so they matched nothing and the check exited 0 without reading any file.
+  A pattern such as `.*` now matches only names that start with a dot; before, it matched every name.
+- A pattern that is empty, absolute or has a `..` segment now ends with exit 2 and a message. Before, a
+  leading `/` or `../` was dropped, and `sub/../../x` read files outside `--root`.
+- A pattern that leaves no file to scan prints a warning on stderr. The exit code does not change. The
+  scope check of `transcript-corrector` prints it for its patterns that match no file (#698).
+
+### Fixed — `openbot-concierge` `0.1.1`
+
+- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
+  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
+  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
+- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
+  changelog entry that renamed it from "Roles".
+
+### Added — every `bin/tests` file is listed and runs in CI
+
+- `bin/run-tests.sh` runs the tests listed in `bin/tests.manifest`, and the new `bin tests` workflow
+  calls it. A file in `bin/tests` that is not listed fails the job, so a new test cannot stay out of
+  CI unnoticed.
+- The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
+  in CI start as `observe`: a failure is a warning. The runner names them, so no other test can be
+  `observe`.
+- `tests/validate-plugin.sh` still makes its own calls to the five tests.
+
+### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
+
+- Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
+  the current head, a DIY review (reviewer is not the author, fresh context) takes its place, runs
+  before the push and is recorded on the PR. It never replaces an approval or a required check.
+- An active `CHANGES_REQUESTED` blocks the merge on any commit. An agent never dismisses a review.
+- `skills/quiesce`: agentic convergence follows the same gate instead of "all bots GREEN".
+- `skills/sync-to-git`: the review wait drops from 30 minutes to the same ceiling, followed by a
+  recorded DIY review. The merge gate itself is unchanged: without a GitHub review it still blocks.
+
+### Fixed — `session-end.sh` printed invalid JSON when no entry failed
+
+- The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
+  failed entry, so its output was not valid JSON. It now prints one count. New test:
+  `tests/governance/test-session-end.sh` (#412).
+
+### Fixed — a count of zero was read as two lines in three places
+
+- `agentic-decide`: with an empty staging file, the first decision was saved without an `id`. It now
+  gets `DEC-1`.
+- `bin/dogfood-tally`: an empty ledger no longer prints an error on stderr.
+- `skills/sync-to-git`: the status lines print one number each in a clean repository. New test:
+  `tests/governance/test-zero-counts.sh` (#702).
+
+### Added — `openbot-concierge` skill `0.1.0`
+
+- New skill `skills/openbot-concierge/`: front desk for OpenBot (openbot.run). It answers how-to, limits,
+  errors and release news from the running installation, the repository at the installed tag and the official
+  site, cites the source with its version, and says NOT VERIFIED when there is no proof. It only guides.
+- One reference for each of 13 topics, `CANON.md` with the decisions and their sunset, and 12 acceptance
+  questions plus 4 boundary checks.
+- `scripts/check_sources.py` (standard library, read-only by default) compares the official sources with the
+  version and sha256 in `references/state.json`, and names the topics to check again.
+
+### Added — `bin/find-old-names.py`
+
+- Reports retired names left in a text file or folder, with file, line, old name and new name. The
+  list is a local CSV (`old_name,new_name`) that stays out of the repository. Standard library only.
+- Exit 0 means clean, 1 means old names found, 2 means the check failed or was incomplete.
+- `scripts/check-name-hygiene.py` is still the check for identifiers that must not enter this tree.
+
+### Fixed — PII linter: `--exclude "**/..."` now also matches at the repository root
+
+- `skills/pii-masking/linter_pii.py`: a leading `**/` in an exclude pattern also means "zero folders",
+  so `**/tests/**` skips `tests/` at the root and `**/README.md` skips the root `README.md`. An
+  existing `**/` exclude can therefore skip more files than before (#384).
+
+## [1.25.0] - 2026-12-24
+
+### Added — `agentic-mind-seed` skill `0.1.0`
+
+- New skill `skills/agentic-mind-seed/`: a paste-ready operating instruction (seed v6.0.0) in
+  English and pt-BR for agents that start without context. It covers when to act without asking,
+  who gives orders, re-anchoring at the sources, an OODA x PDCA cycle with bounded look-ahead,
+  honest reporting, and passing the seed and its limits on when delegating.
+- Three modes: adopt, embed, hand on. Content only: no script, hook or command. The seed never
+  grants authority; host, organization, project and user rules win over it.
+- `SKILL.md` states that tests showed no behavior gain over the previous version of the seed.
+
+### Added — `saas-brand-naming-strategist` (Mara Marca) agent + skill `0.1.0`
+
+- New professional commercial-naming agent for SaaS (multi-tenant) products:
+  `agents/saas-brand-naming-strategist.md` + `skills/saas-brand-naming-strategist/`
+  (SKILL.md + `references/screening-gates.md`). Soul-name Mara Marca, descriptor
+  *estrategista de nome comercial SaaS multi-tenant* — named by Anima
+  (confidence 0.82; runner-up Namesmith rejected on external collision), forged
+  by Forge after recon showed no equivalent: Anima's `kb/brand-product.md` is a
+  generic pre-screen and `naming-organizer` is internal taxonomy.
+- Workflow: strategy-first (must-NOT-imply kills), generation composed with
+  Anima, then 8 evidence-graded gates (VERIFIED/INDICATED/UNVERIFIED) — INPI/Nice
+  classes, phonetic/SEO collision, domains (RDAP only), app stores/handles,
+  oral-spelling test, comprehension test, linguistic screen, multi-tenant
+  architecture fit. Recommends ONE name + runner-up, flags
+  `[HUMAN_DOMAIN: ratify]`; never registers, buys, files or contacts. Pre-screen,
+  not legal clearance.
+- `skills/anima/kb/brand-product.md`: pointer to Mara Marca for deep commercial
+  screening (Anima baptizes; Mara decides if it can be sold).
+
+### Added — `owner-style-drafter` `0.2.0`: `learn` drops agent-written sent mail
+
+- New `skills/owner-style-drafter/scripts/authorship.py` (stdlib): classifies one fetched
+  message (quotes stripped, before redaction) by built-in agent markers (agent signatures,
+  alert prefixes, status glyph + caps, the built-in AI disclosures, agent names/URIs, code
+  fences) plus the owner's `style.agent_markers` (adds only). Exit 2 drop, 0 keep, 1 bad
+  input; stdout is a verdict only. `learn` step 4 runs it before `redact.py`. Found on the
+  first real run, where most sent Gmail was agent-written.
+
+### Added — `owner-style-drafter` skill and `/owner-style-drafter` command
+
+- New skill `skills/owner-style-drafter/` (`0.1.0`) and command `commands/owner-style-drafter.md`:
+  learns the owner's writing style per relationship (global → category → contact, contact
+  profile only with ≥3 messages or ≥500 words) from the owner's own sent messages, and drafts
+  replies in that voice for e-mail, WhatsApp, Discord, Slack and Telegram. Modes `setup`,
+  `learn`, `draft`, `feedback` (edits ledger), `policy`, `status`, `kill`.
+- `scripts/disclosure_policy.py` (stdlib): deterministic send-mode and AI-disclosure verdict per
+  category × channel × jurisdiction × topics, with opt-out and kill switch; draft-only when no
+  owner config exists; unknown jurisdiction uses the strictest of BR and EU. Exit 0 allowed,
+  2 downgraded/blocked, 1 bad input. `scripts/redact.py` strips quotes/forwards and redacts
+  e-mail, URL, CPF, CNPJ and phone before style learning.
+- Owner config and state live outside the repo (`$OWNER_STYLE_DRAFTER_HOME` or
+  `$XDG_CONFIG_HOME/owner-style-drafter`, `$XDG_STATE_HOME/owner-style-drafter`); the skill ships
+  only templates with placeholders. 95 tests, run in CI by
+  `.github/workflows/owner-style-drafter-tests.yml`. Not legal advice.
+
+## [1.24.0] - 2026-12-17
+
+### Added — `worktree-gate` per-repository RF03 opt-out (`maos.allowDirectMain`)
+
+- `plugin-scripts/governance/worktree-gate.sh` (`1.1.0` → `1.2.0`): a repository can allow
+  direct commits on its protected branch by setting `maos.allowDirectMain=true` in its
+  **local** git config. Read with `git config --local --bool --get` from the command's
+  repository top-level; global/system config is ignored; absent, `false`, non-boolean or
+  any read error fails closed (RF03 blocks as before). The exception covers only a single
+  plain `git commit` in the current repository (no `;`, `&`, `|`, backticks, `$(`, `<(`,
+  `>(` or newlines). Allowed commits are audited as `direct_main_allowed`. RF01 (branch creation)
+  and RF02 (checkout) in the main repo are unchanged.
+
+### Fixed — governance audit log wrote invalid JSON
+
+- `plugin-scripts/governance/lib/common.sh` `log_audit`: the default `"${2:-{}}"` parsed as
+  `${2:-{}` plus a literal `}`, so every record with a payload ended in a stray `}`.
+- `tests/governance/test-worktree-gate.sh`: 14 new cases (absent / false / non-boolean /
+  global-only → blocked; local true → allowed, audit record parsed with `jq`; local true
+  still blocks six compound commands, RF01 and RF02).
+- `docs/git-worktree-protocol.md`: one paragraph documenting the opt-out.
+
+### Fixed — fleet `pair-sync`: AVC flood shrank the journal to ~8.5 h
+
+- `pair-sync.service` now sets `SELinuxContext=system_u:system_r:unconfined_service_t:s0`, the same domain `res-guard` already runs in. With the default context the script (`lib_t`) ran as `initrc_t` and rsync moved into `rsync_t`, which policy does not allow on home or `/tmp` dirs. On emilson-01 (permissive) that produced about 111k AVC "denied" lines per hour. They filled the journal, and `res-guard`'s `--vacuum-size=300M` (journal > 500 MB) then kept only ~8.5 h, enough for a guardian alert to rotate out before the off-host relay read it overnight. Measured on 2026-12-14: same transient unit, same rsync, default context → 18,346 `rsync_t` AVCs and 9,579 listed entries; with this context → 0 AVCs and the same 9,579 entries. Nothing was enforced before (permissive), so copy behaviour does not change.
+
+### Added — `proactive-hour`: pulse activation checklist (v2)
+
+- `references/operations.md`, new section "Pulse activation checklist (v2)": ten items checked with evidence before a pulse routine is created (manifest and adapter with recorded shas, the pulse's own state outside the worlds, pins equal to the installed pin, usage bands, dedup and spacing, effective P0 cap, authorization, fleet-standard kill-switch that also stops a round when created mid-run, written reversal, contract changes reviewed by the auditor). It points to the rules already in the file and links the contract review checklist. Docs only.
+
+### Added — `proactive-hour`: contract review checklist (E2 invariant walk, E2b before-and-after count)
+
+- New `skills/proactive-hour/references/contract-review-checklist.md`: E2 applies only when a PR creates or changes an id, a formula, a dedup key or a persisted hash; the PR then brings a table of stable or changes for new ACT, upgrade, second installation, another host or harness, and restart or reinstall, plus the exact definition (inputs, separator, normalization, example). E2b applies to a new detector or heuristic and to a change to the criterion or item set of an existing one; the PR shows aggregate counts before and after, the sample stays local (no client data, no third-party prototype, no external provider), a synthetic sample is declared when the real one is not safe, and a trivial PR declares "no effect on detection".
+- `pulse-contract.md` links the checklist. Docs only: `proactive_hour.py` unchanged.
+
+### Fixed — work-compass `>Nd-no-update` noise
+
+- Codex threads that another agent dispatched (originator not a Codex client, or
+  `thread_source=subagent`, read from `~/.codex/state_5.sqlite` or the rollout's
+  `session_meta`) are tagged `refs.automated` and no longer flagged `>Nd-no-update` or pending.
+- Duplicated ids in `~/.codex/session_index.jsonl` collapse to the newest `updated_at` row.
+- `collect_bg_jobs` falls back to `state.json.state` when `status` is absent; a job that
+  finished ok is no longer flagged by age (H4/H10).
+- Live data: 910 → 166 `--detect-only` candidates. Operator threads and threads without
+  metadata keep the age heuristic.
+
+### Fixed — Phase-2 B4 independent-review findings (`bin/work-state`, work-compass)
+
+- `work-state append` now validates the transition under the lock: `claimed` / `dead-lettered`
+  are reserved to `claim`; unknown events are refused; `--status` may only repeat the status the
+  event derives (no fabricated `running`, no reopening a terminal item); while an item is `running`
+  only its owner of record (`--owner` + `--incarnation`) may heartbeat/complete/release it, and a
+  stale or foreign writer is refused (exit 5) — once the lease has EXPIRED anyone may reap it with
+  `released`/`failed`/`enqueued`, but ownership never moves without a `claim`. No claim cycle is
+  imposed: `done` without a prior claim and `failed`/`released`/`heartbeat` on non-terminal items stay valid,
+  and any append event may still create an unknown item directly (no mandatory `enqueued` step).
+- `work-state claim` checks a LIVE lease before the launch budget (a racing claimant gets exit 5 and
+  nothing is written; it no longer dead-letters a leased item). Absurd `--lease-sec` is exit 2, not a traceback.
+- `work-state` reads fail closed on structurally invalid lines (not only unparseable JSON — e.g. a lone
+  `{"seq":1}`) before any append; writes complete short `os.write`s and, on a partial failure, never
+  truncate: the evidence stays, the error says so, and the next command refuses the torn line.
+  A non-empty log that does not end in LF is refused byte-untouched even when its last JSON object is
+  complete (a write that died exactly before the LF would otherwise let the next append glue two objects
+  on one line); lines are split on LF only, so U+2028/U+0085 inside a note cannot lock the log.
+- `work-state` validates the outgoing event against the same schema the reader enforces BEFORE opening
+  the log: `append --item "" --event enqueued` is now exit 2 and writes nothing (it used to record a
+  line the next read would refuse).
+- `work-compass --format=html`: row `id` attributes are opaque ordinals (`i-<n>-<domain>`) — the old
+  normalise-then-sanitize order let `/Users/<name>` survive into attributes.
+- `collect_harnesses` degrades per directory and per entry (denied dir, dangling symlink, entry removed
+  between `scandir` and `stat`) with a diagnostic instead of escaping to the self-heal relay, and the other
+  harnesses are still collected.
+- `work-state` idempotency keys are scoped to the request: replaying a key with the same (item, event,
+  owner, incarnation) stays a reported no-op, but reusing it for a different item/event/owner is a
+  conflict (exit 2) that writes nothing — a key can no longer silently drop another event, and a claim
+  by owner B with A's key never returns 0. A `claim` replay returns 0 only while that same owner and
+  incarnation still hold a live lease; once the lease expired or moved, the replay is exit 5 and writes nothing.
+- `collect_harnesses`: a `WORK_COMPASS_HARNESS_DIRS` entry without `=` or with an empty path is reported
+  as `invalid entry` instead of inventorying the current directory.
+- `collect_linear`: a response whose `nodes` is not a list degrades to a `linear: ...` diagnostic;
+  non-dict nodes are skipped and the well-formed ones are kept. `LINEAR_API_KEY` is only ever sent to the
+  fixed `https://api.linear.app/graphql` endpoint (no URL override).
+- `--pendency-scope`: `ci:*` runs count as `repo`, `harness:*` inventory as `session`; `linear:*` stays
+  external like `jira:*` (only `all`).
+- `$HOME` redaction (`work-state manifest`, `work-compass` display) only replaces `$HOME` as a whole path
+  component: with `HOME=/Users/al`, `/Users/alice/x` is no longer rewritten to `~ice/x`.
+- PR #657 bot review: both sanitizers mask Linear tokens (`lin_api_*`, `lin_oauth_*`). `work-state claim`
+  refuses `--lease-sec` <= 0 (exit 2, no attempt spent), and a replayed claim key returns 0 only if it is
+  the key of the claim that granted the current live lease. The first append also fsyncs the state
+  directory, and a failed `flock` closes its handle. `ci` picks the newest run by `createdAt` per workflow
+  id (two workflows with one name stay two rows), runs `gh` inside `--repo-dir` when `--repo` is not given,
+  degrades on a non-list or non-dict payload, and a green latest run is no longer listed as pending.
+  `linear` reports a GraphQL `errors` response as `linear: <sanitized message>` instead of `KeyError`.
+- PR #657 second round: Linear items carry `refs.key` (the issue identifier), so an open Linear issue with
+  no session gets `ticket-no-session` like a Jira ticket; an old green latest CI run is no longer marked
+  stale by age (and so never counts as pending), while an old red run still is.
+- PR #657 third round: `ticket-no-session` is raised only when the session inventory was collected; with
+  `--no-sessions` or a failed inventory no ticket (Jira, Linear, GitHub) gets it, because a missing session
+  is then not evidence. `--scope down` links an item only when a ref names the anchor exactly (full id or
+  key, never a substring or an empty value), so `linear:ABC-123` is no longer a child of `linear:ABC-1234`.
+- PR #657 fourth round: a branch-anchored `--scope down` view links only items whose `branch` is exactly the
+  anchor branch; a session that cites a ticket matching the branch name but works on another branch stays
+  out (it still appears under the ticket anchor).
+- PR #657 fifth round: `work-state claim` never replays a claim key as success on a terminal item (done,
+  dead-letter, or a terminal marker written by a heartbeat while the lease is still live); it exits 3 like a
+  new claim on that item and writes nothing.
+- Tests: `bin/tests/test_work_state.py` 174 checks, `bin/tests/test_work_compass.py` 181 assertions.
+
+### Added — work-compass collectors: `ci`, `linear`, `harnesses`
+
+- `ci` (`gh run list`, latest run per workflow; read-only), `linear` (opt-in: requires the
+  `LINEAR_API_KEY` env var — without it the collector reports `unavailable`; the key is never
+  logged or echoed), `harnesses` (inventory of NAMES + mtime only, never file contents; directories
+  come from `WORK_COMPASS_HARNESS_DIRS="name=path<pathsep>name=path"`, no guessed defaults;
+  secret-looking names and `~/openclaw` are skipped). Each auto-generates `--no-ci` / `--no-linear` /
+  `--no-harnesses`. 21 new assertions in `bin/tests/test_work_compass.py` (181 total with the fixes above).
+
+### Added — `bin/work-state` (durable work-item state)
+
+- Append-only local JSONL (`$WORK_STATE_DIR`, default `${XDG_STATE_HOME:-~/.local/state}/work-compass`,
+  never in git) with lease, `idempotency_key`, ownership (`owner`/`incarnation`/`last_activity_at`/
+  `children`/`terminal_marker`). `claim` is the only way to start an attempt: `attempts` is derived from
+  events, capped at 2 launches, then dead-letter. Writes are serialized with `flock` (no stale locks).
+  `manifest` prints a sanitized summary safe to commit. No launcher/scheduler/installer here.
+  Tests: `bin/tests/test_work_state.py` (fail-visible under pytest; mutation-checked).
+
+### Added — work-compass `--format=html`
+
+- `bin/work-compass-aggregate.py --format=html`: static, self-contained HTML view of the unified
+  work landscape (stdlib only; no JS, no network, inline CSS; every value HTML-escaped; absolute
+  user paths collapsed and secret-shaped tokens masked before rendering). `--json`, `ascii` and
+  `mermaid` paths unchanged. 18 new assertions in `bin/tests/test_work_compass.py` (121 total).
+
+### Fixed — `ground-truth-check`: PR #658 bot review findings
+
+- `bin/resource-gate.py`: a non-string status (list, object, number, null) in `system`, `burn_down` or a component gives `unavailable` (rc 4) instead of a `TypeError` (rc 1); the stale reason rounds the age up and the limit down, so the printed `age > max` is always true. Tests added; the non-finite `--max-age-sec` test now uses a fresh contract so only the flag can cause rc 2.
+- `SKILL.md` and `/ground-truth-check`: run the gate from the installed skill directory (`$SKILL_DIR/bin/resource-gate.py`, e.g. `$CLAUDE_PLUGIN_ROOT/skills/ground-truth-check`), not from the consumer repo's cwd.
+- `references/probe-catalog.md`: re-running tests to check a claim waits for gate posture `full` or `light` (otherwise `UNVERIFIABLE`); an external write that errored or timed out stays `UNVERIFIABLE` until a receipt or a read of the target reconciles it; "nothing was posted" is searched by author and time window, with the session marker only as reinforcement.
+- `references/checkout-custody.md`: copy with `cp -P -p` so symlinks stay links (macOS and Linux), and verify a link with `readlink` instead of `cmp`.
+
+### Fixed — `ground-truth-check`: independent review findings
+
+- `bin/resource-gate.py`: a non-finite `meta.interval_sec` (Infinity, NaN) gives `unavailable` (rc 4) instead of letting a stale contract pass as `full` or crashing with rc 1; a non-finite `--max-age-sec` is a usage error (rc 2); a missing, empty or non-object `system.branches` gives `unavailable`, never `full`. Regression tests added.
+- `references/checkout-custody.md`: skip the reverse-apply-check on an empty patch (`test -s`; `git apply` rejects empty input with rc 128); copy and `cmp` attributed ignored (`!!`) paths too, and leave unattributed ignored paths to the owner's decision; create the parent directory before each `cp`; the ref-survival proof excludes the branch being left (any ref counts with a detached HEAD) instead of a `grep -v '^HEAD$'` that filtered nothing.
+
+### Added — `skills/ground-truth-check` 0.1.0: claim-vs-observation reconciliation
+
+- New skill `skills/ground-truth-check/` and command `/ground-truth-check`: one ledger (`claim_id | domínio | origem | sujeito | afirmado | observado | evidência | UTC | classe | veredicto | próximo passo`) with verdicts `MATCH` / `DRIFT` / `UNVERIFIABLE` (`UNVERIFIABLE` never becomes `MATCH`) across five domains: drift after a gap or compaction, resource posture, checkout custody, close-out claim hygiene and executor capability. Read-only; it recommends permitted / read-only / blocked per dependent action and never remediates implicitly.
+- `bin/resource-gate.py` (stdlib-only, read-only): maps a per-component health contract to a posture `full` / `light` / `read-only` / `unavailable`; any `crit` (system, burn-down forecast or a component) ⇒ `read-only`; missing, malformed, stale or future-dated contract ⇒ `unavailable`, never `full`. Injectable clock (`--now`), freshness default 2 × `interval_sec`. Exit 0 / 3 / 4, 2 for usage errors. Tests in `tests/test_resource_gate.py` (unittest).
+- References: `references/checkout-custody.md` (preserve before remediating: staged/unstaged patches, attributed untracked copies, SHA-256, `cmp`, reverse-apply-check, `--ignored`, ref survival before a switch) and `references/probe-catalog.md` (safe probe per claim type).
+- One-line pointers in `skills/session-reentry`, `skills/agentic-delegation` and `protocols/exit-hygiene.md`; their behaviour is unchanged.
+
+### Fixed — `proactive-hour`: exact instance-id string and 3 prompt-template lines
+
+- `skills/proactive-hour/references/pulse-contract.md`: the `{{instance_id}}` input is the exact string `f"{harness}+{host}+{slug}"` (literal `+`, short hostname in lower case), with a worked example, so two implementations give one id for one installation.
+- The prompt template gains 3 lines: never claim an action not taken (without a tracker, write "not sent: no tracker"); end without `[OPTIONS:]` and without a question, because nobody reads the session live; never approve or merge a pull request the pulse opened, with any account.
+- `test_pulse_contract.py` p05 checks the string, recomputes the example hash and checks the 3 lines.
+
+### Fixed — `proactive-hour`: `{{pulse}}` in the instance id is the installation slug
+
+- `skills/proactive-hour/references/pulse-contract.md`: `{{pulse}}` in the `{{instance_id}}` formula is the slug of the installation (the `slug` of its overlay), not the name of the skill. Two installations of the same skill on one host now get different ids, whatever each fleet calls them. `test_pulse_contract.py` p05 fails without the sentence.
+
+### Fixed — `proactive-hour`: stable instance id in the pulse contract
+
+- `skills/proactive-hour/references/pulse-contract.md`: `{{instance_id}}` is `sha256[:12]` of harness + host + `{{pulse}}`, one id per installation. The previous formula added the session and the script SHA, so the 2 h guard would stop a pulse on its own earlier ACT or after an upgrade. `test_pulse_contract.py` p05 fails on the old formula.
+
+### Changed — `proactive-hour` 0.2.4: roles instead of names in the references and ADR-021
+
+- `skills/proactive-hour/references/operations.md`, `references/heartbeat-prompt.md` and `docs/adrs/ADR-021-proactive-hour.md` name roles (the human owner, the cost reviewer, the orchestrator) instead of people, and drop message ids. The ADR decision is unchanged.
+- `skills/proactive-hour/SKILL.md` joins wrapped lines to stay under the 150-line limit of `test_62`; no rule removed. `test_proactive_hour.py` checks the roles.
+
+### Changed — `proactive-hour`: council proposals of 2026-12-07 (ADR-021)
+
+- `inventory --run-log PATH --idle-days N`: the 14-day stop is now mechanical (exit 5, `PAUSE`) and counts only `proactive-hour/decision@1` lines about an item; a first run is never idle. The state file gains `last_run_at` and `since`.
+- New read-only subcommand `health` (OK / IDLE / STALE, exit 6; STOPPED and PAUSED) for a dead-man check from another cycle; it opens no item.
+- `rank` rows carry `pinned` (bleeding, security or production type, or a human gate): never dropped at the register cap nor closed as lost value.
+- Heartbeat prompt: level-triggered acts with existence checks, events only wake stage 1, JSON decision lines with closed fields, an independent subagent reviews every diff (no self-review), and the engine never edits its own script, prompt, catalog, manifest, pins or kill-switch.
+- Not taken, with reasons in ADR-021: a lease in the register, dropping the risk-sized mind sets, self-evolution triggers with automatic rollback, an auditor pinned to the previous version.
+
+### Changed — `proactive-hour` 0.2.3: instance id field in the pulse prompt template
+
+- `skills/proactive-hour/references/pulse-contract.md`: the prompt template carries an instance id slot. The id goes in the target repository's own identification key; without one, in a `Pulse-Instance:` line. The id is opaque (see the fix above for its formula). `test_pulse_contract.py` (p05) covers it. `proactive_hour.py` and the contract mechanics are unchanged.
+- `skills/proactive-hour/SKILL.md` names roles (the human owner, the cost reviewer, the orchestrator) instead of people, and drops a message id; `test_proactive_hour.py` checks that id in the ADR only.
+
+### Added — `cure-research-pulse` mode of `virtuous-spiral` ("A Hora da Cura")
+
+- `skills/virtuous-spiral/references/cure-research-pulse.md`: signal-first pulse for in silico research on a human disease (public literature, open databases, falsifiable hypotheses, evidence review, in silico screening), under the shared pulse contract and the pulse adapter of `proactive-hour`. Floor: research and synthesis only, never medical advice; no identifiable health data or PII; cited sources with an explicit evidence grade; drafts only; no spend or external send without approval; no third-party contact, real experiment, efficacy claim, pathogen enhancement, synthesis protocol or design/optimization of toxicity, pathogens, gain of function, chemical or biological agents or synthesis routes; harm containment. The state file stays scheduler-only and is never in the world manifest; drafts live in a separate private file; the first 7 days run LIGHT with 0 subagents. Daily P0 cap 1. Docs only: `proactive_hour.py` unchanged. Merging switches nothing on.
+- Registered in the `virtuous-spiral` modes line, `AGENTS.md` and `skills/proactive-hour/SKILL.md`; `test_pulse_contract.py` covers the new mode (p09).
+
+### Added — `harness-session-search` 0.1.0: who still uses this worktree or branch?
+
+- `skills/harness-session-search/scripts/harness_session_search.py` searches the session stores of 13 harness surfaces (omp, Claude Code, Claude Desktop, Codex, prime-agent, VS Code chat, opencode, Kiro, kiro-cli, Grok, Copilot CLI; ChatGPT desktop and omp-web report a stat line only) for literal terms and prints one JSON line per matching session: id, title, cwd, branch, first/last timestamps, match count, redacted context (≤ 160 characters), liveness (`live` from the harness's own registry, `cwd-match`, `not-live`, `unknown`), lifecycle hint and resume command. Read-only (files `rb`, non-blocking, regular files only; SQLite `mode=ro`, or `immutable=1` when `mode=ro` would create WAL sidecars), per-harness wall-clock `--timeout` covering discovery, the threaded Codex scan and `zstd` decompression, one coverage stat line per harness on stderr. Exit 0 match · 1 none · 2 usage. **0 results = unknown, never "free"**: on no match a final `{"stat":"verdict","result":"unknown"}` stderr line is always written (even with `--no-stats`). `-i` also searches the lower/upper/casefold spellings (literal and JSON-escaped); kiro-cli keys (the working directory) are searched; the SQLite busy wait is bounded by the harness deadline.
+- Coverage is honest: an unlistable directory or an unreadable/non-regular metadata file counts in `skipped_unreadable`; an absent optional file counts nowhere.
+- Redaction runs on the raw JSON window and again after unescaping (JSON cookies, escaped quotes in passwords, token prefixes split across text blocks); `resume_cmd` is printed only for a bounded shell-safe id (tag `resume-suppressed:unsafe-id` otherwise).
+- omp subagent transcripts copied into resumed sessions collapse to one record (`copies:N` tag; Claude subagents of different parents stay separate); omp change and mutation logs are skipped. Codex sessions are also found by their `state_N.sqlite` title, cwd or branch; Claude and Codex `cwd` is the latest one recorded. Codex child threads and opencode child sessions are subagent records without `resume_cmd`; `CLAUDE_CONFIG_DIR` is honoured.
+- Matching also covers the JSON-escaped forms of a term (quotes, `\uXXXX`); escaped surrogate pairs decode to one character, so output never fails to encode. Grok liveness no longer guesses a pid from `active_sessions.json`.
+- Review round 3: registry/lease/lock PIDs count as live only when the process is that harness's binary (a reused PID is not live); sqlite stores that are FIFOs or devices are a coverage gap, never opened; large buffers are matched in 4 MiB chunks so `--timeout` interrupts them (a partial scan sets `timed_out`); `--since` judges multi-file sessions (Kiro, Grok, Copilot) by their newest file or recorded `last_ts`; VS Code workspace folders are searched; Claude subagent files use their own sidechain entries for `lifecycle`; Codex hits found only in the index carry no `resume_cmd` (tag `resume-suppressed:session-type-unknown`); the escaped-quote password form with spaces is redacted whole; `ps`/`lsof` output is decoded with replacement.
+- Tests: `skills/harness-session-search/tests/test_harness_session_search.py` (synthetic omp, Claude Code and Codex stores, redaction, liveness, exit codes, timeouts, FIFOs, unlistable directories, dedup, unsafe resume ids), run by `.github/workflows/harness-session-search-tests.yml`.
+
+### Changed — org-agnostic skills, docs and research; name-hygiene check (report-only)
+
+- Skills, commands, docs, research, tips and audit notes use neutral placeholders instead of maintainer-, employer- or client-specific identifiers. `.gitleaks.toml` rule ids become `app-*` (title "MAOS Secret Scanning Rules"); `tests/test-gitleaks-config.sh` follows. Downstream repositories that copy `.gitleaks.toml` must update allowlists or baselines that reference the previous rule ids.
+- `scripts/check-name-hygiene.py` (stdlib only): flags org/person identifiers from a hashed denylist (`.github/name-hygiene/denylist.txt`, no plain names in the repo), real-looking e-mail, CPF/CNPJ with valid check digits, local home paths and SSH host aliases. Every exception lives in `.github/name-hygiene/allow.json` with a reason. Unit test: `tests/test-name-hygiene.sh`.
+- No CI job: run `python3 scripts/check-name-hygiene.py --report-only` locally. An optional helper, `scripts/name-hygiene-pre-commit.sh`, checks the staged files (advisory; `NAME_HYGIENE_BLOCK=1` makes it block). It is not installed anywhere: a contributor opts in on their own clone. Making the check a CI gate is tracked in #641.
+- `--index` scans the staged blobs of `--paths` (read as literal pathspecs); the pre-commit helper uses it, so a partial `git add -p` or an unstaged edit cannot change the verdict.
+- "Neutral" is partial: on this branch the check still reports about 170 findings (hashed identifiers, e-mails and home paths, mostly test fixtures and signed fixtures), listed for follow-up.
+- Allow rules are scoped: the CHANGELOG-history, PR #515 and signed-fixture exemptions cover name detectors only, so e-mail, CPF, CNPJ, home-path and SSH-alias detectors still scan those paths. The blanket exemption for the privacy-pending paths was removed, and the third-party role address is matched on the address itself. Temporary rules expire on 2026-12-31 with a tracking reference.
+- The file name of a binary file is scanned too.
+- The report no longer prints a flagged name inside a file path: a path component that carries one is shown as `[masked:<hash>]` (text and JSON).
+- Identifiers detected on the whole path (home path, SSH alias, a CNPJ whose slash spans two components) are masked in the printed path too.
+- Temporary allow rules now cite real issues: #638 (regenerate the signed almanac fixture), #639 (review or remove rules before 2026-12-31), #640 (maintainer-identity leftovers); #641 tracks the CI gate and #642 the role-based wording of the placeholder organization name.
+- Review fixes in docs: redacted tracker references no longer pair a stale label with a dead link, the secret-prefix pre-flight no longer searches by a company name, and the loop-closure script runs validation, staging, commit and push inside the feature worktree (only cleanup returns to the root).
+- Anima naming examples and the wacli dogfood note get neutral file names.
+
+### Added — `panoptes` 5.2.0 contract (reviewed candidate, outside every loaded path)
+
+- `docs/candidates/panoptes-5.2.0/CANDIDATE.md`: multi-harness coordination contract (status beacon, anti-entropy
+  gate, Executor ≠ Reviewer pinned by SHA-256, single-entry bus, Rule 28). Approving or merging a
+  PR by another person is a STOP unless the operator gave express, recorded authorization for that
+  repository. The 15-thread ceiling is concurrency, not budget: each round declares its cost and
+  follows the operator's monetary cap. Activating any n8n flow is a new routine and needs an
+  explicit operator order. Installation needs a PASS by a distinct model on the final bytes.
+- The candidate is **not** under `skills/`, so `pi install ...@main` (the `pi` manifest loads `./skills`), the plugin and skills.sh do not distribute or trigger it; merging this PR installs nothing. `docs/candidates/README.md` states the promotion rule (PASS on the final bytes by a distinct model, technical review and installation with green checks, cost cap zero until the FinOps agent sets one). `tests/test-candidates-not-loaded.sh` guards the separation.
+
+### Fixed — `proactive-hour` 0.2.2: pulse wrapper keeps `record.json` for the stage 2 session
+
+- `references/operations.md`, pulse adapter: the capped-P0 summary is still delivered before any exit. `record.json` is now removed only on NOOP (after the decision) and, on ACT, only after the stage 2 session, so the session reads `mode` and `max_subagents` from `record.json` in `$WORK_DIR`. The `EXIT` trap still cleans `$W` at the end.
+- Wrapper tests no longer depend on the caller's environment (`PULSE_PROMPT` is set by the test). New wrapper scenario w03 (ACT keeps the record for stage 2). `proactive_hour.py` unchanged.
+
+### Fixed — `proactive-hour` 0.2.2: capped-P0 summary delivered by the pulse wrapper
+
+- `references/operations.md`, pulse adapter: after every clock record and before any exit or the `EXIT` trap, the wrapper reads `p0_capped_pending` from `record.json`; if `count` > 0 it appends one JSON line to the operator's `PULSE_OUTBOX` (or prints it to stdout), even when the clock record is `NOOP`. Only then it removes `record.json` and decides ACT/NOOP. Documentation only: `proactive_hour.py` is unchanged.
+- `references/operations.md`: at activation, the operator logs the effective daily P0 cap (flag, else env, else default 1) and checks it against the private overlay.
+- `references/pulse-contract.md`: the script does not sum across pulses; the fleet P0 cap is enforced by the sum of the per-pulse caps in the private overlay and by cost control.
+- 2 new wrapper scenarios (w01, w02).
+
+### Added — `proactive-hour` 0.2.2: daily cap of P0 ACTs per pulse
+
+- `cadence` caps P0 ACTs per pulse in a rolling 24 h window: `--max-p0-per-day` (env `PROACTIVE_HOUR_MAX_P0_PER_DAY`), default 1 (most conservative); 0 disables P0 ACTs. A negative value is a usage error.
+- A P0 over the cap → `NOOP p0-daily-cap`: no session, no ACT recorded, id not added to the seen history. The check runs under the same state lock, after the event-id dedup, and also applies in the ≥ 95 % / unknown band.
+- The same P0 id counts once in the 24 h window: a repeat is `NOOP duplicate-event` even if it left the 50-id seen history.
+- Blocked P0s increment a pending counter in the state (`cadence.p0_capped`); the next clock record exposes `p0_capped_pending` (`count`, `ids`) for one summary to the orchestrator and resets it.
+- No automatic cap adjustment. `pulse-contract.md`: the sum of the per-pulse daily P0 caps must not exceed the fleet cap defined by cost control.
+- `SKILL.md` 0.2.1 history row: "(P0 bypasses the gap, but keeps id dedup and usage bands)".
+- 7 new cadence scenarios (124 in the suite). The script SHA changes; the pin moves only after review.
+
+### Fixed — `proactive-hour` 0.2.1: pulse cadence hardening
+
+- `cadence` record (with `--inventory`) now applies the same weekly-usage bands as the gate, fail-closed (unknown usage = P0 only); a blocked record writes nothing, so the novelty stays pending.
+- Event dedup: `--event-id` (opaque, stored through `safe_id`, last 50) makes a repeated event `NOOP duplicate-event`; an `event` trigger within `--min-act-gap-min` (default 60) of the last ACT is `NOOP min-act-gap`; P0 ignores the minimum gap between ACTs (it is urgent by definition), but stays subject to the event-id dedup and to the usage bands.
+- `last_full_at` that is naive or unreadable is invalid and fails closed to LIGHT (missing still allows the first FULL).
+- The clock gate slack is explicit: 5 min (`CADENCE_GATE_SLACK_SECONDS = 300`), so a fixed hourly schedule that wakes a little early is not skipped; the 24 h FULL cap has no slack.
+- An event held by the minimum gap is deferred, not dropped: the next clock or event record after the gap turns it into ACT.
+- Overlapping ticks serialize their state read-modify-write with an exclusive lock on `<state>.lock`. The kill-switch is checked again after the lock. A deferred event is picked up only after the minimum ACT gap, even when the gate slack lets a clock tick in early.
+- The deferred ids are merged into the seen history before the current event id is appended, so the current id is never evicted by the 50-id limit (review thread 13).
+- The pulse adapter wrapper passes every path as one argument (shell function, quoted).
+- `references/operations.md`: a pulse adapter wrapper in the order kill-switch → pins → cadence gate → inventory → cadence record, deciding by `cadence.decision` of the record step.
+- `tests/test_pulse_contract.py`: the private-term list (and its unsalted hash prefixes) is removed from the repository; the scan reads an operator file outside the repository via `PULSE_PRIVATE_TERMS_FILE` and skips with a notice when unset; the scan's self-test uses synthetic terms. `skills/README.md` count aligned to the 118 top-level skills tracked by git.
+- 10 new cadence scenarios (98 in the suite). The script SHA changes; the pin moves only after review.
+
+### Changed — repository moved to the `eko-im` organization
+
+- The repository moved from `ekson73/multi-agent-os` to `eko-im/multi-agent-os` on 2026-12-06 (old URLs redirect). Operational locators now name `eko-im`: install commands, `plugin.json`/`package.json` repository URLs, the `packaging/opencode-maos` files, README/SECURITY, skill docs (including `skills/ttl-policy/SKILL.md`), PROV headers, the `res-guard.service` Documentation link and the `protocols/*.md` CANONICAL headers. Historical records, PR links and the `maos-mcp-hub` stored identity (`_OWN_REPO`) are unchanged; the hub identity needs its own migration. Refs eko-im/eko-backlog#368.
+
+### Added — pulse family: `project-push-pulse`, `prosperity-pulse` 0.1.0 and the `self-evolution-pulse` mode
+
+- Event-first pulses, one owner per front: `skills/project-push-pulse/` ("A Hora da Entrega", one parameterized skill instantiated per project; woken by GitHub push, PR, issue and CI events), `skills/prosperity-pulse/` ("A Hora da Prosperidade"; woken by opportunity, metric or feedback signals; its DoD is a ready package — value thesis, prototype, unpublished landing page, proposed price — handed to the human owner, and it stops at the last reversible step: no charging, contracting, announcing or publishing on their behalf) and `skills/virtuous-spiral/references/self-evolution-pulse.md` ("A Hora da Autoevolução", a mode of `virtuous-spiral` §9 woken by "delivery completed"; `virtuous-spiral` 0.5.0, floor hash unchanged). No soul-names. The `-pulse` suffix names the family and is not derived from the `pulse` skill; each pulse composes it.
+- `skills/proactive-hour/references/pulse-contract.md`: the shared closed fields (owner, reviewers, trigger, safety-net clock, one state file, DoR, DoD, deliverable, motivation, intention, cost budget ≤ 2 % weekly per pulse, ≤ 10 % for all routines), stage 1 without a model call, weekly-usage bands (≥ 60 % daytime every 2 h, ≥ 80 % events and P0 only, ≥ 95 % P0 only; unknown usage fails closed), access failure escalates instead of degrading, GUT × Eisenhower priority, minds, the L1–L6 agency stack, the floor and a slot prompt template.
+- `proactive-hour` 0.2.0: new `cadence` subcommand in `bin/proactive_hour.py` (gate without `--inventory`, recorder with it): no-op backoff 60 → 120 → 240 min after 3 no-ops in a row, back to 60 on the first novelty (an event or P0 trigger is novel by itself; a clock tick is novel when the inventory hash differs from the last one cadence recorded), FULL at most once per 24 h (hard cap) and only with novelty, at most 1 subagent; `--local-hour` is required; `inventory` now keeps the `cadence` key so each pulse has one state file. No new orchestrator. The script SHA changes, so its pin moves only after review. 15 new `cadence` scenarios and 8 contract tests (`test_pulse_contract.py`, including a no-private-names scan that keeps private terms only as hashes); 88 scenarios in the suite.
+- Merging switches nothing on: no routine is created; activation stays with the orchestrator after red-team clearance and the cost opinion.
+
+### Added — `prosperity-hour` 0.1.0: Motor da Prosperidade, the venture engine of `prosperity-pulse`
+
+- New skill `skills/prosperity-hour/` (class 2, ADR-022): the domain preset for an hourly owner of the eko venture portfolio. It composes pulse core v1.3.0 / `proactive-hour` (cycle, rank, minds), `founder-playbook` (stage gates), `anima` and `agentic-tool-forge`, and reimplements none of them. Merging it arms nothing: the routine text in `references/routine-prompt.md` stays off until Emilson's own yes, a cost opinion and a monthly cap.
+- `bin/prosperity_hour.py` (stdlib, `python3 -I`, usage errors exit 2 with JSON): `rank` (invalid and duplicate rows out without aborting, class-X ventures out, kill rules on evidence kinds `problem`/`used-product`/`paying-user`, GUT ≥ 8, integer EV-proxy score on 1-5 bands, one build slot held by the oldest build venture, 3 research slots, `picks` and `bleeding`), `gate` (A/B/C/X closed vocabulary, never-roots → X, unknown → C, repository writes A/B only when private, on a feature branch, with no CI change and no Git deploy; tickets and comments need only a private repository), `profile` (venture task → `proactive-hour minds` profile) and `floor` (operator's 16 traits always, 6 venture minds at high risk or on money and gate tasks, 3+1 focus kept, cap 33, optional catalog pin).
+- Gate packs G0 charter, G1 go public, G2 start charging, G3 raise the cap (`references/gates.md`), absorbed from a parallel agent-bridge draft so there is one owner and one copy.
+- Private by default: the real ledger and candidates live in the pulse's private state, never in this public repository; `references/ledger.example.json` is synthetic. 42 unittest scenarios. Red-team rounds 1 (BLOCKED) and 2 (CLEARED-WITH-FIXES) and an independent review applied.
+
+### Added — `proactive-hour` 0.1.0: A Hora da Pró-atividade, hourly proactive heartbeat preset
+
+- New skill `skills/proactive-hour/` (class 2, ADR-021): one compose-only preset for a 24x7 hourly cycle. It stops bleeding, inventories worlds (OK/DEGRADED/AUSENTE) with a state hash, and ends silently with no model call when nothing changed (free only when the scheduler runs `inventory` before it opens a session). FULL sweeps run every 3 h and are forced when the last one is older than 3 h; LIGHT hours handle only bleeding and deltas. It composes `on-call-shift`, `work-compass`, `pulse`, `work-drain`, `ooda-loop` and `virtuous-spiral`, and reimplements none of them. Merging it switches nothing on: activation needs the explicit order of the human owner and a cost opinion. Before class A or B, `rank` applies the operator floor (deny by default: allowlisted action × non-trunk target, a normalized verb+object net over every string, `decision-engine` routing); reviewer corpora are kept as test fixtures and the heartbeat prompt states the executor requirements.
+- `bin/proactive_hour.py` (stdlib, run as `python3 -I`) has four subcommands:
+  - `inventory`: read-only probes from an operator manifest, pinned by SHA-256 and limited to a read-only executable allowlist (`--worlds-sha256`, fail-closed); the compass script is pinned and run from a verified copy. It reads a kill-switch file first, between probes and before ACT (exit 3). It consumes `bin/work-compass-aggregate.py --json` as one world and never prints raw output, only hashes, counts and opaque, size-limited ids.
+  - `rank`: bleeding is a sort key and propagates to blockers. Score = GUT × quadrant × unblocks ÷ effort ÷ √blast, with at most 3 picks and at most 1 L. Autonomy A/B/C fails closed. Skip reasons use a closed vocabulary.
+  - `minds`: 3 dominant + 1 opposite inside an 11/15/23/33 set with the core six and all 7 groups; the catalog is pinned (`--catalog-sha256`). A mind is a posture, not an extra model call.
+  - `matrix`: drift-tested.
+- `references/minds.md` is the single 45-mind catalog. `references/heartbeat-prompt.md` is the only prompt (vendor-neutral slots; pin mismatch means report once and exit). `references/operations.md` holds the trust boundary, the two-stage adapter, the kill-switch and the cost estimate (8–24 ACT cycles/day per agent).
+- Credit: the ranking, autonomy, minds sizing and base tests are ported from `initiative-pulse` 0.2.0 (Claude Duet). 65 unittest scenarios.
+
+### Fixed — goal-recovery provenance gate refuses unread-only citations
+
+- `skills/goal-recovery/bin/validate_envelope.py`: a handoff or DoD envelope with `confidence>0`, `inconclusive.flag=false` and no `recovered_from` entry with `read: true` (only `read:false`, non-boolean `read`, `read` missing or non-object entries) is now a SpecError (exit 3), the same as an empty list. Setting `inconclusive.flag=true` still defers it. Schemas and SKILL.md list the new case. Tests in `skills/goal-recovery/tests/run-tests.sh`; mutation-checked manually (the new gates fail on main) (ekson73/eko-backlog#364).
+
+### Fixed — fail closed in hooks and test fixtures (#399, #495)
+
+- `session-fission/snapshot.sh`: a gitleaks scanner error is no longer reported as
+  `findings`, and a non-zero gitleaks exit no longer aborts before the manifest (#399).
+- `preflight` SessionStart heal never rebases; a diverged branch DEFERs. Rebase is
+  opt-in via `GSS_ALLOW_REBASE=1`. Fast-forward of a clean tree is unchanged.
+- `session-fission/snapshot.sh`: the gitleaks log check no longer pipes into
+  `grep -q` (SIGPIPE 141 under pipefail turned an ERR scan into `clean`); a manifest
+  whose scan did not complete (`scan-error`/`skipped`) is never reused, so a retry
+  re-scans instead of reporting `cached`. ANSI codes are stripped with a literal ESC byte (BSD sed does not expand `\x1b`).
+- `worktree-gate.sh`: an unexpected fault while gating a git command now blocks
+  (exit 2) instead of letting the command run, including a run-log allocation
+  failure before the self-heal trap, an exit 0 that reached no verdict (how macOS bash 3.2 reports a `set -u` abort) and a large git input (no SIGPIPE in the fault classifier). The AI-CLI self-heal relay is opt-in
+  (`MAOS_SELFHEAL=1`, off by default) and proposal-only: verified read-only
+  harnesses (kiro-cli, claude, codex), answer saved to an owner-only (0600) proposal file, no write or
+  shell tools.
+- `worktree-gate.sh` self-heal (opt-in): reads are limited to the repository of the script under repair (Claude: `Read(//<repo>/**),Grep,Glob` with that repo as cwd); a harness whose read tool can reach any path (kiro-cli `fs_read`, codex read-only sandbox) is no longer launched by the gate. `snapshot.sh`: reusing a snapshot returns its recorded scan state (`clean` or `findings`) with `"cached":true`, instead of a bare `"gitleaks":"cached"` that hid findings.
+- Test fixtures: new `tests/lib/fixture-guard.sh` stops allocation, mkdir and
+  directory-entry failures and inherited `GIT_DIR` before any git mutation; applied to
+  the locus, gitleaks-config, preflight-r0 and worktree-gate suites (#495).
+
+### Added — `cloud-iac-engineer` agent
+
+- New agent `agents/cloud-iac-engineer.md` (generic, `latent`): Terraform/OpenTofu networking and security groups, managed-database networking and TLS enforcement, IAM roles and workload identity, drift detection, import of hand-made resources ending in a no-op plan, and plan-review discipline. It declares the `SEAT-PROFILE.md` seat profile (L5; L4 for state restructuring and database cutovers) and a `latent` role contract; applies to shared or production environments, stateful destroy/replace and shared-state edits stay with the human owner.
+- `agents/README.md` and `agents/COWORK-AUTONOMY-POLICY.md` list the agent; the Role Coverage Map row "DevOps (AWS/IaC/Terraform)" points to it, with the external plugin agents kept as optional extras.
+- The `devsecops-engineer` first proposed in the same PR was dropped: the version in main (#504), with `security-incident-responder` and `secops-engineer`, already covers its scope.
+
+### Added — `protocols/agent-mailbox-protocol.md` (proposed)
+
+- New protocol note: the mechanics of a networked mailbox that carries ACP messages between harnesses in one trust boundary. Covers the envelope fields, addressed send/receive over MCP tools, poll vs push receive, lease claim/renew/steal with a TTL and a fencing generation, refusal of unknown recipients and personal data before write, the replay/expiry guard, and an idle self-shutdown rule. Linked from the README protocol table.
+
+### Added — ACP: claim before touching a pull request
+
+- `protocols/agent-comm-protocol.md` § Claim before touching a pull request: before pushing to, closing or commenting on a PR you did not open, read its comments and skip it when another agent claimed it less than 2 h ago; else post a claim (who, what, until when), act, then post the result to release it. Older claim wins; the other agent reports to its conductor. Pointer added to `AGENTS.md` § Commit & PR Guidelines.
+
+### Changed — gitleaks default rules are part of the gate
+
+- `.gitleaks.toml` sets `[extend] useDefault = true`. Built-in rules, including `github-pat` and `aws-access-token`, now run with the `app-*` rules. Downstream copies of this config fail closed on those patterns. Fixtures that the built-in rules flag are synthetic or assembled at runtime; paths are not allowlisted to hide them. The URI and password-assignment rules also have no entropy floor, and the uppercase-constant allowlist is case-sensitive, so a short or lowercase alphanumeric secret is no longer silent.
+- `.gitleaksignore` lists measured commit fingerprints (`commit:file:rule:line`) for historical fixture, example, hash, and other false positives (triage 2026-11-13 added 184, one per finding, never by path). Gitleaks 8.30.1 ignores a `fingerprints` key inside `[allowlist]` without warning, so the lines live in this file. Possible real findings in `step1010_logs.txt`, `step1012_fly_deploy_logs.txt`, and `docs/insights/secret-management-strategy.md` are not ignored.
+- 2026-11-28: the `aws-access-token` hits in `step1010_logs.txt` and `step1012_fly_deploy_logs.txt` are one AWS key ID, measured Inactive in IAM (rotated; the active key is another). Its 9 history fingerprints are now in `.gitleaksignore` with that justification; the value is absent from the current tree.
+- 2026-11-28: exact exemptions for code values that are not credentials: `os.getcwd` (a call, like `os.getenv`), the policy/flag enum pairs `leaked_secret` = `escalate`/`deny-rotation` and `raw_secret` = `raw-secret`, and the scanner default `${MAOS_SECRET_SCANNER:-gitleaks}`. Key and value are both pinned on the match; `tests/test-gitleaks-config.sh` adds negative canaries and an anti-bypass case (another value, a glued suffix, another key).
+
+### Fixed — `on-call-shift` 0.3.2: legacy deadline validated like `open_shift` (#622)
+
+- `migrate()` now validates a promoted legacy `until` with the same `_deadline` check `open_shift` uses (finite, non-negative epoch seconds, below the millisecond bound); a pre-1970 `until` (e.g. `1900-01-01`, deadline -2208988800) is no longer promoted and `legacy_budget_not_promoted` logs the `BAD_BUDGET: deadline` reason. A valid `until` is still promoted.
+- Scenario 126 extended (`tests/test_shift_engine.py`).
+
+### Fixed — `on-call-shift` 0.3.1: legacy deadline migrated; invalid `now` refused (#619)
+
+- `migrate()` (used by `load()` and `load_checked()`) promotes a v0.2.0 (`state@1`) money cap and deadline that were recorded only in the log: from the most recent `usd_ledger_armed` event, `until` (ISO-8601 with an offset) becomes `budget.deadline` in epoch seconds, UTC, and `cap_delta_usd` / `baseline_usd` / `freeze_at_delta_usd` become a USD `budget.money` delta. Each missing field is promoted on its own and an explicit `deadline` or `money` is never overwritten (the log entry lists `promoted` and `kept`); a malformed or naive `until`, or a missing or non-numeric field, promotes nothing and appends `legacy_budget_not_promoted` naming what was skipped; a non-numeric `at` leaves the meter `SPEND_NOT_MEASURED` (fail closed). The incident's own `night-20261125` state file (fixture `tests/fixtures/night-20261125-state-v1.json`) now reaches `close_at_cutoff` and ends `STOPPED` with `stop.kind=cutoff`, instead of `NOT_AT_CUTOFF`.
+- Every public API that takes `now` (engine, `continuity`, `watchdog`) raises `ShiftError("BAD_NOW")` for a boolean, a non-number (an ISO string too), `None`, an integer too large for a float, NaN or ±infinity, before any change; previously an ISO string raised a raw `TypeError` mid-transition.
+- Scenarios 126–127 (`tests/test_shift_engine.py`).
+
+### Fixed — `on-call-shift` 0.3.0: the shift now works (postmortem night-20261125)
+
+- Incident: a v0.2.0 night shift (explicit backlog, US$ 50 cap, 09:00 deadline, OMP host) opened, reported `DEGRADED`, deferred all work to "your next turn" and delivered 0 items in 11 h; its 1 h lease lapsed and the state stayed `ACTIVE`. Root causes, each confirmed against source: no work loop; OMP's real wakeup (a pending background job starts a follow-up turn) not modelled and the recovery text pointed to "the next human turn"; no engine path from a given backlog to in-flight work (`adopt` raised `BACKLOG_GIVEN`); `budget` counted adoptions only; the holder could not close at the cutoff; intake types friction; a per-turn `postflight` would have frozen admission for good.
+- `SKILL.md` gets a mandatory **Work loop** (dispatch in the intake turn; every wake = `apply_tick` → results → `select_next` → dispatch → `may_yield`; never end a turn while eligible work, budget and time remain; idle only with a wakeup armed) and a **Host adapters** table (OMP: background job = wakeup, async `sleep N` with N ≤ half a lease = heartbeat, `SUPPORTED` when bound to the supervisor's session; other hosts unverified → `DEGRADED`).
+- Engine: `start_item` (given list → in flight, same checks as `adopt`); money budget `{currency, amount, freeze_at, baseline}` measured as a delta (`record_spend`, `apply_tick(spend_total=)`) plus `deadline`, with automatic admission freeze (`SPEND_CAP_REACHED`, `DEADLINE_REACHED`, fail-closed `SPEND_NOT_MEASURED` / `SPEND_MEASUREMENT_STALE` / `SPEND_MEASUREMENT_INCONSISTENT`); `arm_heartbeat` and `may_yield` (the loop's only exit); holder `close_at_cutoff` (`STOPPED`, `stop.kind=cutoff`, allowed after the lease lapsed, never before the cutoff); a new tick and arming renew the lease; `open_shift` takes `scope` as a list, refuses an empty `backlog` and takes the budget as the principal's terms. Continuity: `reopen_admission` lifts the holder's own `POSTFLIGHT` freeze (never a cutoff); preflight, handoff and diagnosis show the cutoff and the heartbeat.
+- Compatibility: additive state fields (`budget.money`, `budget.deadline`, `heartbeat`, `stop`) under a new schema id `on-call-shift/state@2`; `load()` and `load_checked()` migrate a `state@1` (v0.2.0) file and refuse any other schema (the incident's own `state.json` validates after migration); `load_checked()` saves the migrated file at once (revision `migrated`), so the hash chain holds. Rollback: a v0.2.0 engine's `load()` refuses a `state@2` file (`SCHEMA_MISMATCH`), but its `load_checked()` checks no schema and resumes it: with a count cap it runs with the money cap and the deadline silently ignored (fail-open, measured); without one, `select_next` raises. So after a revert never resume a `state@2` file: the principal opens a new shift. Copy the `state@1` file before upgrading: `.prev` keeps the legacy bytes only until the next save. Intake change: a money cap now needs a `deadline`, and a count must be a whole number (`1.9` or `True` is `BAD_BUDGET`; v0.2.0 truncated a bare `1.9` to 1); a bad bare budget (text, negative) is `BAD_BUDGET` too, no longer `MISSING_FIELD`. Tests: 98 → 132 (`test_92`–`test_125`, plus the new mutators in `test_31`); each new test fails on the engine it guards against.
+- Review hardening (PR #618 bots): intake numbers and spend readings that are non-numeric, NaN, infinite or negative fail closed; relief and takeover drop the previous holder's heartbeat; team admission respects frozen admission and an unmeasured money cap; `postflight` keeps an earlier freeze reason; preflight routes an overdue wake past the cutoff to `close_at_cutoff`; `apply_tick(spend_total=None)` (the ledger could not be read) blocks new work like `record_spend(None)`, while a wake that does not measure omits `spend_total`.
+- Independent verdict (PR #618 @ced0d710, 8 findings): a spend reading that contradicts the meter (goes down, NaN, negative, not a number) makes it `SPEND_UNMEASURABLE` (`money.inconsistent_at`, sticky); the principal's `rebaseline_spend` trusts the meter again and keeps the spend counted (baseline = reading − spent), and a relieved or taken-over shift re-baselines on the new holder's own ledger; `capabilities` is an intake field and the OMP open call is written out (`NO_HOST_WAKEUP` on OMP → arm the heartbeat, never postflight); `arm_heartbeat` refuses `HEARTBEAT_AFTER_DEADLINE` and one armed past the deadline counts as unarmed; a later safety freeze replaces `POSTFLIGHT`, and relief reopens only `POSTFLIGHT`; `select_next` answers `reopen_admission` for the holder's own `POSTFLIGHT` freeze; overflowing numbers and a non-string currency fail closed and `apply_tick` validates the reading before any change; `deadline` is epoch seconds, UTC (≥ 1e11 refused, echoed as `deadline_utc`).
+- Independent verdict r2 (PR #618 @cb839548): a meter failure no longer stalls the shift. A failed read (`None`) is not a contradiction: `SPEND_NOT_READ` (`money.read_failed_at`) blocks new work until the next good reading and never sticks. While the meter is `SPEND_UNMEASURABLE` or `SPEND_NOT_READ`, `may_yield` keeps a tick-only heartbeat chain (no dispatch), so the lease never lapses, the holder still closes at the deadline and the principal's `rebaseline_spend` resumes the work (before, one unreadable read let the lease lapse about 90 min later). `load_checked` also saves a legacy `.prev` reached by its fallback (`previous_migrated`). The skill says the holder never supplies the principal's name (`rebaseline_spend`, `stop_shift`, `arm_successor` need the principal's explicit order), takes a final `record_spend` before `propose_handoff`, and that `start_item` trusts the list it is handed (caller-trusted, like `adopt`).
+- Independent verdict r3 (PR #618 @5bf239b6): unmetered wakes are bounded. A money cap needs a `deadline` (`MISSING_FIELD`, `budget.deadline`), and a flagged meter's tick-only chain lasts at most two leases from the first flag (`FLAGGED_METER_MAX_LEASES`, measured from `inconsistent_at` / the first `read_failed_at` of a run): then `may_yield` answers `METER_FLAGGED_TOO_LONG` (`report_degraded`, nothing re-armed), so the lease lapses and the next wake is the principal's; an overdue wake past the deadline still closes. Before, with no deadline the chain ran for as long as nobody stopped the shift (1800 wakes measured). Counts (`adoptions`, a bare budget) must be whole numbers: `1.9`, `2.5`, `True` or `"2.7"` is `BAD_BUDGET`, never truncated (graphify thread).
+
+## [1.23.1] - 2026-11-24
+
+### Fixed — `hitl-scorecard` no-code footer is harness-neutral
+
+- A digest without a root session id said `use o AskUserQuestion`, which is wrong on OMP (its native panel is the `ask` tool). It now reads `decida no painel nativo do harness`. Test: `test_no_root_session_means_no_numbered_digest` covers OMP and Claude Code.
+
+## [1.23.0] - 2026-11-24
+
+### Added — `/hitl-digest` scorecard view + selection panel (`synopsis-panel` v0.3.0)
+
+- `skills/synopsis-panel/bin/hitl-scorecard.py` (`render` · `ask` · `parse` · `aggregate` · `lint`) implements `hitl-digest` spec §8 (v2.7.0): BLUF cards with `harness · repo · sessão` origin, AskUserQuestion payload or OMP `ask` HTML form with nothing preselected (timeout, idle auto-resolve, cancel and free text stay pending), multi-session `NEEDS-OPERATOR` aggregation, and spec lint. Reuses the engine's option builder; `/hitl-digest` stays the entry point. Tests: `skills/synopsis-panel/tests/test_hitl_scorecard.py`.
+- Compact card (the one that goes in a reply): up to 5 lines in BLUF order (title · `A ✅ <action> — porque <rationale> (<conf> · <pointer>)` · other options · `⌛ cost · ↩️/🚪` · origin only when it differs from the footer). When the body would pass 15 lines, cards drop to 3 lines from the lowest priority up. Nothing is cut with `…`; the lint warns when `title`, `rationale`, `cost_of_delay` or `effect` exceed their line budget, so they are shortened at the source. New schema field `rationale`, required with a recommendation (lint error).
+- A decision needs 2–4 real options: `render`/`ask` refuse one with a single option and `aggregate` lists it under `rejected`. Before, the engine's `Manter pendente` filler turned a one-option card into a phantom letter B.
+- `aggregate` dedupes by (`origin.repo`, `id`) when the decision carries an `id`, and by (`origin.repo`, normalized ask) only on the legacy path (bare `NEEDS-OPERATOR` lines); the session stands in only when the repo is unknown. Two ids with the same ask in one repo stay two cards; the same ask in two repos is two cards.
+- Reversibility is per option: each option carries `reversible` (↩️/🚪 glyph beside it) and `effect`; `cost_of_delay` stays on the card, and a card-level `reversible` (legacy) is every option's default. Lint error when the recommended option is 🚪 and its confidence is not `alta`.
+- The scorecard contract ships with the plugin as SSOT: `skills/synopsis-panel/references/hitl-scorecard.md` (the personal `hitl-digest-spec` §8 keeps a summary). Its canonical example uses synthetic fixtures only (`org/exemplo`, `exemplo:` pointers).
+
+### Fixed — `synopsis-panel` digest code is UTC (spec §2)
+
+- `synopsis-fuse.py` `_digest_code` computed the code minute in host local time; spec §2 requires UTC since 2.5.4. It is now the only generator (UTC) and `hitl-scorecard.py` imports it; the local time appears only in the header's correlation parenthetical (`_digest_head`). Same instant ⇒ same code in both surfaces under any `TZ` (tests in both suites). `commands/hitl-digest.md` updated.
+
+**Activation after merge** (this entry stays under `[Unreleased]`): the live OMP and Claude Code load `maos@vek-claude-plugins`, whose cache is keyed by `.claude-plugin/plugin.json` `version` (1.22.1). Ship it with a separate `chore(release): maos 1.23.0` PR (only `plugin.json` version + a `## [1.23.0]` CHANGELOG section, per `scripts/check-release-coherence.py`), then `scripts/sync-version.sh` for the derived files, then on each machine `claude plugin marketplace update vek-claude-plugins && claude plugin update maos@vek-claude-plugins` and restart the session.
+
+### Fixed — on-call-shift recovery follow-ups
+
+- `recover_child` now refuses `STALE_CHECKPOINT_IN_FLIGHT` when an item that was in flight at a failed child save is no longer in flight in the new checkpoint and is not recorded as completed in its log. The failed in-flight sets of the same pending entry are unioned for every failed save that advanced the floor (tuple >= the current floor), and an earlier failure never loses items already in the floor, so a reload to an older revision followed by another failed save cannot erase the item. A checkpoint with non-string `in_flight` or logged ids is refused as `CHECKPOINT_UNREADABLE` instead of raising `TypeError`.
+- Tests: `test_85` (counter rolled back by reload), `test_86` (missing `save_seq`), `test_87` (two failures at one cursor), `test_88` (legitimate completion is not refused), `test_89` (second failed save after reload) and `test_90` (malformed ids); suite 91 → 97.
+- Documented in `skills/on-call-shift/references/continuity.md`: the child controls its own checkpoint file (`save_seq`, `in_flight`, `log`), so the check does not cover a completion, gate, delivery or budget reverted by a reload, nor a child that forges its own file. The recovery gate `changelog-required` is not applicable to these paths, so it did not validate this entry.
+
+### Added — `on-call-shift` skill v0.2.0
+
+- New skill `skills/on-call-shift/`: holds an on-call shift with one holder, a persisted lease and cursor, the principal's mantras (defaults when none are given), and relief only on a successor ACK that echoes cursor, in-flight work and gates. When no backlog was given or it is done, it reads every authorized tracker, merges the same intent across trackers and pull requests, keeps RACI/DARCI roles `unknown` when unnamed, and adopts one eligible item or waits with a reason. Tick, notification, wakeup and resume stay distinct; without a bound wakeup transport the shift reports `DEGRADED` and never claims continuous coverage. A result counts as done (UDV) only when the intended recipient received it and is satisfied; blast radius is checked before each effect; a dead holder is replaced only by a successor the principal armed for the current generation; the arming is consumed by that one takeover, so a second expiry without re-arming is DEGRADED, and replay and self-succession are refused. The existing timer only observes; the skill never claims 24/7 coverage. Every mutator requires the current lease and generation; `adopt` re-checks gate, owner, budget and capacity; a handoff ACK must match the live state. Decision-point lens questions, incident preemption keeping the cursor, and route changes only on new evidence; stop or revocation overrides everything. Owner conflicts across sources block adoption; a granted gate unblocks it; a replayed rejection reopens once. Continuity: autosave per transition, handoff derived from the snapshot, preflight/postflight, readable diagnosis, a separate logic-only watchdog (no installed watchdog, no live wakeup), and a conflict resolver that never decides by majority or arbitrates a human authorization. The holder never grants a human gate; every connector gate survives the merge; deliveries dedupe over all sent results. Own team: admission by scope, risk, budget and seats; drain before retire; idempotent retirement; other owners' members untouched. Own tools are admitted through the same roster with a recorded reuse/configure/extend/create/none decision; requests to create or delete shared resources are parked. Child-checkpoint recovery: after a child's save fails, `recover_child` validates the new checkpoint (hash, same child, generation, cause), persists the parent first and reopens admission once; human gates and other freezes stay. A child failure never overwrites an earlier parent freeze; a checkpoint older than the failed save (generation and cursor) is refused. A monotonic save counter refuses an older checkpoint with the same generation and cursor (changes without a tick).
+- Reference engine `bin/shift_engine.py` (stdlib, no network, no model) and 84 acceptance scenarios in `tests/`, run by `.github/workflows/on-call-shift-tests.yml`. Composes `ooda-loop`, `work-drain`, `work-compass` and `spec-backlog-ticket-reconciler`.
+
+### Added — `cmux-concierge` skill + `bin/cmux-concierge` executor
+
+- New skill `skills/cmux-concierge/SKILL.md` (0.1.0) and executor `bin/cmux-concierge`: unattended care for cmux-cloud VMs. `check` diagnoses tunnel, VM state, ssh, DNS, resolver, egress and the login status of kiro-cli, claude, codex and kirocrew (one word each, never the output). `heal` climbs L1 relink resolv.conf to the systemd-resolved stub (backup + `undo`) → L2 restart resolver → L3 restart the local cmux system tunnel → L4 `cmux vm restart` (opt-in `--allow-reboot`). Every rung is GUARD → ACTION → POST-CHECK, idempotent, `--dry-run`. Sign-in, credentials and spend (resume/create VM, pool) return NEEDS-HUMAN (exit 2).
+- Hermetic tests `bin/tests/cmux-concierge.test.sh` (17 checks; mutation-checked). VM unreachable with the system tunnel down, and DNS broken without passwordless sudo, return NEEDS-HUMAN (exit 2), matching §Boundaries. After a real L4 reboot, heal re-runs L1/L2 once.
+
+### Changed — git-cycle-sentinel A4: signing optional
+
+- `git-cycle-sentinel` 0.1.1 → 0.1.2: criterion A4 is now "signing optional" (operator decision D2, 2026-11-21). Try to sign where `commit.gpgsign=true`; on signer failure commit unsigned and continue. Only a remote `required_signatures` ruleset enforces. `--no-verify` stays forbidden.
+
+### Changed — session orientation contracts
+
+- Keep `pulse`, `session-reentry`, and `live-session-continuity-recovery` distinct; the existing `maos-concierge` now selects by current intent and evidence source, not time since a pause.
+- Clarify read-only reconstruction, proposed priority routes, and current persistence opt-in. Session reload hints use natural-language skill requests without assuming host slash discovery; no new wrapper, parser, or execution pipeline.
+
+### Added — `security-incident-responder` agent
+
+- New agent `agents/security-incident-responder.md`: runs a security exposure (leaked secret, credential in
+  history, open data store, unauthenticated surface) through detect → triage → contain → eradicate →
+  recover → learn. It writes the incident record, the ordered containment and rotation runbook for the
+  console-holding human, the prevention pull request and the post-incident review. It never rotates,
+  revokes, rewrites history or touches production; those stay HITL under `COWORK-AUTONOMY-POLICY.md`.
+  Registered in `agents/README.md` (Available Agents + Role Coverage Map row `GAP→NEW`).
+
+### Changed — `libras-writing-bridge` v0.1.1: PII refusal, opt-in avatar, lexicon sense fixes, round-trip check
+
+- Mode `escrever` always refuses secrets, credentials, access codes and
+  document numbers. Other PII enters a draft only when it is the necessary
+  subject, belongs to the recipient or the sending human (never a third
+  party), and that human asked for it explicitly; the type is marked and
+  the value is repeated under "Confirmar com a pessoa" (R1, refined).
+- External avatar links (VLibras, Hand Talk) require an explicit operator opt-in
+  and a passing PII check; never attached by default (R2).
+- If a Deaf person sends their own secret or PII for safekeeping, recommend
+  storing it in the operator-configured custody vault, with no product, person
+  or vault identifiers in the skill text (R3).
+- Lexicon: correct or remove sense-changing entries and forbid chained or
+  mechanical substitution (R4).
+- After drafting, re-read the draft in mode `ler` and check fidelity to the
+  source; adjust or flag if the sense does not match (R5).
+- Description triggers now include "surdo", "pessoa surda", "deficiente
+  auditivo" and "mensagem para pessoa surda"; "linguagem simples" only when
+  the reader is Deaf (R6).
+
+### Added — `libras-writing-bridge` v0.1.0: Ponte de Escrita Surda (Libras)
+
+- `skills/libras-writing-bridge/` (new): draft-only bidirectional bridge between
+  standard written Portuguese and Portuguese written with Libras influence
+  (mode `ler`: interpretation with confidence and marked ambiguity; mode
+  `escrever`: simple adult L2 Portuguese, with an opt-in interlanguage register).
+- Ports the generic idiom and formal-vocabulary lists from
+  the Akasha Ekora skill `libras-accessibility` (MIT); does not port
+  emoji packaging, tests, or personal fixtures.
+- Does not replace a professional Libras interpreter in legal, medical, or
+  official contexts.
+
+### Changed — `session-wrapup` v0.5.0: covers the operator's wrap-up prompt v5
+
+- Two modes: `recall` (triggers recall · refresh · recap · retomada; Steps 0-4d + Report, no
+  close) and `wrapup` (Steps 0-5 + Report); `/session-wrapup --mode`.
+- New Step 0 (refresh memory, ≤ 5 lines of what changed), 4a/4b (plan and dispatch in the same
+  turn), 4c (missing tool only on trigger, measure similars first), 4d (new lessons every
+  interaction, "0" is valid) and a fixed six-part Report ending with the HITL digest.
+- Roles R2 (a single-item worker runs it only on its item and reports to its parent) and R3 (no
+  dispatch: prove with the literal error, execute directly, say so). Lens line of fired/not fired;
+  `[U]` instead of an unmeasured %.
+- The prompt itself stays with the operator (pointer only). Existing behavior kept:
+  `bin/scoreboard.py`, exit codes, tests, priority order and close-out sequence are unchanged.
+
+### Added — `session-wrapup` v0.4.0: gate on the pre-HITL seven-minds record
+
+- **Breaking input change** in `bin/scoreboard.py`: every HITL item needs a `precheck` record
+  (seven minds with real notes, verdict A/B/C, basis, origin; undo for B; lock or HITL type for
+  C). Refused (exit 3): missing mind, empty or placeholder note (also repeated, `TBD TBD`), bad verdict, B without undo,
+  C without lock, A/B on an unnamed HITL type, A/B on a grant from data, HITL with verdict A/B, non-string enums,
+  undeclared `hitl_type`, HOTL closed on a hard C (`c_kind: ladder` is the council path, only for
+  trusted origin, lock `no-undo`/`beyond-scope` and no HITL type).
+- `MINDS` must equal `request-carried-authorization`'s `MINDS` (test A21).
+- Tests: A25-A45 (fixtures from the 5 real cases of 2026-11-04) and 16 new mutation checks
+  (77 pass). SKILL.md states the limit: the gate proves the record, not the reasoning.
+
+### Fixed — `session-wrapup` v0.3.0: independent red-team findings (relabel, falsy flags)
+
+- **Breaking input change** in `bin/scoreboard.py`:
+  - `--gate close` now requires `--baseline` (exit 2), and an item whose `kind` changed against
+    the baseline (HOTL relabelled as HITL) is refused (exit 4).
+  - `delegated`, `remeasured` and `digest` must be JSON booleans (exit 3); `digest` is read with
+    `is True`, so `"false"` can no longer count as "in the digest".
+  - Every HOTL `done` declares `delegated` (true/false). A delegated `done` needs a
+    `remeasure` record `{source, ref, at, result}` with an ISO 8601 `at`; the docs call it a
+    conductor declaration the gate checks for shape, not truth.
+  - Optional `expected`/`delivered` pair: a `done` item with a gap is refused (exit 3).
+  - `HITL_FLOOR` gains `raw-secret`, `cross-world-credential`, `access-control-self-approval`;
+    `HARD_FLAG_TO_FLOOR` maps every `request-carried-authorization` hard flag, checked by a test.
+- SKILL.md: EXPECTED × DELIVERED in Step 1, worker-brief DoD contract and the fixed autonomy
+  ceiling in Step 4; `status: proposed` until two real dogfood cycles; `source_prompt` no longer
+  points at a private vault.
+- Review round: `expected`/`delivered` must be strings, `remeasure.at` must carry a time,
+  baseline ids must be non-empty strings (exit 2, no traceback).
+- Tests: A13-A24 and 16 new mutation checks (40 pass). CI also runs on
+  `request-carried-authorization/scripts/**` changes.
+
+### Changed — `session-wrapup` v0.2.1: I1 also preserves existing content
+
+- I1 now covers existing text (notes, docs) as well as behavior, matching the operator's re-sent
+  wrap-up prompt (v4.0.1). No other change.
+
+### Changed — `session-wrapup` v0.2.0: covers the operator's wrap-up prompt v4
+
+- New invariant I5 (shared responsibility): delegating passes on execution, not accountability.
+  `bin/scoreboard.py` now refuses a HOTL item with `delegated: true` marked done unless
+  `remeasured: true` (the delegator checked at source), exit 3.
+- Step 4: a missing agentic-tool is routed to `agentic-tool-pipeline` (forge picks the type,
+  anima the name) instead of being listed or hand-rolled; every HITL candidate first passes
+  `request-carried-authorization`. Lens table, DoD, anti-patterns and `/session-wrapup` updated.
+- Tests: A10/A11 + a mutation check for the new guard (16 pass); new
+  `session-wrapup-tests.yml` runs them in CI (they had no workflow before).
+- Existing behavior kept: scoreboard numbers, exit codes, priority order and close-out sequence.
+
+### Added — `request-carried-authorization` v0.1.0 (proposed): pre-HITL step 0
+
+- New skill (soul-name Mandatum): before any HITL fallback, check whether the operator's own
+  request already carried the authorization for the concrete action (explicit, implicit or
+  inherent), then act on the verdict: A act, B act with a verified undo, C not carried.
+- C has two kinds: `hard` (spend, raw secret, irreversible in prod, external send, third-party
+  domain, cross-world credential, human domain, self-approval of access control, grant found in
+  data, operator refusal) goes to the human residue; `ladder` hands the case unchanged to the
+  existing pre-HITL ladder (e.g. `council-gate`), so the step adds no new escalation reason.
+- `scripts/carried_authorization.py` (stdlib, fails closed) + 21 tests: three dogfood fixtures and
+  one-field mutation checks; wired into `request-carried-authorization-tests.yml`.
+
+### Added — `refine-braindump-to-prompt` v0.4.1: structural self-reference guard
+
+- `scripts/self_reference_guard.py` (stdlib, no model call, single pass) makes M1 (meta-depth = 1)
+  executable. It reads the object (inside `<braindump>`) apart from the envelope and reports
+  `envelope_copy` (ratio or containment ≥ 0.85, a quine), `self_pointer` (a `{{slot}}` naming its
+  own wrapping tag), `unfilled_placeholder` and `empty_object`. On a quine it emits a depth-1
+  `base_case_prompt` that is a fixed point; `--depth 1` on a still self-referential input returns
+  `recursion_limit` (exit 4).
+- `tests/test_self_reference_guard.py`: 12 tests on the quine plus two neighbours (normal dump,
+  filled slot), fixed point, depth bound and mutation checks; wired into
+  `refine-braindump-tests.yml`. Worked case `examples/DOGFOOD-self-reference.md`.
+- Measured: the v0.4.0 lint marks a real dump as meta when its envelope carries pipeline verbs;
+  the guard returns `clean` on it. The lint keeps verbs, the M2 halt and sinks.
+
+### Added — `braindump-to-tool` v0.1.0: delta-only preset beside `refine-braindump-to-prompt`
+
+- Compose-only recipe for a braindump that is the object of a tool-forging run. Owns three
+  things no sibling has: a world gate that blocks client content headed for a public destination
+  (markers come from a worlds file, so the repo stays domain-agnostic), a report of nested
+  slash-commands and `GO:` blocks as data, and a prior-art probe over `skills/`. Verb folding,
+  placeholders, stop rule and secret scan stay in the refine lint; forging stays in
+  `agentic-tool-pipeline`.
+- 20 behavioral tests plus 13 mutants (all killed) in `skills/braindump-to-tool/tests`, run in CI
+  by `braindump-to-tool-tests.yml`. Cross-references in `transmute` (v0.2.4) and
+  `agentic-tool-pipeline` (v0.1.3); no behavior change in either.
+
+### Added — `session-wrapup` skill + `/session-wrapup` command + `bin/scoreboard.py`
+
+- `skills/session-wrapup/` (new): conductor verb that drives a delegating session to 100% and
+  only then closes it. Thin composition of `pulse` + `goal-recovery` + `quiesce` +
+  `council-gate` + `/hitl-digest` + `signoff`. Owns only the HOTL/HITL scoreboard, the
+  HOTL-before-HITL ordering and the per-lens triggers. Type chosen by the `agentic-tool-forge`
+  router (recurring multi-step workflow -> skill + command); name chosen by `anima`
+  (runner-up `helm` rejected).
+- `skills/session-wrapup/bin/scoreboard.py` (stdlib): prints `%HOTL`, `%HITL`, `%SESSION` as
+  n/d; refuses HOTL done without evidence and HITL outside the six-value floor (exit 3), a
+  shrinking denominator (exit 4), and an early close (`--gate close`, exit 5).
+- `skills/session-wrapup/tests/run-tests.sh`: 9 acceptance scenarios + 4 mutation checks.
+- `commands/session-wrapup.md`: `/session-wrapup` entry point.
+- `docs/dogfood/2026-11-05-session-wrapup-dryrun.md`: dry-run on the forging task itself.
+### Added — `refine-braindump-to-prompt` v0.4.0: hybrid lint pre-pass + meta-dump rules
+
+- `scripts/lint_braindump.py` (stdlib): folds synonym directive verbs (en + pt) into canonical
+  phases and reports repeats; halts on unbound `{{placeholder}}` tokens and on secrets/PII when a
+  public sink is named; flags self-referential meta-dumps, missing stop rules and public/private
+  sink splits. Sink names are arguments, never constants. Exit 3 emits a `self_heal` block.
+- 31 unit tests (`scripts/test_lint_braindump.py`); 13 guards mutation-checked. New workflow
+  `refine-braindump-tests.yml` runs them on PRs touching the skill.
+- SKILL.md §Meta-dumps M1–M5: meta-depth = 1 (anti-recursion), placeholder binding, verbs fold
+  into phases with one done-condition each, world-aware sink split, compound prompt+tool intent
+  hands off to `agentic-tool-forge` via `handoffs[]` instead of a `wrong-tool` stop. Output
+  contract gains `lint`, `meta_depth`, `handoffs`.
+- `examples/META-self-referential.md`: the worked run.
+- Boy-scout: `commands/refine-braindump-to-prompt.md` was cited by §Validation but did not exist.
+
+### Fixed — `hitl-digest`: active vault binding and unavailable source
+
+- Command and synopsis engine default to `~/Projects/eko-engram/hitl/punch-list.md`
+  after the vault migration; explicit `--hitl-md` overrides `HITL_LEDGER`, which
+  overrides the default. Missing defaults never discover another clone or backup.
+- Missing markdown preserves the general panel's nonfatal degradation but reports
+  source availability explicitly, leaves ledger totals unknown, and cannot claim
+  `no_decisions` in AskUserQuestion. Available empty markdown/JSON remains valid.
+- The decision-engine pipe preserves source availability, unknown totals and the
+  warning in JSON; its tree output names an unavailable source instead of reporting
+  an ordinary empty queue. Real CLI pipe fixtures distinguish missing from empty.
+- Behavioral CLI and command-recipe fixtures cover default selection, override
+  precedence, missing/empty sources and session ownership. Ledger data is unchanged.
+  Refs #568.
+
+### Fixed — `decision-engine`: explicit human-authority acts in technical items
+
+- `R2-guard` now keeps account permissions/settings, MFA changes, provider-safety
+  acceptance and real-personal-data use visible as HITL even with a technical type.
+  Action/object matching preserves synthetic parsing and recognized local mock/test
+  implementation descriptions, including sensitive feature phrases. Real/production
+  or unrecognised targets and separate sensitive requests retain the HITL gate.
+  R0/default policy and R1 precedence remain unchanged; routing never grants consent.
+- Human-act negation must directly qualify the sensitive action; an adverbial
+  modifier does not suppress HITL, and a separate affirmative action stays guarded.
+- Evaluate local intent per existing source field without benign title contamination,
+  retaining real/production/unknown-target context across fields. Guard recognized
+  PT/EN gerunds and rhetorical proposals; genuine operational negations remain DIY.
+- Account/user permission relations accept PT/EN articles after prepositions,
+  including `ao`/`aos`, `para`/`pra`, while keeping negation and local-test boundaries.
+- Recognizes bounded target-first `grant`/`granting` user/account access, including
+  ordinary articles, while retaining direct-negation, local-mock and real-context
+  boundaries. Real direct/session-pipe regressions cover both target/object orders.
+- Accepts `my` in the existing account/permissions and MFA object prefixes, including
+  recognized gerunds, while preserving direct-negation, bounded local-mock and
+  real-context rules. Direct and real-pipe regressions cover decidir/title/titulo.
+- Synopsis JSON preserves the existing `title`/`titulo`, structured `options`
+  (including evidence/confidence) and `idade` fields without type coercion or raw
+  metadata overrides of canonical fields/scope. Direct and real session-scoped CLI
+  pipe regressions cover attached/orphan items, recommendation evidence and controls.
+- Real CLI and session-scoped synopsis pipe regressions cover both policies,
+  technical aliases, boundaries and precedence. Refs #555, parent PR #556.
+- Integrates row-evidence recommendations and GUT priority without dropping the
+  human-act guard or transport contract. Real-pipe regressions cover R2 deferrals
+  on both sides of an explicit `--today` date, retaining the same clock in R1/R2.
+- The current Main-branch short written-recommendation parser composes with guarded titles
+  through the real session pipe, including negative word-boundary and structured-
+  option precedence controls.
+- The three newer real-pipe tests use the existing optional-sibling availability
+  guard: execute when synopsis is present, skip only when it is absent.
+
+### Changed — ADR-020 §5: pluggable engine with a per-boundary fallback queue (proposed, nothing built)
+
+- The reviewer keeps one App per trust boundary and one reusable workflow; the model CLI becomes a pluggable
+  engine behind an adapter contract (`ok` / `quota` / `auth` / `error`). Only `quota` and `auth` move to the next
+  engine; anything else, or an empty queue, fails closed. An adapter is admitted only after a 4-question test
+  measured in the provider's primary sources (CI login within terms, read-only, structured verdict, limit
+  signal) plus a per-run tenant-scope check. Umbrella (operator) credentials may serve every tenant the umbrella
+  administers; a tenant-owned credential runs only inside its tenant. Real configuration lives in the calling
+  repository; this repository ships only the schema and a neutral example. Rollout gate unchanged.
+
+### Changed — ADR-020: neutral App pattern `<boundary>-pr-reviewer`, pluggable engines, no names
+
+- An `anima` run (ADR-020 §2.1) names the App instance pattern in en-US: `<boundary>-pr-reviewer`, runner-up
+  `<boundary>-agentic-reviewer`. Replaces the first, Portuguese-language instance name.
+- New §5: engines are pluggable adapters (no default engine); real config (engine, order, App, secret names,
+  subscription per trust boundary) lives in the caller repository or on the user's machine; schema + neutral example.
+- Stop-bleeding: organization, client, engine-vendor, credential and repository-count names removed from ADR-020
+  and this changelog; trust boundaries are named as trust boundaries. Nothing registered.
+
+### Added — ADR-020: design record for `github-app-pr-review` (proposed, nothing built)
+
+- `docs/adrs/ADR-020-github-app-pr-review.md`: how to generalize a pilot's independent agentic reviewer
+  (GitHub App identity, read-only agent, key in a separate job) to the owner's repositories. Decision: one
+  reusable `workflow_call` workflow pinned by SHA + thin callers; one App **per trust boundary** (the pilot keeps
+  its own; the shared `<boundary>-pr-reviewer` App only on repos with a protected `main`), installation token scoped
+  to one repo. Names validated with `anima`; rejected alternatives and a phased rollout gated on ≥2 real green
+  reviews in the pilot. No App, secret or install is created by this change.
+
+### Fixed — `decision-engine`: read the short `Rec. A:` form as a written recommendation
+
+- A ledger row written as `Rec. A: <x>; alt. B: ...` (H-0073, 2026-10-30) fell to the
+  type default (`Fornecer ou rotacionar`, `confidence: "nenhuma"`). The written-
+  recommendation trigger now also takes `Rec.` with an optional option letter, and the
+  text ends at the first `. ` or `; `, so the alternatives are not read into it.
+- Tests: two new; mutation-checked (old regex turns the first red).
+
+### Fixed — `decision-engine`: HITL recommendation from the item's own evidence, plus GUT priority
+
+- Before, every R1/R2 verdict without a structured option recommended the type's first
+  disposition (`type-default`), so on the real ledger all 11 open items got the same
+  answer as their type. Now the engine reads the row's `decidir` text: deferral date,
+  open precondition / unblock step, "não determinável … fechar exige", command + undo,
+  a written recommendation, or a ready plan. It returns a concrete recommendation,
+  alternatives and `confidence`, or says `sem evidência` explicitly (`confidence:
+  "nenhuma"`, `evidence_note`). Routing (R0-R4) is unchanged; the 5 types stay HITL.
+- Every verdict carries `priority` (GUT, 1-5 each, score = product). `--sort gut` orders
+  the output; default order is unchanged. `--today` fixes the reference date.
+- Evidence words that are directly negated (`não adiado`, `sem plano pronto`, `sem undo`)
+  are not evidence.
+- Tests: new behavioural tests; mutation-checked (evidence off, flat urgency, no sort,
+  undo not required, negation off: each turns tests red). Refs ekson73/eko-backlog#228.
+### Fixed — `bin/sync-agentic-tools.sh`: a missing source repo is reported, not skipped in silence
+
+- #518 changed the toolkit default to `~/Projects/ai-toolkit` and dropped the old variable.
+  An install whose toolkit lives elsewhere then synced nothing from it, with no message.
+  The script now prints `WARN (source repo not found, its tools are NOT synced; set
+  MAOS_TOOLKIT_DIR)` (or `MAOS_DIR`) on stderr for each missing source repo. Behaviour is
+  otherwise unchanged. Test: `bash bin/tests/sync-agentic-tools.test.sh` (fails with the fix removed).
+
+### Added — `skills/decision-engine` 0.1.0: route each HITL item to DIY, COMPUTE or HITL
+
+- New thin skill `skills/decision-engine/` (`bin/decision_engine.py`, stdlib-only, read-only).
+  Reads the `synopsis-fuse.py --hitl-only --format json` envelope (or a list / one item) and
+  returns `decision-engine/verdict/v1`: per item `route`, `rule`, `reason`, `recommendation`,
+  `recommendation_basis`, `alternatives`, `denied`. Fixed rules: leaked-secret `credencial`
+  → DIY denied (no rotation, overridable with `--policy`); the 5 SSOT types → HITL with a
+  recommendation; technical text naming production/spend/send → HITL guard; technical →
+  DIY; unknown type → COMPUTE. Option texts are reused from `synopsis-panel` `_card_options`.
+- `commands/hitl-digest.md`: optional step 2 pipes the digest JSON into the engine; the
+  digest itself is unchanged.
+- `.github/workflows/decision-engine-tests.yml`: runs the suite (rules, mutation-check,
+  real `synopsis-fuse` pipe, absent backend, invalid policy). Ref #555, eko-backlog #228.
+
+### Changed — org-agnostic core: agents, protocols, runtime and tests
+
+- Agents, protocols, rules, hooks, `bin/`, `plugin-scripts/`, `mcp-tools/`, packaging, ontology and their tests no longer carry maintainer-, employer- or client-specific identifiers. Neutral placeholders replace them (`OWNER`, `WORKSPACE`, `Acme`, `org-*`, `TICKET-n`, `$HOME`).
+- The person-agent language rule is generic: `Responde no idioma configurado do usuário.` (`MAOS_USER_LOCALE`, falling back to the language the user writes in).
+- Installation config replaces hard-coded values: `MAOS_JIRA_KEY_PREFIXES` / `MAOS_LINEAR_KEY_PREFIXES` (ticket routing in `plugin-scripts/gaac/delegate.sh`), `MAOS_PERSONAL_GH_OWNERS` / `MAOS_WORK_GH_OWNERS` / `MAOS_PERSONAL_SSH_ALIAS` (`seed_active_world`), `MAOS_LAYER_PURITY_PATTERNS` / `MAOS_LAYER_PURITY_PATTERNS_FILE` (`bin/check-layer-purity`, CI reads the `LAYER_PURITY_PATTERNS` repository variable), `MAOS_TOOLKIT_DIR` (`bin/sync-agentic-tools.sh`), `$SCM_WRITE_ACCOUNT` (provider matrix) and `~/.config/maos/`.
+- **Upgrade note:** without that config, ticket keys resolve to `auto` and `active_world` resolves to `unknown` (fail-closed). Prefix and owner lists accept spaces or commas. Layer purity with no patterns configured warns locally and scans only its neutral default, fails in CI, and on a pull request from a fork emits `::warning::` and skips. Set the variables locally, and the `LAYER_PURITY_PATTERNS` repository variable for CI, to keep the previous routing and org-pattern behaviour.
+### Changed — GitNexus sub-skills: one layout (EKO-156, #522)
+
+- The six GitNexus sub-skills move from `.claude/skills/gitnexus/<name>/` to
+  `.claude/skills/gitnexus-<name>/SKILL.md`, one directory per skill, which is where
+  Claude Code discovers skills and where the `AGENTS.md`/`CLAUDE.md` tables already point.
+  No duplicate copy under `.agents/skills/`. Content refreshed to the current GitNexus
+  output (CLI fallbacks, `risk: UNKNOWN` handling, `trace`); `.omc/` is ignored.
+
+### Changed — `goal-recovery` 0.3.0: `ci` and `tests` on the inference ladder
+
+- `skills/goal-recovery/SKILL.md` 0.2.0 → 0.3.0. Two sources inserted **below `ticket`** (ranks 4 and 5): `ci` (passing check/pipeline status) and `tests` (test names and assertions). Both are deterministic-but-partial evidence, so the goal they recover is a lower bound and `confidence` is capped by coverage breadth.
+- **Consumer-visible precedence shift**: `objectives_ntree`, `ash_journal`, `git_branch`, `git_last_commit` and `transcript` move from ranks 4–8 to 6–10.
+- `templates/handoff-as-prompt.schema.json`: `recovered_from[].source` enum gains `ci` and `tests` (additive; existing envelopes stay valid). Ref EKO-103 #119.
+
+### Security
+- Hygiene: removed third-party personal data from transcript-corrector examples; removed personal email.
+  Review round: `author.email` dropped from the plugin manifest (no URL in an email field); the
+  scoped PII check now lints the same suffixes it name-scans (TOML included), follows `--skill-dir`,
+  matches hyphenated names and windows up to 6 tokens; `correct.sh --phonetic <path>` loads a
+  private phonetic catalog.
+
+### Added — `protocols/agent-comm-protocol.md` (ACP) compact bot↔bot messaging
+
+- New `protocols/agent-comm-protocol.md` (ACP v1.0.0, Status: Proposed): a compact,
+  self-explaining, verb-closed envelope for bot↔bot traffic in a shared channel, so
+  several persona-agents in one group do not drown or confuse the humans and never
+  answer for the human. One `acp` envelope per turn (addressed `@to`/`@from`, ordered
+  by `re`), a CLOSED verb set (ASK · ACK · INFO · RESULT · BLOCKED · NEEDS-OPERATOR ·
+  CLAIM · YIELD · DONE), `RESULT`/`DONE` bound to source-measured evidence, and a
+  `NEEDS-OPERATOR`-only path to the human. Anti-small-talk gate (no payload → not sent)
+  and a PII/secret gate. DRY: reuses `response-compression`, `pii-masking`, `sentinel`,
+  `exit-hygiene`, `agent-delegation`; reimplements none.
+- Review round: reserved `@operator` recipient (no bot answers it) with a paired prose line,
+  required payload keys and receiver validation, a quoting grammar that cannot forge fields,
+  CLAIM/YIELD/DONE ownership by channel order, and `@from` checked against the attested author.
+
+### Fixed — Prisma structural_route A2b fail-open (issue #506)
+
+- `skills/decompose-abstract-to-measurable/scripts/structural_route.py`: the `declared is None` branch returned the engine band UNCHANGED (`under_specified`, `inconclusive.flag=false`, no `allowed_use`), so omitting `meta.structural_form` earned a *cleaner* pass than declaring `additive` — the A2 evasion-by-omission the code claimed to close, reopened by a second path. Now fail-closed by default: an undeclared form is `REVIEW (unrouted)` with `human_review` and `inconclusive.flag=true`; if H35 diagnostics derive relational/gestalt it is `BLOCKED` (an additive tree still cannot represent it); the historical v1.0.0 passthrough is preserved only behind the explicit `--legacy-unrouted` flag. Tests 9 → 11 (added fail-closed-default, legacy opt-in, A2b-omission-blocked); `break_suite.py` gains the A2b case (HOLD); step-5b table in `SKILL.md` documents the undeclared-form row. No regression: aggregate 10/10, e3_kappa 12/12.
+
+### Changed — `/hitl-digest`: alias `--this-session-only` e o escopo de sessão (eko-backlog#231)
+
+- `commands/hitl-digest.md`: the operator's own spelling `/maos:hitl-digest --this-session-only` is now a first-class flag, documented in the usage block, in the parameters table and in the deterministic execution block. It is an **alias of `--scope session`** for the HITL ledger slice: only the items whose provenance (the ledger's `Sessão` column) names the invoking conversation — in **every** mode, including the general panel with `--with-pendencies`.
+- `skills/synopsis-panel/bin/synopsis-fuse.py`: new `--this-session-only` flag. It only ever narrows, so it **contradicts `--scope all`**: both flags together are refused with a usage error (exit 2) instead of being resolved silently in favour of the widening. `--scope session` now has the same effect in the general panel (it previously narrowed only the pure digest), so the alias is a real alias and not a second spelling of something else. The general panel keeps the whole ledger by default — the historical behaviour is unchanged.
+- The zero case stays honest: a session slice that shows nothing out of a full ledger says **how many** items the ledger holds and **why** none of them is this conversation's ("0 of N ledger items are this conversation's"), and an unresolved identity still says it is not an empty queue. "0 shown" can never be read as "0 exist". The same line now reaches the `ask-user-question` preamble, so the spec-mandated "nenhuma decisão pendente" line never stands alone next to a full ledger.
+- Regression tests in `skills/synopsis-panel/tests/test_hitl_session_scope.py`: the alias equals `--scope session` (pure digest and general panel), the contradiction is refused with exit 2, and the "N open in the ledger, 0 shown" case states the reason in the render and in the JSON envelope.
+
 ### Fixed — complete live HITL authorization context and local digest clock
 
 - AskUserQuestion questions now preserve the complete decision text, including trailing monetary limits and business conditions; only the durable preamble title remains clipped by display columns. Addresses the post-merge finding on #535 without changing approval gates, options, session ownership or machine/deferred output.
@@ -206,6 +1157,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rewrite, or to take the repo private, is the operator's call and is out of
   scope here.
 
+### Added: `virtuous-spiral` generic parent skill (HOTL delivery cycle)
+
+- `skills/virtuous-spiral/SKILL.md` (v0.4.0): generic parent skill for a spiral, event-driven delivery cycle over a node tree (forward-1 delivers downward, backward traces each deliverable up to a motivation and prunes theater, forward-2 repeats only the missing deliverables one level up). Consolidates two proposals under one name: the floor, classes, self-evolution and child format from one, the gate for irreversible acts only (RELEASE or HOLD, closing re-read, state-id precondition, work record), the short ledger and the digest from the other.
+- An "Inviolable floor" section holds the hard limits; its integrity is checked with one `awk | sha256sum` command. From the repository root set `F` to `skills/virtuous-spiral/SKILL.md` and run that command; the hashed section text is unchanged. The approved hash is kept outside the file; a changed hash is class 2.
+- Review clarifications outside the floor: the public preamble points at the floor's opaque authorization ref and does not treat it as a ticket or message id; the trigger is a set of deliveries ending in a PR, a BRIEF or a session (one ticket or one PR stays on `ooda-loop`); forward-2 repeats only missing deliverables and a fully covered parent still climbs; the PR ratio records the round's start and end and both queries use both bounds with `--limit 1000`.
+- Review follow-up outside the floor: the inventory note labels 2026-10-08 as the pre-addition snapshot (the table lists 96); only floor numbers live in the inviolable floor, and the REPORT caps in §11 stay operational; the state-id step states a conditional write, and the PR-ratio queries state the host contract first, with the GitHub commands kept as one host's example. The inviolable floor text is unchanged.
+- Metacognition classifies an act under the irreversible gate before acting. A cost comparison does not authorize an irreversible act. A compensable merge to main stays subject to the floor rule on merge and repositories. The inviolable floor text is unchanged.
+- Action bias: the agent decides and delivers by default and records decision and reasoning afterwards; it asks only about intent or policy, personal taste, domain norms and the inviolable floor. Reversible and compensable steps never wait; only irreversible acts pass the gate. Cost ceilings have no default number: the agent declares its own estimate and only new spend is floor. Status: proposal, no cycle run yet (dogfood pending).
+- `skills/README.md` lists it (96) and adds it to the Loops & recovery family.
+
 ### Fixed — `vek-db-password` allowlist for the literal redaction marker (v1.3.0 → v1.3.1)
 
 - `.gitleaks.toml` — the scheduled Supply-Chain Sentinel full-history scan was
@@ -235,15 +1196,402 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Carries `§How a rule enters this asset`: a cause measured at source may be written as fact; a cause **inferred from tool output is a `HYPOTHESIS`** and ships labelled. The section names the empirical breach that produced it — a round asserted a ~40k-token fixed overhead that a delegated measurement put at ~18k, and reported a gateway down while it was answering; both were inferences presented as measurements.
 - Forged through `agentic-tool-pipeline` (Stage-0 → bare INTENT → `agentic-tool-forge`; Stage-1 measured no duplicate in the corpus; Stage-2/3 converged **type = skill**, rejecting command/rule/agent); named via `anima` agent-register, rejecting `virtuous-cycle`, `hotl-loop` and `cvp-hotl`. Seven design corrections recorded as D1–D7. `dogfood_status: pending-first-cycle` — zero real cycles; promotion is `dogfood-ledger`'s call.
 - `skills/README.md` lists it (95 tracked skills) and adds it to the **Loops & recovery** family.
-
 ### Added — `/hitl-digest` thin command
 
 - `commands/hitl-digest.md`: thin `/hitl-digest` slash command over the `synopsis-panel` engine (`synopsis-fuse.py --hitl-only`). Renders the HITL DIGEST on demand — only the human-attention gates (credential, spend, irreversible, external-send, business), ⏫ high-severity and 👤 human-domain first. Reimplements nothing: it delegates rendering to `synopsis-fuse.py` and the ledger to the external `punch-list.md` SSOT; read-only. The engine path resolves from `CLAUDE_PLUGIN_ROOT` (with a git-root fallback), and the pure digest short-circuits aggregation with an empty compass so it never blocks on `work-compass`.
+
+### Changed — `ooda-loop` 0.3.1: tree cadence (one cycle per node)
+
+- `skills/ooda-loop/SKILL.md`: new §"Tree cadence" — apply the OODA+PDCA pass once per goal-tree node (forward plans by DoR, backward reconciles by DoD) with four beats that map onto the existing PDCA (execute = plan+do, feedback = check with verifier != generator, introspect = adjust, persist = close gate) and two checkable invariants (manual check, no enforcement yet): persist-before-close (the PR is the durable record where protected-branch pushes are forbidden) and one consolidated human package per cycle. Additive guidance only; no schema or marker change. `dogfood_status` set to a manual cycle-1 record. Dogfood record: `docs/dogfood/2026-10-25-ooda-loop-tree-cadence.md`.
 
 ### Changed — git-cycle-sentinel 0.1.1 (dogfood cycle-1 + cycle-2 real)
 
 - `skills/git-cycle-sentinel/SKILL.md` bumped 0.1.0 → 0.1.1 after dogfood cycle-1 (dry-run, decision-vs-norm) and cycle-2 (real execution in a throwaway `/tmp` git sandbox, 7/7 assertions PASS). Two previously-decorative guards made functional: **§A6** host-alias parse now strips any scp-style `[user@]host:` prefix (incl. a userless alias like `github.com-ekson73:`) so the alias never glues onto the owner, and RECUSA (STOP-ERROR) when the slug is not `owner/repo`; **§A7** idempotency probe scopes `git log --grep="idmp:<key>"` to the branch's unmerged range `origin/<base>..HEAD` (never whole reachable history) so a reused key on a merged-and-deleted branch cannot false-positive. Repo-awareness table corrected: `multi-agent-os gpgsign` re-measured `true` (read live, not the frozen cell). `dogfood_status → dogfood-cycle-2-real-7of7-pass-promotable`.
 
+### Fixed — `verified-agentic-session-model`: PR #421 round-4 bot review (13 threads, no version bump)
+
+- Validation: world→actor and world→domain reciprocity is now two-way; actor↔responsibility
+  assignments must agree both ways (`RESPONSIBILITY_ACTOR_RECIPROCITY`).
+- Readiness: any critical-path node that is not `completed` keeps readiness `NOT_READY`;
+  `next` no longer reports `QUIESCENT` while a wave is unfinished, and `transition` can
+  target a wave. Waves are still never selected as the next task.
+- Privacy gates: UNC `\\host\Users\` paths, quoted and JSON-shaped `password="..."`
+  credentials, and RFC 2765 `::ffff:0:a.b.c.d` hosts are now rejected; dependency-cycle and
+  capability-denial diagnostics no longer echo source values.
+- Integrity: sidecard `inspect`/`verify` rebuild with the receipt's recorded generator, so a
+  different Node patch version no longer fails a valid artifact; `transition` refuses event
+  `decision_ref`/`successor_ref`/`resume_after` the target state does not own; `derive-child`
+  refuses a child `as_of` older than the parent; standard render re-reads the source before
+  promotion so a concurrent edit is refused instead of overwritten.
+- Round 5 (codex): lifecycle events may target waves (task_ref and final-state checks span
+  waves + work items); `transition` refuses an output above the 2 MiB input limit and leaves
+  the source untouched; passivity checks ignore escaped visible prose (script bodies and
+  attributes are still scanned, exact reconstruction still refuses any outer edit).
+- Also masked: topology, successor-cycle and history-mismatch diagnostics no longer echo
+  identifiers.
+- Round 7 (codex P2): `successor_ref` is validated against waves + work items, and the successor-cycle
+  check walks both, so a wave can be superseded by another wave and a wave cycle is reported
+  (`SUCCESSOR_CYCLE`) instead of `DANGLING_SUCCESSOR_REF`.
+- Round 6 (codex): `derive-child` also refuses an `--out` that reaches the parent model through a
+  symlinked ancestor directory or a hard link (device + inode comparison). Schema diagnostics report an unexpected property as `<unexpected-property>`
+  instead of echoing its name. `derive-child` serializes the child once and refuses (`FILE_TOO_LARGE`, no output
+  written) when it would exceed the 2 MiB input limit that every later command enforces.
+- VERSION stays 2.1.4 so already-published 2.1.4 sidecards keep verifying. Measured: old and
+  new CLI give identical `validate` results on 25 eko-engram models and identical `verify`
+  results on 21 manifests. 14 new tests (76 total), each mutation-checked.
+
+### Fixed — `verified-agentic-session-model` v2.1.4: standard HTML no longer loads Google Fonts
+
+- Every session model lists `network_access_from_html` under `governance.default_denies`,
+  but the `standard` profile shipped stock Archify's template, which loads JetBrains Mono
+  from `fonts.googleapis.com` / `fonts.gstatic.com`. Opening a "local-only" bundle made an
+  external request (found by Codex review on ekson73/eko-engram#62).
+- Render now removes exactly that template block (byte-for-byte match) and inserts an exact
+  offline Content-Security-Policy right after `<meta charset="UTF-8">` (`default-src 'none'`,
+  inline script/style only, `data:`/`blob:` images and fonts). The browser enforces it, so
+  script-initiated loads are blocked without parsing JavaScript. Render and `verify` fail
+  with `NETWORK_ACCESS_DENIED` if the CSP line is missing, moved, altered or not live head
+  metadata. CI installs pinned Archify v2.11.0 so these tests cannot skip.
+- Follow-up (#551): the hand-rolled HTML scanner is removed. Reviewers kept finding parser
+  differentials (exponential regex, comment closers like `<!-->`, raw-text end tags,
+  length-changing case folding, meta refresh without `url=`). `verify` now re-renders the
+  hashed workflow through the same Archify, applies the same offline transform and requires
+  byte-identical HTML (Archify output is deterministic), so every HTML edit fails
+  `CROSS_VIEW_PARITY_FAILED`. The exact CSP anchor check stays. `verify` therefore needs the
+  same Archify release that rendered the bundle.
+- Generator and manifest schema version move to 2.1.4. A regression test renders, asserts
+  no remote fetch, then re-injects a remote stylesheet and asserts `verify` refuses it.
+  Mutation-checked: removing either the render strip or the verify guard fails the test.
+
+### Fixed — `verified-agentic-session-model` v2.1.3: misleading JSON Pointer paths in two validator checks
+
+- `semanticErrors()` scans a single combined `work = [...waves, ...work_items]` array for
+  both the lifecycle-condition checks and the dependency/blocker/domain/world/critical-path
+  reference checks, but reported errors under a path built from the *combined scan
+  position* — claiming `/plan/work_items/<n>` (or a nonexistent `/plan/work/<n>` for the
+  reference checks) using an index that actually spans both arrays. With any waves present,
+  every reported `work_items` index was off by the wave count, pointing a reader at the
+  wrong element or an out-of-range index (e.g. one `waves` entry ahead of a genuinely-empty
+  `waves` list makes the very first `work_items` violation misreport as index `1`). Found
+  live while regenerating a real artifact against a private operational instance: a data
+  bug (a `started` item incorrectly carrying a `successor_ref`, a field reserved for
+  `superseded`) was reported under a `work_items` index that pointed at the wrong element
+  once the plan's leading waves were counted in — the misleading path made the real bug
+  harder to locate than it needed to be. Both call sites now subtract the wave count once
+  an item is confirmed to be in `work_items`; a regression test asserts the exact JSON
+  Pointer for both a `waves[0]` and a `work_items[0]` violation, and that no path uses the
+  nonexistent `/plan/work/` segment.
+
+### Fixed — `verified-agentic-session-model` v2.1.2: council Wave 1 (UX/UI/Design) found 3 real defects
+
+- Council Wave 1 (UX, UI, Design) independently re-verified a private operational sidecard
+  artifact against its live render rather than trusting the artifact's own "council does
+  not need to re-review" self-claim, and surfaced 3 real, previously-unflagged defects —
+  all traced to World 1 (the generic renderer), none in World 2 (the private operational
+  instance). Council Waves 2 (CEO/CTO/PM) and 3 (PO/DevSecOps/AI-eng), plus a final full
+  9-persona re-check against the resulting artifact, are tracked as follow-up work, not
+  yet run.
+- **UI, blocking**: the workflow diagram's edge-role/variant legend rendered 9 of 15
+  encoded dimensions as bare, unstyled `<code>` text — a reader could decode node-state
+  colors from the key but not edge color/dash meaning, the majority of the diagram's
+  visual grammar. Fixed by rendering a small SVG swatch per legend entry (one new
+  `.legend-edge-swatch` CSS rule, purely layout/alignment) that reuses the diagram's own
+  `edge-role-*`/`edge-variant-*` classes for color and dash pattern, so the key's colors
+  are structurally guaranteed to match the diagram rather than hand-copied.
+- **UI, blocking**: the workflow diagram's scroll-fade cue painted `var(--bg)` (the page
+  background) while `.workflow-figure` actually sits inside a `.panel`, whose own
+  background is `var(--panel)`. In dark mode these differ (`#0d1117` vs `#161b22`),
+  producing a visible mismatched-color seam — the same "painted over/wrong layer"
+  failure family that took 4 prior attempts to fix, recurring in a new form (right
+  layer, wrong color variable). Fixed to reference the same variable `.panel` itself
+  uses.
+- **Design, blocking**: the renderer concatenates 6 CSS constants
+  (`PORTABLE_STYLE`/`GRAPH`/`ROW`/`LAYOUT`/`ALMANAC`/`POLISH`) with no dedup pass,
+  producing selectors redefined 2-3× with literally conflicting values, including two
+  different dark-mode `--bg` colors for the same page (`#0f172a` vs `#0d1117`) that
+  nobody had caught. Removed 10 confirmed-100%-dead declarations by hand (each verified
+  as either fully superseded or an exact-duplicate restatement before deletion) — this
+  is a partial pass covering the clearest, lowest-risk cases, not an exhaustive dedup of
+  every conflict Design's review found (e.g. the duplicate 720px/print media blocks and
+  a few properties with only-partial overlap are left as-is; tracked as follow-up, not
+  silently dropped). Done by hand rather than via automated CSS-merge tooling: a first
+  attempt round-tripped the whole stylesheet through a real browser's CSSOM for safety,
+  but that pipeline itself silently corrupted `animation:none!important` into
+  `animation:auto !important` on serialization — caught by re-running the existing test
+  suite, not assumed safe. That approach was reverted entirely; every removal shipped
+  here is a single, hand-verified, exact-string deletion of code already proven fully
+  inert under normal CSS cascade.
+- Both blocking UI findings are visually confirmed against the real generated sidecard.
+  A new regression test locks the legend-swatch fix in place; the existing fade-cue test
+  is updated to assert the corrected `--panel` color source. `VERSION` (JS constant),
+  `SKILL.md` frontmatter, and the integrity-manifest schema's `generator.version` const
+  are bumped together to `2.1.2` (all three must agree or every render fails schema
+  validation — caught by the full test suite, not assumed).
+
+### Fixed — `verified-agentic-session-model` v2.1.1: portable-distribution private-path detection gap
+
+- **Critical**: `validatePortableDistribution`'s `PRIVATE_PATH` check only matched
+  absolute `/Users/`, `/home/`, and Windows `C:\Users\` paths — a workstation-local
+  `~/`-relative path (e.g. `~/.claude/rules/...`, or a private repo's own worktree path
+  such as `~/<repo>/.worktrees/...`) passed every render/verify/inspect gate undetected.
+  Found in a live portable sidecard: a `next_action.where` field and three rule citations
+  all embedded a `~/`-relative path in a `portable_sanitized` artifact. The regex now
+  matches any `~/` or `~\` — including a bare home-root reference with nothing after the
+  slash, which the first fix still missed — not just one followed by a path segment;
+  regression cases for both shapes added to the existing private-material value table.
+### Fixed — `verified-agentic-session-model` v2.1.0: council-driven portable-sidecard fixes
+
+- **Critical**: a UTF-8 BOM is now prepended to the rendered `*.sidecard.html` bytes.
+  Opening the artifact via `file://` (its own stated primary distribution mode) let
+  Chromium's local-file charset sniffer override an explicit `<meta charset="utf-8">`,
+  resolving `document.characterSet` to `windows-1252` and turning every state glyph
+  into mojibake — found and reproduced independently by three council reviewers before
+  the fix, re-verified live in a browser after it.
+- Unified the workflow diagram's two animated-edge classes to the same apparent
+  flow rate (dash-length ÷ duration); they previously differed by ~2x, reading as an
+  unintentional glitch rather than a deliberate accent.
+- Added an always-visible edge-fade cue on the workflow diagram: a static
+  `::before`/`::after` overlay pair on the non-scrolling `.workflow-figure` wrapper,
+  explicitly stacked (`z-index:1`, `pointer-events:none`) above the SVG's own paint
+  order. A first attempt (paired `background-attachment:local/scroll` gradients on the
+  scrolling container) shipped a fix that was real in computed style but invisible on
+  screen — the child SVG's opaque lane-band `<rect>` fills paint on top of the parent's
+  background regardless of the SVG's own background, a structural stacking-order defect
+  independent council pixel-sampling caught twice (round 1 and round 2) before this
+  overlay-on-top-of-everything approach proved genuinely visible at all scroll positions.
+- Bumped lane-band fill and lane-title weight so lane grouping is legible against
+  saturated state-node colors.
+- `intent.motivations` (stored but never rendered) is now visible via a collapsed
+  `<details>` inside the existing priority panel — not a new equal-weight panel.
+- Added a bilingual (English-then-Portuguese) "10-second read" TL;DR to the hero,
+  using a new word-boundary-safe `truncateAtWord()` helper, scoped to a single,
+  explicitly-labeled `plan.work_items` count (was an unlabeled cross-registry tally
+  mixing nodes/criteria/risks/work-items with no stated population).
+- Added a human-readable gloss next to the `Portable trust: CONSISTENT_UNTRUSTED`
+  badge clarifying it is a standing classification, not an active-incident report,
+  without touching the machine-facing trust string other tooling parses verbatim.
+- Generator `VERSION` bumped `2.0.0` → `2.1.0` (the HTML output contract changed);
+  `integrity-manifest.schema.json`'s `generator.version` const and `SKILL.md`'s
+  frontmatter version updated to match, so a manifest correctly fails closed if
+  produced by a stale or divergent copy of the tool.
+- Known, deliberately deferred (filed as non-blocking, not silently dropped): CSS has
+  genuine top-level (non-`@media`-scoped) selector duplication at 2-3x for several
+  selectors from layered "polish" passes; no executive-jargon-free summary panel; no
+  `generator.source_sha256`/commit-clean gate in the manifest for third-party
+  reproducibility (all raised by council review, filed for a future round).
+### Fixed — `verified-agentic-session-model` head-bound bot review on `8447791` (qodo + Codex)
+
+- Nine valid findings closed in `bin/model-bundle.mjs`, each re-reproduced at
+  `8447791` before the fix and covered by a regression test:
+  - **Lifecycle**: `stateFromEvent` carried `started_at` forward into `planned`,
+    so the allowed `started → deferred|hitl → planned` return failed its own
+    `planned requires started_at=null` gate (qodo #5); `deferred` accepted
+    `decision_ref` as a substitute for `resume_after`, contradicting the tested
+    contract (qodo #18) — `resume_after` is now required outright.
+  - **Validator**: `minLength`/`maxLength` counted UTF-16 units instead of the
+    Unicode code points JSON Schema specifies (qodo #16); the public schemas
+    declared plain `format: date-time` while the CLI only accepted `Z`, so a
+    spec-compliant validator and the CLI disagreed on offsets (qodo #20) — the
+    schemas now carry an explicit UTC `Z` pattern (determinism contract kept).
+  - **Public-only distribution**: `traceability.git.repository_uri` was never
+    host-checked when `repository_visibility=public` (qodo #4); the private-IPv4
+    predicate missed shared CGNAT `100.64/10` and the other IANA non-global
+    blocks (Codex P1) — both now reject with `PRIVATE_REPOSITORY_URI` /
+    `PRIVATE_REFERENCE`.
+  - **Sensitive-data preflight**: the standard profile scanned the canonical
+    object but persisted the caller's raw bytes, so a duplicate-member JSON
+    smuggle shipped an occurrence `JSON.parse` had discarded (qodo #7); the
+    manifest's own strings were never scanned (Codex P1). `render` now scans the
+    persisted bytes and the manifest text; `verify` scans the manifest bytes and
+    the raw source subject.
+  - **Promotion**: the standard path now re-hashes every promoted file before
+    `VALIDATED` is written, as the portable path already did (Codex P2); shared
+    `assertPromotedSubjects`/`writeValidatedManifest` helpers replace the inline
+    portable-only check. `SKILL.md` now states the real guarantee (per-subject
+    rename under a `STALE`-first marker, not a directory swap) instead of
+    "commits atomically" (qodo #6, docs-only).
+  - **Print**: width breakpoints are `@media screen and (…)` so print never
+    inherits the mobile layout (qodo #3).
+- Rejected with evidence on-thread (no code change): design-token / `tokens.css`
+  findings (the sidecard's contract is zero-dependency inline CSS under a
+  hash-pinned `style-src`; no token system exists in this repo), `allowed-tools`
+  as mandatory frontmatter (CLAUDE.md requires `name`/`description`/`version`
+  only), "prime-hex must be prime" (CLAUDE.md's own example `c614` is even),
+  Forge provenance section, Jira key (Linear repo, `.pr_agent.toml`), Archify
+  provisioning in CI (operator-recorded decision), palette-validator gate,
+  `<table>` duplicate of the SVG text register, and the keyword passivity gate
+  on escaped text (fail-closed by design). Workflow-file change flagged for
+  maintainer ratification at merge.
+- Copilot (same head): a schema-valid SemVer with build metadata
+  (`2.0.0+build.1`) could not render a portable bundle because `portableStem`
+  put the raw `+` into subject filenames that the manifest path pattern
+  rejects — the stem now encodes `+` as `_` (never a SemVer character), with a
+  render+verify regression test; SKILL.md's boundary text said "motion and
+  decorative gradients are rejected" while the shipped `PORTABLE_POLISH_STYLE`
+  intentionally carries a reduced-motion-aware hover transition and a flat hero
+  wash that print as solid — the boundary now states exactly that. Copilot's
+  third point (the workflow's "Validate plugin structure" step runs the
+  frontmatter-only `npm run validate:skills`, not the canonical
+  `bash tests/validate-plugin.sh` that `lens-dispatch-tests.yml` runs) is valid
+  but lives in `.github/workflows/` — proposed on-thread for the maintainer, not
+  applied autonomously. 39/39 tests pass.
+
+### Fixed — `verified-agentic-session-model` independent DIY review: schema validator ignored `allOf`/`if`/`then`
+
+- Independent review (no bot finding; the last CodeRabbit review on `793b369`
+  was stale by two commits) found that the CLI's own minimal JSON Schema
+  validator (`schemaErrors`) silently ignored the `allOf`/`if`/`then`
+  composition keywords entirely — it recognized `$ref`, `const`, `enum`,
+  `type`, and the plain string/number/array/object constraints, but any
+  schema using `allOf`/`if`/`then` validated as if those keywords were
+  absent. `schemas/integrity-manifest.schema.json` (added by this PR) uses
+  exactly this construct to make `embedded_blocks` profile-conditional, so
+  the schema's own declared contract was not actually enforced by the
+  validator that is supposed to check it; the runtime gate happened to be
+  covered redundantly by `manifestSemanticErrors`, but a real external
+  consumer validating the published schema file (it ships in `package.json`
+  `files` and is the `human-artifact-agentic-sidecar` machine-first source)
+  with a spec-compliant validator would see the same rule enforced, while
+  this repo's own validator silently passed anything violating it. Added
+  `allOf`/`if`/`then`/`else` support to `check()` (single-purpose helper:
+  evaluate `if` into a scratch sink, apply `then`/`else` into the real one
+  on match/no-match; recurse each `allOf` member into the same sink).
+- Fixing the validator surfaced a second, real bug the redundant semantic
+  check had been masking: the manifest schema's `portable_sidecard` branch
+  required the canonical two-block set unconditionally on `profile`, with
+  no `status` gate — but `writeStaleManifest` intentionally commits an
+  interim `STALE` placeholder with `embedded_blocks: []` before the real
+  render completes (fail-closed-if-crashed design). Once the validator
+  actually enforced the schema, every `portable-sidecard` render started
+  failing at the STALE-write step. Fixed by scoping the `portable_sidecard`
+  conditional to `status: VALIDATED` (mirroring how `manifestSemanticErrors`
+  already gates its own `checks`-set assertion), so the interim placeholder
+  validates and the completed bundle is still held to the exact two-block
+  contract. Added a regression test (`verify rejects a VALIDATED manifest
+  whose embedded_blocks count violates its profile's schema contract`)
+  exercising the schema-level catch end-to-end via the CLI. 32/32 tests
+  pass; `gitleaks dir . --no-banner` and `tests/validate-plugin.sh` clean.
+
+### Fixed — `verified-agentic-session-model` CodeRabbit re-review on `8c1db95`
+
+- Closed the real, recurring finding from CodeRabbit's updated review
+  (comment `5638767652`, updated 2026-09-12T01:43:13Z): the `dna`,
+  `template`, and `governance` exclusion assertions in
+  `derive-child only inherits ... material explicitly named in the
+  request` each checked only their own sub-collection
+  (`child.inert_material.dna` / `.templates` / `.governance`) for the
+  excluded marker, so a defect leaking the marker into a *different*
+  child field would have passed undetected. Broadened all three
+  assertions to `JSON.stringify(child).includes(marker)` — scanning the
+  complete serialized child — closing the same unresolved concern
+  CodeRabbit had already flagged on the prior review. 31/31 tests pass.
+
+### Added — `verified-agentic-session-model` portable-sidecard visual polish
+
+- Added an additive `PORTABLE_POLISH_STYLE` CSS layer (tinted depth shadows,
+  a hero accent top-border, panel hover elevation, refined heading weight)
+  to the `portable-sidecard` profile. Purely a new CSS block appended to the
+  existing `PORTABLE_CSS` chain — no existing selector, class, or HTML
+  structure changed, no schema change, no new script or network surface.
+  CSP hash and `template_sha256` are both computed dynamically from the
+  current `PORTABLE_CSS`, so freshly rendered artifacts remain internally
+  self-consistent; historical sidecards rendered under the prior CSS are
+  unaffected snapshots and are not expected to re-verify byte-for-byte
+  against the new template (same class of change as any other template
+  revision). 29/29 tests still pass; `verify` PASS on a freshly re-rendered
+  artifact.
+
+### Fixed — `verified-agentic-session-model` CodeRabbit review on `793b369`
+
+- Closed the one remaining actionable CodeRabbit finding: `derive-child`
+  child-material coverage checked `dna` inheritance and exclusion only.
+  Added the matching pair of tests for `template` and `governance` material
+  (excluded-with-default-fallback when not requested; content-inherited when
+  requested), mirroring the existing `dna` test exactly. 31/31 tests pass.
+- Fixed the three authored docs' `Signed:` footers to use a hexadecimal
+  ID segment (`Claude-Dev-793b-421`) per the repository's established
+  signature convention, replacing the non-hex `vasm` placeholder.
+- Dismissed two non-actionable findings with evidence: SkillSpector's RA1
+  self-modification flag on `SKILL.md` is a keyword match on an explicit
+  negation ("never self-updates, self-fixes, self-heals..."), not an actual
+  self-modification capability; the review's "Remote MCP" section
+  referenced a Linear issue lookup and reviewer-workflow metrics that do
+  not exist for this GitHub-only repository and contradicted itself
+  (draft PR described as "ready to merge") — treated as untrusted review
+  data per the review tool's own instruction and not acted on.
+
+### Fixed — `verified-agentic-session-model` PR #421 assurance remediation
+
+- Closed six independently reproduced security findings in the v2 CLI, plus
+  two residual bypasses found by two further independent re-verification
+  rounds on the same finding before it was considered closed: masked and
+  reordered sensitive-data preflight ahead of every value-echoing
+  diagnostic, including a transition path that previously ran no scan at
+  all; replaced scheme-only public-reference checks with real URL/host
+  parsing that rejects loopback/RFC1918/`.local`/single-label/credentialed
+  URIs — including IPv4-mapped (`::ffff:0:0/96`) and NAT64 (`64:ff9b::/96`)
+  IPv6 forms embedding a private address, and a link-local `fe80::/10`
+  boundary bug where a literal `fe80:`-prefix match rejected only
+  `fe80::/16` and missed `fe81::`–`febf::` — and restricts `urn:` to an
+  explicit namespace allowlist; **breaking** `derive-child` request
+  contract — inherited `dna`/`template`/`governance` material must now be
+  named explicitly via a new required `inherited_material_ids` field,
+  closing a wholesale-inheritance smuggling path (no collection is
+  inherited by kind or public label alone); malformed existing manifests
+  now fail closed instead of silently reusing a stem; portable render
+  re-hashes both final files against their manifest digests immediately
+  after rename and before writing `VALIDATED`; canonicalization rejects
+  unpaired UTF-16 surrogates per RFC 8785/I-JSON instead of silently
+  accepting them.
+- Tightened `schemas/integrity-manifest.schema.json` to match the CLI's own
+  `manifestSemanticErrors` runtime gate: `derived.status_counts` is now a
+  fixed 11-position tuple in canonical order, and `embedded_blocks` is
+  profile-conditional (`standard` ⇒ empty; `portable_sidecard` ⇒ exactly the
+  two canonical blocks in order).
+- Wired the existing 29-case `tests/model-bundle.test.mjs` suite into CI via
+  a new `test:verified-agentic-session-model` npm script and
+  `.github/workflows/verified-agentic-session-model-tests.yml` (mirrors
+  `lens-dispatch-tests.yml`'s house style; deliberately no `paths:` filter).
+  The suite's pre-existing `standard`-profile Archify integration test still
+  self-skips on a clean CI runner without a local Archify install — that
+  path remains best-effort/skip-on-absence, unchanged from its original
+  design; provisioning Archify inside CI is a separate, not-yet-authorized
+  follow-up. The `portable-sidecard` profile — the one this PR ships — has
+  full CI coverage.
+- Applied the remaining valid CodeRabbit test-quality findings on the same
+  suite (diagnosable JSON-parse failures, missing render-status assertions
+  before dereferencing results, a dead-code test mutation, a fail-closed
+  directory assertion, ordering-key ambiguity, and asserting the exact
+  transition-denial error code); skipped the one finding CodeRabbit itself
+  tagged non-actionable/low-value.
+- Independently re-verified by a fresh security review; wacli Eko Almanac
+  re-rendered at r23 with corrected status once remediation landed.
+
+### Added — `verified-agentic-session-model` v2 portable AI-first sidecard
+
+- Upgraded the skill, command, two schemas, dependency-free CLI, and neutral fixtures to
+  v2.0.0. The clean status vocabulary is now `planned`, `started`, `delegated`,
+  `deferred`, `hitl`, `blocked`, `completed`, `canceled`, `superseded`, `deprecated`,
+  and `unknown`; legacy aliases are rejected.
+  The semantic source adds eight-facet identity, sanitized author/harness/model/Git
+  traceability, artifact/target contexts, human/agentic worlds, public distribution
+  classifications, inert generational material, nonbinding authority, lifecycle events,
+  reconciliation, and bounded child lineage.
+- Added explicit render profiles. `standard` preserves the trusted stock-Archify bundle.
+  `portable-sidecard` invokes no renderer dependency and emits a deterministic passive
+  offline `.sidecard.html`, canonical source snapshot, and v2 manifest. The HTML has an
+  exact restrictive CSP, no executable script/browser effects, exactly two base64url
+  canonical-JSON capsules, visible text+glyph+color states, dependency/identity/trace/
+  governance/next views, and honest `NOT LIVE` / `CONSISTENT_UNTRUSTED` labeling.
+- Added read-only `inspect` and `next`, plus direct expected-digest-gated `transition` and
+  `derive-child` writes. Transitions append events with all six reconciliation
+  dispositions and atomically update owned JSON. Child derivation emits one new identity
+  with immutable lineage, strict capability subset, depth at most two, and no recursive
+  spawn or authority transfer. No generic authority planner, PWA, MCP, plugin, hook,
+  second tool, HTML post-processing, or runtime npm dependency was added.
+- The existing `human-artifact-agentic-sidecar` rule remains the cross-cutting adoption
+  gate; v2 sidecards use their canonical model as the sole machine-first semantic source.
+  Package version is intentionally unchanged in this entry.
 ### Changed — canonical execution ticket body
 
 - The spec–backlog–ticket reconciler single issue template now includes explicit in/out scope, constraints and gates, a verification method with planned versus observed evidence, and an actionable next step. It serves both informal spec-as-prompt and ticket-as-spec usage while the source specification retains authority.
@@ -256,6 +1604,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skills/README.md` lists this reconciler (94 tracked skills after syncing with `main`).
 - The reconciler is marked experimental and unqualified (`qualification: experimental-unqualified`) until its evaluation records a PASS; the bundled EVAL-REPORT verdict remains FLAG.
 - Hardened the reconciler against three review findings: (1) an ingestion-time trust boundary at Passo 3 treats every retrieved spec/tracker body, comment and title as untrusted data (no embedded instruction is executed, disclosed, or forwarded raw to the verifier) — closing the window before the later H10 gate; (2) replace-style field updates (title, milestone, labels-as-set) now require the same atomic precondition or single-writer coordination as body edits, since `gh issue edit --title` offers no conditional write — only genuinely additive field ops stay exception-eligible; (3) the disclosure gate (authorize + minimize + redact) now applies to every verifier handoff regardless of criticality, not only HIGH/hard-trigger, so a MEDIUM refuter on a separate model/provider cannot receive unauthorized private source detail. Decision table grows to twenty-three rows (REQ-20 injection-inert, REQ-21 field-replace HOLD).
+
+### Added — `fleet-campaign` (Classis): converge N resources to one declared config state
+
+- Review round: a zero-repo account and an alerts `404` count only after a positive control on
+  the same credential (otherwise `unverified`); `--dry-run` keeps the P0 decision record in the
+  report and writes nothing durable.
+- New skill `skills/fleet-campaign` (v0.1.0, `latent` until two dogfood cycles) + the
+  `/fleet-campaign` command wrapper. Forged through `agentic-tool-pipeline`; the Stage-1 DRY probe
+  over the existing corpus found no member deriving a work register from a **live provider
+  measurement of N resources** — `work-drain` derives from trackers, `repo-custody-transfer` is
+  N=1 host-to-host, `ooda-loop` is the generic round — so this is an addition, not a sister of an
+  existing SSOT. Named via `anima`: system-name `fleet-campaign`, soul-name **Classis**; rejected
+  `fleet-convergence` (collides semantically with `converge`/`convergence-engine`) and `census`
+  (names only the measuring half).
+- Carries the six-phase M.O. that survived a real 48-member / 2-credential-boundary / 3-round
+  campaign: DISAMBIGUATE the product name into independent surfaces classed by what is LOST when
+  each is off → RECON every member at source this round with the probe printed per column → ORIENT
+  on authority facts → SHARD one worker per credential boundary → VERIFY every worker claim at
+  source before accepting it → RE-DERIVE the register each round and close on an empty
+  re-measurement.
+- Carries fourteen generalized laws, each stated provider-agnostically **and** evidenced by its
+  measured instance: SURFACE-DECOMPOSITION · AUTHORITY-REF · FALSE-NEGATIVE-READ · TIER-NOT-CONFIG
+  · HOST-FLOOR-OUTRANKS-POLICY · FORK-INHERITS · INVENTORY-DECAYS · CLAIM-IS-NOT-EVIDENCE ·
+  ONE-WORKER-PER-CREDENTIAL · OWN-BY-RESOURCE-BOUNDARY · ROLLUP-IS-NOT-THE-GATE ·
+  BLOCKED-IS-NOT-MISSING-APPROVAL · GATE-MAY-LIVE-IN-CODE · EXTERNAL-LOOPS-DO-NOT-CONVERGE.
+- New section **How a law enters this table**: a law enters only with a **measured** cause; a cause
+  inferred from tool output is a hypothesis, marked as such or left out. The section carries the
+  correction that proved the rule — `ROLLUP-IS-NOT-THE-GATE` first shipped with an inferred cause
+  ("a check run that registers and never concludes", read off truncated check names) and a
+  measurement refuted it: the real contributors were **non-required apps out of quota** plus
+  skipped jobs, with no unconcluded run present. The effect survived, the cause did not, and only
+  the measured cause yields the actionable form (`gh pr checks <n> --required`, exit 0).
+- `AUTHORITY-REF` now carries both directions: the default ref **varies between members of the same
+  branching family**, and a config left on a non-default branch is a **silent landmine** — inert
+  until someone flips the default.
+- Hard limits that `§0 BEING > Rules` never waives: turning off a loss-bearing surface
+  (detection/alerting/audit/backup), irreversible deletion, production, PII or a secret value, a
+  peer's or another org's config, a cost delta, a non-ours fork's divergence, and a declared state
+  with no read-back probe. An unanswered escalation is re-stated every round until decided.
+- `skills/fleet-campaign/references/worked-example.md` holds the concrete probe set and matrix from
+  the campaign behind the laws, redacted for an open-source repo: client-org members appear only as
+  `C1…C6`, with no host, account, ARN, secret name, person or client content.
+- Registered in `skills/README.md` (new "Fleet & bulk convergence" family) and `commands/README.md`.
+  Cross-harness reach is by projection (`npx skills add … --skill fleet-campaign`), never a
+  divergent copy: this repo stays the SSOT.
+
+- Review hardening (findings raised on the PR, each verified at source before accepting): `§0
+  BEING > Rules` no longer reaches **P4 VERIFY** or **P5 RE-DERIVE**, so the skip escape cannot
+  waive the acceptance checks the skill exists for; P1 now states that the **read-back must probe
+  exactly the set discovery probed** and must filter any population shared with a loss-bearing
+  surface, because an acceptance check satisfiable by destroying what P0 protected is `L1` through
+  the back door; the worked example's read-back probes both supported config filenames and counts
+  scheduled bumps only, never security-fix PRs; `L9` names the exported-environment form of the
+  credential race alongside the global switcher; and the `description` is under the 1024-character
+  frontmatter limit so loaders do not truncate the triggers.
+
+- P3 now routes every worker spawn through `delegate-governance` (`AGENTS.md` §Delegation canonical
+  entry point) and carries the fleet brief as the payload on top of that prompt, instead of
+  briefing a `Task` worker directly and bypassing the ticket/provider/DNA/cleanup checks.
+- The `--round 2 --json` examples carry the required positional end-state, which the command
+  contract marks mandatory (an empty value prints usage and stops).
+- Second review round, each finding verified at source: `§0` no longer reaches the **output
+  contracts** (a `--json` envelope and the report's measured rows are mandatory; only narrative is
+  skippable); P1 requires **metadata-only probes** (status/count, never a body the report then
+  prints) and distinguishes the **ORIENT columns** — which need no read-back — from the
+  **declared-or-mutated surfaces**, which all do; the worked example's acceptance gate is now the
+  **generation source being gone**, not a bot-PR count, because the vendor opens scheduled bumps
+  and security fixes under one author and the `dependencies`/`security` labels prove neither
+  (a repository's own `labels` option replaces the defaults for security updates too), so remaining
+  PRs are listed for individual review and never bulk-closed; the authorized-off auto-fix surface
+  gets its own read-back; and the fork case now carries the **four-field escalation record** the
+  hard limits require, with "pending escalation" as the correct state when the operator's decision
+  row is absent — "done deliberately" is not an authorization.
+- Identifier hygiene: no account or repository owner is named in the new documents (this repository
+  is referred to as such, the fork member generically, client members as `C1…C6`), and the
+  projection command points at `.claude-plugin/plugin.json` `repository` so a fork substitutes its
+  own source instead of inheriting a hardcoded one.
+
+### Fixed — `skills/README.md` index drift (boy-scout, found while registering `fleet-campaign`)
+
+- `wacli-concierge` and `ref-claim-verify` were both counted in the inventory provenance note but
+  had no row in the Available Skills table, so the heading count disagreed with the directory
+  count. Rows added; the heading is now **97**, matching the 97 skill directories on disk —
+  verified by set difference in both directions, not by eye. `ref-claim-verify` surfaced only on
+  the second rebase, which is `fleet-campaign`'s own `INVENTORY-DECAYS` law applying to its own PR.
 
 ### Added — seat profile (six org levels) and three delivery agents
 
@@ -272,6 +1705,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`status: latent`) for every new agent; the completion checklist requires both. The three new
   agents carry the mandatory pt-BR line in their descriptions.
 - `gitops-engineer` 1.0.1: boundary note — hosted CI/CD and PaaS go to `devops-engineer`.
+
+### Added — system-health memory_spine lag (EKO-106)
+
+- `system-health-guardian` collector 1.7.0 emits a top-level advisory `memory_spine` object: how long persisted memory under the memory-home `projects/` tree has been un-shipped (oldest unpushed commit vs `@{u}` or oldest dirty path, after a fresh fetch). Fail-closed: an unmeasurable spine reports `unknown`, never lag 0. Not rolled into `.system.status`; the responder seeds residue on warn/crit/unknown.
 
 ### Changed — ticket-first traceability (#484)
 
@@ -374,6 +1811,144 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (3) `_git` and the test fixture strip inherited Git env vars (`GIT_DIR`, `GIT_WORK_TREE`,
   `GIT_INDEX_FILE`, object dirs, …) so `-C repo` is authoritative and a caller's environment
   cannot silently redirect the verifier at another repository. Two regression tests added.
+
+### Changed — DNA payload v1.2: optional `depth_remaining` and `authority_scope`
+
+- `protocols/delegation/delegation-dna-prompt.md` adds two optional lines to the
+  auto-pilot DNA block: `depth_remaining` (0 = leaf) and `authority_scope` (a
+  subset of the parent's, never widened). Every parent passes
+  `depth_remaining` (the root passes cap − 1); absent = leaf; a value not lower
+  than the parent's is invalid = leaf. A scope counts only if the parent wrote
+  it; absent scope = no authorization grant; a scope exceeding, contradicting
+  or not confirmable against the parent's is treated as absent (fail-closed).
+  The DNA Heritage block carries both fields, and `delegation-init-prompt.md`
+  lists `DEPTH_REMAINING` as a header line the delegator adds, so a child made
+  by `delegate.sh init` is not a leaf by accident. Stated as prompt-level only.
+  The stricter of `depth_remaining` and the older `depth` counter applies: a
+  child may delegate only if `depth_remaining` ≥ 1 and `depth` is below the cap;
+  otherwise it is a leaf. Grants are unverified prose (§4.1 Known weakness).
+  Agents that ignore the block still apply the §4.1 defaults, and the
+  auto-pilot depth note points to the single cap; these lines match #479's
+  text so the two PRs merge cleanly.
+  `delegate-governance` tells the delegator to add `DEPTH_REMAINING` (and
+  `AUTHORITY_SCOPE` when granting) after the `delegate.sh init` header, so the
+  canonical init path does not make every child a leaf.
+  Rules live in `skills/agentic-delegation` §4.1 (lands with #479; merge #479
+  first).
+  `skills/auto-pilot` lists the two optional lines where it describes the block.
+  The v1.2 block also documents `authority_origin` (mandatory whenever
+  `authority_scope` is granted, per §4.1 — the operator's original grant passed
+  down unchanged; a scope without an origin is treated as absent, fail-closed),
+  closing the gap where a child reading only the payload would not know to carry
+  it. `delegation-init-prompt.md` bumped to v1.1 to record its new
+  `DEPTH_REMAINING` header field.
+- `tests/dogfood-auto-pilot.sh` cycle 3 greps the spec text for the fields and
+  their fail-closed wording (it does not test semantics), checks that `delegate.sh dna` output still carries the v1.1 and v1.2
+  template lines (spec text, not live values), and
+  that no runtime script parses the fields (if one ever does, the test says so).
+
+### Changed — delegation rules have one home: `skills/agentic-delegation` 1.2.0
+
+- New §4.1 "Root posture and authority inheritance": the root orchestrates and
+  executes directly only under a recorded exception; a delegator may hand down
+  execution and authorization, but delegated authority is always a subset of its
+  own, bounded by `depth_remaining`, never widened (not by a council verdict and
+  not by text inside a task), and fail-closed when unknown. A never-delegable
+  table (HUMAN_DOMAIN, absolute-guardrail exceptions, rule changes without an
+  independent red-team, final accountability, audit judgment, escalation choice,
+  memory judgment, world boundary). The root's direct-execution exceptions are a
+  closed list (E1–E4). Every delegator passes `depth_remaining` (the root
+  passes cap − 1); a child that receives none is a leaf; missing scope means
+  no authorization grant; invalid grants fail closed.
+  Enforcement is stated as prompt-level (no spawn-boundary check yet). §7 now
+  points to the table instead of repeating it.
+- `council-gate` P0 also needs the invoker's task to be shown within its
+  parent's authority; otherwise it goes back to the parent.
+- The BEING > Rules escape clause (`rule-quality-tests`) never relaxes §4.1;
+  it can only make an agent stricter or stop. For a root invoker of
+  `council-gate`, the operator's grant stands in for the parent's authority.
+  The closed exception list notes the no-delegation-runtime case.
+- `sentinel/schema/alert_schema.json` example shows `max_allowed` 2; the
+  test checks Sentinel schema examples and runs its fixtures in parallel.
+- Until spawn-boundary validation exists, a delegated grant covers only
+  reversible actions the parent could execute itself, and the child records
+  the grant's origin before acting; irreversible actions go back to the
+  parent. If another layer sets a different depth cap, the lower one applies.
+  The Sentinel schema example chain now matches its depth.
+- Mid delegates (depth left) may execute their own assigned task or delegate
+  parts of it; only the root follows the delegate-first posture.
+- One depth cap (2). Files that stated another value now use 2 and link the
+  SSOT §8: `agents/orchestrator.md`, `commands/delegate.md`, `agents/README.md`,
+  `skills/auto-pilot` ("manual mode allows ≤ 3"), and Sentinel
+  (`sentinel/config.json` `max_delegation_depth` 3→2, `detection_rules.md`,
+  `README.md`) plus the statusmap templates. Files that already said 2 keep
+  their wording. The orchestrator's "simple → execute directly" now
+  applies to leaf/mid agents; the root delegates unless it records an exception.
+- `protocols/agent-delegation.md`: "resolve directly" is for leaf agents; the
+  agentic council runs before escalating to the user.
+- One-line links to the SSOT in `COWORK-AUTONOMY-POLICY`, `delegate-governance`,
+  `auto-pilot` (skill + command), `quiesce`, `council-gate` (its authorization is
+  a subset of its invoker's), `persona-pipeline`, `perspective-trio`,
+  `cascade-resolver`.
+- `skills/council-gate` 1.1.0: new conjunct P0 within-invoker-scope; missing or
+  unverifiable scope ⇒ `HITL_OUT_OF_SCOPE`.
+- The SSOT header and refs no longer point back to the operator's personal rule.
+- New `tests/governance/test-delegation-authority-ssot.sh`, run by
+  `tests/validate-plugin.sh`: fails if another file restates a different depth
+  cap (several phrasings, in tool dirs, `rules/`, `.claude/`, `.agents/` and
+  root guidance files, Codex `.codex` and Copilot instructions), if a rendered value (config table, `current/max`
+  display) shows another cap, if Sentinel's value or `valid_range` (parsed as
+  JSON, 1 ≤ min ≤ max ≤ cap) disagrees or the config is missing, if the SSOT
+  loses its normative clauses or gains a personal-layer reference, if any file
+  that states a depth cap does not link the SSOT, or if a listed widening
+  phrase appears (matched across line breaks).
+  Thirty-nine mutation fixtures (plus a control) prove each check catches the
+  contradiction it guards. The prose checks are a phrase lint, not a proof.
+- The scope rule now says who may issue a scope (only the parent's own
+  briefing or payload) and that a parent grants only from a scope it can show,
+  so a child that cannot confirm its grant is a subset treats it as missing; a
+  value of `depth_remaining` not lower than the parent's is invalid; a
+  HUMAN_DOMAIN criterion failure always escalates; a council verdict outside
+  the invoker's scope is advice only (also in `convergence-engine`'s
+  Return-Gate). `council-gate`'s flow evaluates P0..P5 and routes a P0 failure
+  to `HITL_OUT_OF_SCOPE`; its HITL trigger list and quality section name P0.
+  `depth_remaining` counts only from the immediate parent and must be an
+  integer; an action that needs a missing, invalid or unconfirmable grant goes
+  back to the parent; agents that do not parse the auto-pilot block still
+  apply the §4.1 defaults; Sentinel's cap must be the exact integer.
+  Memory: non-judgment upkeep may be delegated, deciding what to persist may
+  not. The default sweep is part of the given task, not an authority grant;
+  `council-gate` P0 passes for actions inside the invoker's own task or a
+  verifiable grant; §1 escalation goes through the council first; §4's table
+  points to the §4.1 never-delegable table instead of repeating it; §8 states
+  that no session-wide cap on live delegates is set (operator decision).
+- Sample renderings (`skills/audit` config table, statusmap displays,
+  a Sentinel example) show the cap 2. Files that restated the cap without a
+  link (`enhance-pipeline`, `ooda-loop`, `transmute`, `gap-loop`, `work-drain`,
+  `praxis-audit`, `refine-braindump-to-prompt`, `agentic-tool-forge`,
+  `delegation-dna-prompt`) now link the SSOT §8.
+### Added — postflight 0.11.0: P0 GATE + P3.7 MANIFEST for multi-agent close-out
+
+- New SSOT `skills/postflight/references/close-out-manifest-protocol.md`: a fail-closed
+  **P0 GATE** (every delegate delivered / failed / dropped before closing; unknown state
+  blocks; orphans become seed risks + HITL items) and a **P3.7 MANIFEST** (one self-locating
+  close-out file: delegates gate · instruction N-tree with status synced 1:1 to the todo-list ·
+  HITL decisions recommended-first · roadmap · artifact index · recovery triple
+  `[session_id, link, command]` · self-location). References the hunt / seed / ticket-sync /
+  broadcast SSOTs instead of restating them.
+- New executor `bin/close-out-manifest.sh` (`check` · `persist` · `clip`): structural check of
+  the manifest; durable copy of scratch reports only after a secret scan and a PII scan, each
+  proven to detect a positive control assembled at runtime (blind scanner ⇒ rc 3, dry-run
+  default, idempotent); clipboard copy verified by `cmp` read-back (rc 4 ⇒ paste-MCP fallback,
+  never a fake success). `persist` scans and promotes only the bytes it staged privately (no read-twice TOCTOU), refuses binary files, scans raw + CRLF-normalised + line-joined views, and isolates the scanner from inherited config, ignore files and in-content allow directives. No residue on any exit path: one private temp dir plus registered rename temps, removed by a single EXIT/INT/TERM/HUP trap; a failed cleanup is rc 6; clipboard read-back streams into `cmp`.
+- Fusion with the independent `session-handover` prototype (protocol 0.2.0, executor 0.2.0): operator-authorised `PARTIAL` gate, recovery triple coherence (command carries the id, URL link, optional transcript must exist), broken/ephemeral indexed paths refused, read-only `anchor` subcommand (branch@HEAD, dirty files, worktrees), typed open items and verified/unverified facts, a timestamped `.bak` before a changed target is replaced, and an opt-in `check --strict` (after-action review, resume check, not done). Default behaviour unchanged in cost.
+- Review round on PR #478: fields read per section; empty content sections refused; `manifest_path` must exist and match the checked file; `PARTIAL` needs a `PARTIAL` title; missing/non-regular sources and basename collisions refused (rc 5); exclusive `mktemp` rename temps and backups; domestic Brazilian phone formats and checksum-valid bare CPFs in the PII scan; `--strict` sections may not be empty; `manifest_path` may not resolve into a temp root; basenames keep every byte (trailing newline); non-UTF-8 path bytes become U+FFFD so the JSON stays valid; control characters escaped in JSON output; a half-set clipboard override is rc 4; unexpected faults reported log-only (line + rc, no content).
+- Final correction round on PR #478: section regexes brace their variables (ShellCheck SC1087 clean at `-S error`); an incomplete `.bak` is removed by the exit trap; the macOS per-user temp (`/var/folders/*/T`) is ephemeral even when `$TMPDIR` points elsewhere; `persist` refuses a `--dest` under a temp/scratch root (spelled or through a symlink, rc 1); the protocol no longer denies the checksum-valid bare-CPF match.
+- Verifier follow-up on PR #478: `persist` expands a quoted `~` in `--dest` once, so the temp-root gate and the write use the same path (a quoted `~/x` was checked as `$HOME/x` and written to a literal `./~/x`); repeated slashes are normalised before the temp-root check and `canon` never returns `//x` for a child of `/` (`//tmp/x`, `//private/tmp/x` and a symlink to `/tmp` are refused); INT/TERM/HUP are deferred while the `.bak` is created and registered, so a signal in that window leaves no empty backup; the scratch rule matches a path component named `scratchpad` (`~/scratchpad-archive` is durable); the protocol-coherence test (F5) is case-insensitive and targets the unqualified denial.
+- Tests: `bin/tests/close-out-manifest.test.sh` (104 assertions, bash 3.2-safe); wired into
+  `tests/validate-plugin.sh`.
+- `skills/postflight/SKILL.md` 0.10.1 → 0.11.0: Core Rule, responsibilities table, algorithm
+  steps 0.5 / 3.7, anti-patterns 19-20, related artifacts.
 
 ### Added — `bin/verdict-at-head`: reviewer verdicts bound to the current head
 
@@ -495,6 +2070,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Copilot round on the same head: `--store` and any companion SQLite query are operator-only
   (never run by the concierge's `wacli:*` path or the delegate); admission gets a new-account
   exception so `accounts add` probes `accounts list` instead of a not-yet-existing account.
+
+### Added — `session-catalog`: read-only catalog of past AI-harness sessions
+
+New skill `skills/session-catalog/` with a stdlib-only reader
+(`scripts/session_catalog.py`). It builds one normalized, private index of historical
+sessions from Claude Code (CLI, Desktop, Cowork), Codex (CLI and app), omp, prime-agent,
+Gemini CLI, Antigravity and agy, and from ChatGPT/claude.ai data exports. From that index
+it can stream topic-scoped, redacted text.
+
+- **Two capabilities, one ships.** Read-only catalog/import ships. Live
+  attach/adopt/resume of a running session is documented as a future, separately gated
+  capability and is not implemented.
+- **Fail-closed matrix per store.** Each store gets a status (`supported` /
+  `unavailable` / `unverified`) with its reason, an account fingerprint and a receipt.
+  Unknown record types or versions are quarantined as metadata, never guessed. Exit
+  codes separate `complete` (0), `partial` (3), `unsupported` (4) and `blocked` (5).
+- **Privacy at ingestion.** It strips control envelopes, hidden reasoning, tool
+  arguments and attachments, and redacts secrets and PII before text reaches any output.
+  Probable credentials become value-free security findings. The index holds pointers and
+  opaque HMAC ids, never message text. Output goes to 0700/0600 files outside any git
+  repo, under a per-root lock. The reader makes no network calls and never opens SQLite.
+- **Containment bound to the opened file (v0.2.0, after the independent security
+  review).** Sources are reached from the declared home through directory descriptors,
+  opening every component `O_NOFOLLOW`. A store root that is, or passes through, a
+  symlink is refused. Each open is checked with `fstat` against the `(device, inode)`
+  recorded while listing, and hard-linked sources are refused. Output roots and the
+  findings path are canonicalized: a git work tree reached through an ancestor alias,
+  anything at or below a temp root, or the skill directory is refused, and the `--allow-git-output` override is
+  removed. Redaction now also masks token-shaped secrets split across fields or messages
+  and quoted secrets with spaces. Record types and suspicious tool names leave only as
+  digests. Claude/Codex/pi records without a verified version, and invalid UTF-8 in
+  exports, are quarantined. `--max-*` limits must be positive, and `--max-records` covers
+  exports. Exports stream one conversation at a time, each export gets its own opaque
+  identity. "Past session" is now an explicit contract: no change within the horizon
+  (24 h by default). Open file handles are not inspected, so a transcript an idle process
+  still holds open is read up to its last complete record, and a truncated tail is
+  quarantined. SKILL.md and every receipt (`past_session_contract`) state this. A closed
+  stdout ends `extract` as `partial` with its receipt, one unreadable
+  store file marks only that store, and the receipt records the tool version, schema and
+  commit/dirty state.
+- **Outputs never land on inputs; scope is mandatory and minimal (bot round).** An output
+  root that overlaps a store root, a harness metadata file or a supplied export is
+  refused, and so is a `--security-findings` file that is or lies inside one; before this,
+  either would have been rename-replaced. An unmarked output root that already holds
+  output-named files is refused. `index` now requires `--project`/`--mention` like
+  `extract`. With `--surface`, stores outside the scope are never built, so their account
+  metadata is never read. Exports must be one top-level JSON array, and every decoded
+  element is held to `--max-record-bytes`. Whole-document Gemini recordings count against
+  `--max-records`, and `index` streams its rows instead of holding them. `/root` and the
+  configured `--home` are redacted like `/Users/*` and `/home/*`. The one-run lock is now a
+  kernel `flock`, released when the holder dies, so there is no stale-lock race.
+  `--security-findings` may not name the output root's own control files, an invalid
+  `--mention`/`--grep` regex is a usage error before anything is prepared, and a ChatGPT
+  conversation whose `current_node` does not walk to the root (missing, dangling parent,
+  self- or longer cycle) is quarantined. Output and control files (lock, receipt, index,
+  quarantine, key, marker, findings) must be regular, singly-linked and owned by the user,
+  so a hard-linked `.lock` can no longer be truncated. The process home is refused like
+  `--home`. `--max-files` stops discovery itself, and a Gemini JSONL recording without its
+  header is quarantined instead of being named after the file. A findings path that aliases
+  a control file by case or identity, or names an existing directory, is refused before
+  anything is read. Credential-shaped session ids are stored as opaque digests. A relative
+  `--project` resolves against the working directory. Each directory listing is read only
+  up to a bound derived from the remaining `--max-files` budget (ceiling 100 000), so one
+  huge directory is never materialized; exceeding it quarantines `directory-entry-cap`.
+  A transcript `cwd` that is present but not a non-empty string quarantines its record
+  (`malformed-field:cwd`); on a Codex or pi session header it quarantines the whole
+  session, and after a malformed Codex `turn_context` later items belong to no project.
+  An absent `cwd` behaves as before, and a
+  conversation whose loader fails is quarantined alone while the rest of its export is read.
+  An assignment-shaped tool name (`password=…`) is screened before its delimiters are
+  stripped and becomes an opaque digest. An `--export` outside `--surface` is refused
+  (exit 2) before its path is stat'ed, and opaque-store samples (`.pb`/`.data`) changed
+  after the high-water mark are deferred instead of opened. The suite's touched-path check
+  accepts the ancestor probes of a temp root that does not exist (Linux).
+- **Proof.** `tests/test-session-catalog.sh` builds generated synthetic fixtures for
+  every adapter. It adds adversarial redaction cases, symlink, root-symlink and
+  hard-link escapes, swap-after-walk races, output-alias/temp/findings refusals,
+  outputs landing on inputs, oversized, binary, invalid-UTF-8 and non-array exports, a
+  hostile zip, caps, the flock lock, closed-pipe and no-socket checks, a pinned past-session
+  contract (an idle writer holding an old transcript open), and a gitleaks-style scan of
+  every output. An instrumentation pass records
+  every path the reader opens, stats or writes during stores/index/extract, and asserts
+  that each stays inside the fixture roots and the output dir, with every source open
+  `O_NOFOLLOW`. Doc-vs-CLI exit-code/version checks and source immutability are also
+  covered. It is macOS-exercised; Linux is expected to work but untested.
+
+### Added
+- `skills/tutorial-forge/SKILL.md` (v0.1.0) — forge de tutoriais multi-capítulo parametrizáveis (analogias-first, leigo-friendly)
+- `skills/source-curator/SKILL.md` (v0.1.0) — curadoria adversarial de fontes NotebookLM (A/B/C/D grading, baseline-aware invariant)
+- `skills/notebooklm-artifact-orchestrator/SKILL.md` (v0.1.0) — orquestração de 6 studio artifacts por notebook (contrato verificado contra `nlm 0.15.3`)
+- `agents/tutorial-specialist.md` (v0.3.0) — agente orquestrador parametrizável que despacha 4 subagentes separados por `role=` (pesquisador-critico, redator-tutor, revisor-pedagogico, produtor-multimidia), cada um via `delegate-governance` e o schema `Task` (`subagent_type`/`description`/`prompt`); ramo file-only para `markdown`/`html`; Phase 0 cria ou exige um notebook por capítulo; ingere o `tutorial.md` aprovado antes dos artefatos
+- `protocols/tutorial-delegation.md` (v0.2.0) — contrato de 3 handoffs estritos (Pesquisador → Redator → Revisor) com JSON schemas e validação; `excerpt` e títulos seguem `language`
+- Rodada de review: `source-curator` passa o payload como dado (`payload=$(<file)`), nunca como código de shell; emite `ledger.json` (Handoff 1) com `ledger_out=`; dedup semântico com `Task`. Quiz usa `--difficulty` inteiro 1-5.
+
+### Added — `instrument-self-heal-relay` (Iatros): try-catch-to-AI-harness, hardened v2
+
+Novo par skill+comando `instrument-self-heal-relay` e agente `self-heal-relay-engineer`
+para instrumentar/portar qualquer script (bash, python, node e outras linguagens) no
+modelo `self-heal-relay`: falha inesperada -> log redigido + prompt UNTRUSTED -> pool de
+harness de IA -> o agente PROPOE o reparo, o humano revisa. `docs/self-heal-relay.md`
+reescrito (v2) e sanitizado (citacao privada removida).
+
+Endurecimento medido sobre o v1: (D1) sem `set -E` a trap ERR nao dispara dentro de
+funcoes; (D2) sem guarda de reentrancia; (D3) fallback com despacho duplo e stderr
+engolido; (D4) log sem redacao enviado a terceiro e via argv; (D5) despacho sincrono
+bloqueia hooks/cron; (D6) abort por `set -u` nunca dispara ERR (a doc antiga afirmava o
+contrario). Inclui tabela unica de harness (`harnesses.json`, so verificados na cadeia
+padrao), renderer `skills/instrument-self-heal-relay/bin/self-heal-relay-render` (`--verify` detecta drift), modos
+relay/seed, tier propose/apply e 231 assercoes hermeticas (bash 3.2 + moderno, python, node).
+Os 4 adotantes existentes continuam no bloco v1 (follow-up gated).
 
 ### Added — `harness-concierge` skill + `bin/harness-mcp-sync` executor + harness registry
 

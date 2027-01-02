@@ -156,7 +156,7 @@ Exit codes ([C06]): `0` success · `1` error · `2` warning/FLAG.
 
 ## 8. Governance + sunset
 
-- **PR + bot-convergence** for any tool mutation (Copilot/qodo/CodeRabbit per `.claude/rules/pr-reviewer-communication.md` + `[C07]`).
+- **PR + independent review of the current head** for any tool mutation (a bot that did review, or a DIY review, per `.claude/rules/pr-reviewer-communication.md` + `[C07]`).
 - **Worktree** mandatory ([C04]).
 - **Anti-theater 8Q REALITY** on every report/recommendation (real? not-theater? not-hallucinated? not-invented? viable? applicable? implementable? useful?).
 - **DUED sunset** (qualitative, not counter-based): deprecate a dimension/method when contradicted by a newer standard, domain ceases, empirical learning supersedes, operator retracts, ≥3 false-positive contexts, or an elegant replacement emerges.

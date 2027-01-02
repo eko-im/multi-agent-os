@@ -1,0 +1,12 @@
+[Unit]
+Description=res-guard resource guardian (non-destructive housekeeping + alerts)
+Documentation=https://github.com/eko-im/multi-agent-os/tree/main/skills/system-health-responder/fleet
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/res-guard --apply
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=20%
+MemoryMax=256M
+TimeoutStartSec=30min

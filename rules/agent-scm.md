@@ -173,6 +173,8 @@ ANTI-PATTERNS:
 
 ### OP-3: Local Review
 
+Bots sao consultivos. TETO de 5 min, SOMADO, para os passos 1 e 2.
+
 ```
 INPUT (obrigatorio):
   - base_branch: NAO informe: recarregue a base PERSISTIDA pelo OP-1
@@ -189,10 +191,15 @@ EXECUCAO:
      sobrevive entre operacoes, entao leia do arquivo do OP-1.
        BASE_REF=$(cat "$(git rev-parse --git-dir)/BASE_REF" 2>/dev/null) || BASE_REF=""
        [ -n "$BASE_REF" ] || { echo "fail-closed: BASE_REF nao persistida -- recrie pelo OP-1" >&2; exit 1; }
-  1. PRIMARIO: cr review --base "$BASE_REF" --config {config_file}
+     DIY ja executada para ESTE head (SHA revisado = `git rev-parse HEAD`)?
+     Pule 1 e 2: nenhum bot e chamado.
+  1. 1a OPCAO: cr review --base "$BASE_REF" --config {config_file}
+     (rode com `timeout`, como no pr-governance-unified Step 3. Aviso de rate
+      limit, 429, cota, falta de login, "no files to review" ou saida vazia =
+      NAO revisou, mesmo com exit 0. Achado impresso sempre se trata.)
      (`--plain` foi REMOVIDO na 0.7.x; texto plano ja e o modo default.
       Para saida estruturada por agente use `--agent`.)
-  2. Se o PRIMARIO falhar: FALLBACK `qodo review --base "$BASE_REF" [pathspec...]`
+  2. Se o passo 1 falhar e restar tempo no teto: FALLBACK `qodo review --base "$BASE_REF" [pathspec...]`
      (SEM `--base` o Qodo diffa contra o default do repo: numa mudanca empilhada
       ou de base nao-default ele revisaria OUTRO diff e ainda assim liberaria o
       push. Ver a referencia de CLI deste arquivo.)
@@ -200,9 +207,11 @@ EXECUCAO:
       Exige repo conectado; senao falha com `repo_not_connected`.
       Rode SOMENTE quando o primario falhar -- em sequencia incondicional
       um review bom do CodeRabbit e derrubado pelo erro do Qodo.)
-  3. Se ambos indisponiveis: NAO pule a revisao. Execute a passagem DIY e
-     DIVULGUE no corpo do PR qual primario faltou e por que. Bot reviewer
-     no PR NAO substitui a revisao local exigida.
+  3. Se nenhum revisou dentro do teto: NAO espere e NAO pule a revisao. Execute
+     a revisao DIY (revisor != autor, contexto novo) ANTES do push e REGISTRE no
+     PR logo depois de abri-lo (OP-5): revisor, SHA, motivo (qual bot faltou e
+     por que), grau de independencia e achados.
+     Regra completa: pr-governance-unified Step 7.
 
 CLASSIFICACAO DE FINDINGS:
   | Categoria | Prioridade | Acao |
@@ -215,7 +224,7 @@ CLASSIFICACAO DE FINDINGS:
   | Informational | Skip | Ignorar |
 
 OUTPUT:
-  - review_tool: string (coderabbit|qodo|skipped)
+  - review_tool: string (coderabbit|qodo|diy)
   - findings: list[{category, priority, description}]
   - action_required: boolean
 
@@ -271,6 +280,7 @@ EXECUCAO:
        --body "$(cat <<'EOF' ... EOF)"
      (--base OBRIGATORIO: sem ele o gh usa a branch DEFAULT do repo e um PR
       empilhado seria aberto contra a base errada.)
+  3. Revisao do OP-3 foi DIY: registre-a agora em comentario do PR.
 
 TEMPLATE PR BODY:
   ## Summary
@@ -294,17 +304,25 @@ ANTI-PATTERNS:
   ✗ Titulo > 70 chars
 ```
 
-### OP-6: Bot Review (Opcional)
+### OP-6: Bot Review (consultivo, nunca aguardado)
 
 ```
 INPUT:
   - pr_number: integer
-  - ttl_minutes: integer (default: 30, 0 = skip)
+  - ttl_minutes: integer (default: 4, SEMPRE < 5, 0 = nao esperar)
 
 EXECUCAO:
   1. gh pr view {pr_number} --json comments,reviews,statusCheckRollup
-  2. Se ttl > 0: monitorar ate ttl ou ate todos os checks passarem
-  3. Classificar findings (mesma tabela de OP-3)
+  2. Head ja tem revisao independente (OP-3): NAO espere de novo.
+     Senao, se ttl > 0: olhar os bots ate ttl. Aviso de rate limit ou cota encerra a
+     espera na hora. (CI obrigatorio nao entra no teto: tem de ficar verde.)
+  3. Sem revisao de bot no head atual: revisao DIY registrada no PR.
+     Silencio, rate limit ou check verde sem revisao NAO e aprovacao.
+  4. Classificar findings (mesma tabela de OP-3). Achado ja publicado sempre
+     se trata. CHANGES_REQUESTED ativo bloqueia em QUALQUER commit: de pessoa,
+     ate ela liberar; de bot, ate cada achado ser corrigido ou
+     refutado com evidencia e a DIY confirmar no head (ai o mantenedor decide).
+     O agente NUNCA dispensa a revisao.
 
 OUTPUT:
   - checks_status: passing|failing|pending
@@ -330,7 +348,7 @@ DECISION MATRIX:
   | Inconclusive | ESCALAR ao user (NUNCA merge) |
 
 ANTI-PATTERNS:
-  ✗ Merge sem nenhum review (local ou bot)
+  ✗ Merge sem review independente no head atual (bot que revisou ou DIY)
   ✗ Merge com P0 unresolved
   ✗ Merge sem user confirmation em caso de duvida
 ```
@@ -586,9 +604,10 @@ acli jira issue create --project VKS --type Task --summary "..."
 
 ```
 1. NUNCA git checkout/switch no main repo (usar worktree)
-2. NUNCA push sem local review (CLI indisponivel -> passagem DIY + divulgacao
-   no corpo do PR; rate-limit NAO e dispensa de revisao)
-3. NUNCA merge sem nenhum review (local OU bot)
+2. NUNCA push sem local review (CLI ausente, limitada ou alem do teto de 5 min
+   -> revisao DIY + registro no PR; rate-limit NAO e dispensa de revisao)
+3. NUNCA merge sem review independente no head ATUAL (bot que revisou OU DIY
+   registrada; autorrevisao e check verde sem revisao nao contam)
 4. NUNCA force-push sem autorizacao LITERAL do user
 5. NUNCA --no-verify (investigar hook failure)
 6. NUNCA --amend apos hook failure (cria NEW commit)

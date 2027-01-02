@@ -98,7 +98,7 @@ _ABANDONED_FLAGS = frozenset(
     {"abandoned", "stale", "archived", "deprecated", "404-not-resolving"}
 )
 
-_OWN_REPO = "ekson73/multi-agent-os"
+_OWN_REPO = "eko-im/multi-agent-os"
 _OWN_LICENSE = "MIT"
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.S)
 

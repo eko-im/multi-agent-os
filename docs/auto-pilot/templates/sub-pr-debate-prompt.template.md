@@ -17,7 +17,7 @@
 
 ## 🔗 Master-PR cross-link
 
-- **Master-PR**: `<link to master-PR>` (e.g., `ekson73/multi-agent-os#123`)
+- **Master-PR**: `<link to master-PR>` (e.g., `eko-im/multi-agent-os#123`)
 - **Goal of this sub-PR**: `<one-sentence statement of the divergence to be resolved>`
 - **Merge order**: this sub-PR merges **before** master (sub-PR verdict feeds master ACT 4)
 

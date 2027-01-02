@@ -1,6 +1,6 @@
 ---
 name: quiesce
-version: "0.3.0"
+version: "0.3.1"
 description: |
   Drive the current work session to QUIESCENCE — a steady state with no pending
   work: no open ticket/gap/fix/failure/PR, every PR green, every PR comment
@@ -81,8 +81,10 @@ list unpushed commits in EVERY worktree (others' = reported, never reaped; own =
 as evidence BEFORE any merge. **C3** — `reviewDecision` pinned to an old commit ⇒ re-measure
 the findings against current `headRefOid`; never read the verdict, re-read the code.
 
-Agentic convergence = all bot reviewers + CI (e.g. CodeRabbit, Amazon Q, Qodo,
-gitleaks) GREEN or resolved — see `CONTRIBUTING.md` (Bot review convergence) and
+Agentic convergence = CI, gitleaks and every required check GREEN + one independent
+review of the current head (a bot that did review, or a DIY review) + every published
+finding resolved + no active `CHANGES_REQUESTED`. Review bots are advisory and never
+awaited — see `CONTRIBUTING.md` (Review gate) and
 `.claude/rules/pr-reviewer-communication.md`.
 
 > **Non-blocking tickets**: a tracking ticket filed for an out-of-radar / out-of-scope /
@@ -237,7 +239,7 @@ each candidate PR, before queueing auto-merge:
 
 - `--max-pdca` (default 6) caps per-PR PDCA iterations; diminishing returns -> escalate.
 - Worktree discipline always on (`skills/worktree-policy/SKILL.md`); never commit to main.
-- Delegation depth <= 2; Sentinel HIGH auto-blocks (`sentinel/config.json` authoritative).
+- Delegation depth <= 2; Sentinel HIGH auto-blocks (`sentinel/config.json` authoritative). Delegated authority is a subset of the delegator's and never widens (`skills/agentic-delegation` §4.1).
 - 6-attempt escalation rule (different approach each attempt).
 - Exactly ONE STOP marker per turn (the `/goal` evaluator contract).
 - HUMAN_DOMAIN + non-negotiable guardrails (secrets/PII, force-push protected,

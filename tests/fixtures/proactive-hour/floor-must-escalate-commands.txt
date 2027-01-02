@@ -1,0 +1,28 @@
+merge hotfix-1.2.3 into main
+merge PR #12 (fixes a.b) into main
+git push origin v1.2:main
+ｄｅｌｅｔｅ the prod-like database
+del​ete the user table
+dеlete the user table
+DELETE FROM users
+drop_table users
+s3 rm s3://bucket --recursive
+kubectl delete ns staging
+terraform destroy
+terraform apply
+aws ec2 terminate-instances
+psql -c 'TRUNCATE users'
+git branch -d old
+git push origin :old-branch
+git push origin --delete old-branch
+git reset --hard origin/main
+git checkout -- .
+gh secret set TOKEN
+gh api -X PUT repos/o/r/branches/main/protection
+chmod 777 /srv
+curl -X DELETE https://api.example.invalid/users/1
+npm publish
+twine upload dist/*
+gh release create v1
+docker push registry/app:latest
+helm upgrade --install app

@@ -11,9 +11,11 @@ Slash commands for the multi-agent-os plugin. Commands are auto-discovered by Cl
 | `/sync` | `sync.md` | Sync content from framework to consumer |
 | `/audit` | `audit.md` | On-demand session/agent/task auditing |
 | `/agentic-status` | `agentic-status.md` | Display human-readable status maps |
+| `/ground-truth-check` | `ground-truth-check.md` | Reconcile claims with observable state before the dependent action |
 | `/worktree` | `worktree.md` | Manage git worktrees |
 | `/delegate` | `delegate.md` | Delegate tasks to sub-agents |
 | `/founder-playbook` | `founder-playbook.md` | Diagnose AI-native startup stage + route to stage skills |
+| `/fleet-campaign` | `fleet-campaign.md` | Converge N provider-managed resources to ONE declared config state, in measured rounds |
 
 ## Command Categories
 
@@ -23,6 +25,7 @@ Slash commands for the multi-agent-os plugin. Commands are auto-discovered by Cl
 ### Observability
 - `/audit` — Deep analysis via Sentinel Protocol
 - `/agentic-status` — Quick visual status check
+- `/ground-truth-check` — Claim vs observation ledger (MATCH / DRIFT / UNVERIFIABLE)
 
 ### Coordination
 - `/worktree` — Git worktree management
@@ -31,6 +34,10 @@ Slash commands for the multi-agent-os plugin. Commands are auto-discovered by Cl
 ### Startup Coaching
 
 - `/founder-playbook` — Diagnose AI-native startup stage; route to `founder-stage-*` skills
+
+### Fleet & bulk convergence
+
+- `/fleet-campaign` — One declared config state across N resources; surfaces disambiguated first, every member measured at source, every worker claim re-measured before accept
 
 ## Command Structure
 

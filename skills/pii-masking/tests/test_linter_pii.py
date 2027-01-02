@@ -270,6 +270,85 @@ def test_globs_skip_dot_git_dir(tmp_path):
     assert "111.***.***-35" not in result.stdout
 
 
+# ── Paths flag: hidden folders and patterns that leave the root ────────────
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [".github/*.yml", "./.github/*.yml", "././/.github/*.yml", "./**/*.yml", "**/*.yml"],
+)
+def test_paths_reads_hidden_folder(tmp_path, pattern):
+    hidden = tmp_path / ".github"
+    hidden.mkdir()
+    (hidden / "a.yml").write_text(f"cpf: {VALID_CPF_FORMATTED}\n", encoding="utf-8")
+    result = _run_cli(["--paths", pattern, "--fail-on-match"], cwd=tmp_path)
+    assert result.returncode == 1
+    assert "111.***.***-35" in result.stdout
+    assert "warning" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "../outside/*.yml",
+        "./../outside/*.yml",
+        "sub/../../outside/*.yml",
+        "sub/..",
+        "{outside}/*.yml",
+        "/*.yml",
+    ],
+)
+def test_paths_outside_root_is_refused(tmp_path, pattern):
+    root = tmp_path / "repo"
+    outside = tmp_path / "outside"
+    (root / "sub").mkdir(parents=True)
+    outside.mkdir()
+    for leaky in (root / "in.md", outside / "out.yml"):
+        leaky.write_text(f"cpf: {VALID_CPF_FORMATTED}\n", encoding="utf-8")
+
+    # A valid pattern first: nothing is reported when another one is refused.
+    result = _run_cli(
+        ["--paths", "*.md", "--paths", pattern.format(outside=outside)], cwd=root
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "linter_pii: --paths pattern must" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("pattern", ["", ".", "./", "./."])
+def test_paths_empty_pattern_is_refused(tmp_path, pattern):
+    result = _run_cli(["--paths", pattern], cwd=tmp_path)
+    assert result.returncode == 2
+    assert "linter_pii: --paths pattern must" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_paths_two_dots_inside_a_name_are_allowed(tmp_path):
+    (tmp_path / "a..b.md").write_text(f"{VALID_CPF_FORMATTED}\n", encoding="utf-8")
+    result = _run_cli(["--paths", "a..b.md", "--fail-on-match"], cwd=tmp_path)
+    assert result.returncode == 1
+
+
+def test_paths_without_files_warns_and_keeps_exit_0(tmp_path):
+    (tmp_path / "a.md").write_text("clean\n", encoding="utf-8")
+    result = _run_cli(
+        [
+            "--paths", "*.md",
+            "--paths", "./a.*",  # same file again: not a typo, no warning
+            "--paths", "*.mdd",
+            "--paths", ".git/*",
+            "--fail-on-match",
+        ],
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == (
+        "linter_pii: warning: no file to scan for --paths '*.mdd', '.git/*'\n"
+    )
+
+
 # ── Exclude flag ───────────────────────────────────────────────────────────
 
 
@@ -298,6 +377,45 @@ def test_exclude_glob_pattern_matches_nested_dirs(tmp_path):
         cwd=tmp_path,
     )
     assert result.returncode == 0
+
+
+def test_exclude_leading_globstar_matches_root_level_dir(tmp_path):
+    """Regression for #384: `**/tests/**` also covers `tests/` at the root."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "fixture.md").write_text(
+        f"Test CPF: {VALID_CPF_FORMATTED}\n", encoding="utf-8"
+    )
+    args = ["--paths", "**/*.md", "--fail-on-match"]
+    assert _run_cli(args, cwd=tmp_path).returncode == 1  # control: the file is scanned
+    result = _run_cli([*args, "--exclude", "**/tests/**"], cwd=tmp_path)
+    assert result.returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "pattern", "excluded"),
+    [
+        ("tests/a.py", "**/tests/**", True),
+        ("tests/unit/a.py", "**/tests/**", True),
+        ("pkg/tests/a.py", "**/tests/**", True),
+        ("README.md", "**/README.md", True),
+        ("a.py", "**/**/*.py", True),
+        ("a.py", "*.py", True),
+        # A leading `**/` must not turn into a partial name match.
+        ("mytests/a.py", "**/tests/**", False),
+        ("pkg/mytests/a.py", "**/tests/**", False),
+        ("tests.py", "**/tests/**", False),
+        ("a.py", "**/tests/**", False),
+        # Known limit: only a leading `**/` can mean "zero folders".
+        ("src/tests/a.py", "src/**/tests/**", False),
+    ],
+)
+def test_exclude_pattern_semantics(tmp_path, rel_path, pattern, excluded):
+    target = tmp_path / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("x\n", encoding="utf-8")
+    assert list(linter_pii._expand_globs(["**/*"], tmp_path)) == [target]
+    kept = list(linter_pii._expand_globs(["**/*"], tmp_path, [pattern]))
+    assert kept == ([] if excluded else [target])
 
 
 def test_multiple_excludes_compose(tmp_path):
@@ -355,7 +473,7 @@ def test_ssh_git_urls_are_not_flagged_as_email(ssh_url):
         "noreply@alibaba.com",
         "noreply@qodo.ai",
         # GitHub per-user noreply
-        "12345+ekson73@users.noreply.github.com",
+        "12345+octocat@users.noreply.github.com",
     ],
 )
 def test_allowlist_covers_well_known_noreply_and_subdomains(allowlisted_email):

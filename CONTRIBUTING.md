@@ -19,7 +19,13 @@ All three types are welcome. The PR template's **AI Involvement** checkbox is re
 3. **Build & test** per [`AGENTS.md` § Build & Test](AGENTS.md#build--test). Pre-commit `gitleaks` is enforced — `--no-verify` is not permitted.
 4. **Conventional Commits** + `Co-Authored-By:` footer for AI involvement (see [`AGENTS.md` § Commit & PR Guidelines](AGENTS.md#commit--pr-guidelines)).
 5. **Open the PR** using the `.github/pull_request_template.md` template. Fill every section — `Summary`, `Type`, `AI Involvement`, `Evidence`, `Risks`, `Rollback`, `Checklist`.
-6. **Bot review convergence** is required before merge — CodeRabbit, Amazon Q Developer, Qodo Merge, gitleaks workflow, and any required CI checks must all be GREEN or resolved. Address `:stop_sign:` / Security / Logic Error severity findings with either a fix-commit or an in-thread rationale.
+6. **Review gate** before merge: CI, the gitleaks workflow and every required check must be GREEN, **plus one independent review of the current head commit**.
+   - **Review bots are advisory and never awaited** (CodeRabbit, Qodo, Amazon Q Developer, Copilot and similar). Stop waiting before 5 minutes, counted once for all bots, and do not wait at all when the head already has an independent review; a rate-limit or quota notice ends the wait at once.
+   - **No bot review on the head? Run your own (DIY) review**: a reviewer that is not the author, in a fresh context. Run it before the push and record it right after the PR opens, as a PR comment with the reviewer, the full head SHA, the reason (which bot did not review, and why), the grade of independence, and the findings or an explicit "no findings".
+   - **Silence, a rate-limit notice or a green check without a review is not an approval.**
+   - **Findings that a bot did publish still count**: answer each with a fix-commit or an in-thread rationale, `:stop_sign:` / Security / Logic Error first.
+   - **An active `CHANGES_REQUESTED` blocks the merge on any commit**, not only on the current head. A person's request blocks until that person clears it. A bot's request, on the current head or on an older commit, blocks until every finding is fixed or refuted with evidence and a DIY review confirms that on the current head; the maintainer then decides. An agent never dismisses a review.
+   - The DIY review replaces only the missing reviewer. Branch protection and the merge gate below still apply. Full rule: [`rules/pr-governance-unified.md` § Step 7](rules/pr-governance-unified.md).
 7. **Merge gate**: maintainer (or HITL-authorized agent) squash-merges with `--delete-branch`. Self-approve via Comment-Only path when GitHub blocks formal APPROVE on own PRs.
 8. **Post-merge cleanup**: `git worktree remove .worktrees/<slug>` + `git branch -D` + sync local main.
 
@@ -36,7 +42,7 @@ Maintainer-only operations. A release MUST:
 2. Advance `.claude-plugin/plugin.json` to a new SemVer version and add exactly one matching `CHANGELOG.md` heading in the same PR.
 3. Rebase onto current `main`; change only the manifest `version` field and add one new changelog section. Functional changes ship first in their own PRs; `version-sync` derives README/CLAUDE versions after merge.
 4. Keep the release commit single and intact; a matching PR title is recommended for readability but is not the authorization/gate input.
-5. Tag the release (`v<version>`) and verify the downstream marketplace entry in [`ekson73/eko-claude-plugins`](https://github.com/ekson73/eko-claude-plugins) SHA-pins the validated commit.
+5. Tag the release (`v<version>`) and verify the downstream marketplace entry in [`OWNER/plugin-marketplace`](https://github.com/OWNER/plugin-marketplace) SHA-pins the validated commit.
 6. Confirm the trusted-base CI release-coherence check passes; it is mandatory process evidence but not yet an independently authenticated repository rule. Confirm version-sync after merge.
 
 ## Rollback

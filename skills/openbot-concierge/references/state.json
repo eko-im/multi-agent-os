@@ -1,0 +1,325 @@
+{
+  "schema": 1,
+  "verified_version": "0.96.9",
+  "verified_at": "2026-12-28",
+  "sources": [
+    {
+      "id": "CHANGELOG.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/CHANGELOG.md",
+      "topics": [
+        "all"
+      ],
+      "sha256": "5a9736498b281a1dcfde261e7d33b9cb9313c616affa32a9d2ac71be60812490"
+    },
+    {
+      "id": "LICENSE",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/LICENSE",
+      "topics": [
+        "pricing-license"
+      ],
+      "sha256": "ffe034ecf735f296ca53cbd856c944849f0c80c7e1490ce162038a99ad89c728"
+    },
+    {
+      "id": "PRIVACY.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/PRIVACY.md",
+      "topics": [
+        "browser-computer",
+        "memory-files",
+        "vault"
+      ],
+      "sha256": "69da43e5ee8bb30aad0e9e6aa01c01cc76043126baa85ffe8b48d03b188d9e83"
+    },
+    {
+      "id": "README.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/README.md",
+      "topics": [
+        "agents",
+        "browser-computer",
+        "memory-files",
+        "permissions",
+        "providers",
+        "skills"
+      ],
+      "sha256": "ab252803868b11eaf18089ef4104b1f0b6b945d1fce51604143d4599d533f5ef"
+    },
+    {
+      "id": "SECURITY.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/SECURITY.md",
+      "topics": [
+        "permissions",
+        "troubleshooting"
+      ],
+      "sha256": "751ef5099679aa2f40a47e81ab7cf139439264a412520de0ff9f277965e9e36b"
+    },
+    {
+      "id": "SUPPORT.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/SUPPORT.md",
+      "topics": [
+        "troubleshooting"
+      ],
+      "sha256": "c3007cc95173f4e038e74083a84248c37ad242119f55256249b7316989eed87f"
+    },
+    {
+      "id": "docs/TROUBLESHOOTING.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/TROUBLESHOOTING.md",
+      "topics": [
+        "browser-computer",
+        "memory-files",
+        "troubleshooting"
+      ],
+      "sha256": "9c2fc23dd435e417417af6cb80c4049bb343ca13ed84e01e6064420373dd6b3f"
+    },
+    {
+      "id": "docs/architecture/agents.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/agents.md",
+      "topics": [
+        "agents",
+        "automation",
+        "browser-computer",
+        "permissions"
+      ],
+      "sha256": "3d18f9bcd2dc382de00a15c76e85584b57dbf145fe6f09a02cace8a0859229d8"
+    },
+    {
+      "id": "docs/architecture/browser.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/browser.md",
+      "topics": [
+        "browser-computer",
+        "vault"
+      ],
+      "sha256": "2d1c6266ef1ba41fc3db8441e50ffe1615593c255e12aa1926d572de475abdf9"
+    },
+    {
+      "id": "docs/architecture/channels-and-messaging.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/channels-and-messaging.md",
+      "topics": [
+        "chat-channels"
+      ],
+      "sha256": "6cc5e644529d4106a7a350bb1b872c262cf0afae236c017431edbac0478de21f"
+    },
+    {
+      "id": "docs/architecture/computer-use.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/computer-use.md",
+      "topics": [
+        "browser-computer",
+        "permissions"
+      ],
+      "sha256": "b2bb803c310eb26c8b9cd5810c99305965a7f3105d4e7ae323eb49e4587fe8e6"
+    },
+    {
+      "id": "docs/architecture/integrations.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/integrations.md",
+      "topics": [
+        "browser-computer",
+        "marketplace-mcp",
+        "vault"
+      ],
+      "sha256": "2dea63ba90584b9264c7738800010a8d112d64c471e8a334c512f3a3c16f32b7"
+    },
+    {
+      "id": "docs/architecture/providers.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/providers.md",
+      "topics": [
+        "memory-files",
+        "providers"
+      ],
+      "sha256": "5011e49cc4f687ec7b5c3dbd7e9802aebe63e97d4b6bdce62ec31bba09291581"
+    },
+    {
+      "id": "docs/architecture/servers.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/servers.md",
+      "topics": [
+        "permissions"
+      ],
+      "sha256": "65057030a9d5e4cc1c33c337ded9c763103dae9d617ae2894a3a4a9dea3393b8"
+    },
+    {
+      "id": "docs/architecture/skills-and-plugins.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/skills-and-plugins.md",
+      "topics": [
+        "marketplace-mcp",
+        "skills",
+        "vault"
+      ],
+      "sha256": "fa8004edfb22abcee25c5912d1763a32bae31b35fc6e5fd7a38fe3ed786f1aa6"
+    },
+    {
+      "id": "docs/automation.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/automation.md",
+      "topics": [
+        "automation"
+      ],
+      "sha256": "8f5075e4536f0007e50f31c7dee59ed884d313f51e5a39ffb38efc3d9066293f"
+    },
+    {
+      "id": "docs/docker.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/docker.md",
+      "topics": [
+        "browser-computer",
+        "servers"
+      ],
+      "sha256": "6d846996ea31887722f56976e6af48076b87c32f39618c885a30b2f6a27bce68"
+    },
+    {
+      "id": "docs/glossary.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/glossary.md",
+      "topics": [
+        "agents"
+      ],
+      "sha256": "195404b7e3970488ce731812dc146344cb843cbd3e2979bcacb229097a4cea59"
+    },
+    {
+      "id": "docs/hosted-servers.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/hosted-servers.md",
+      "topics": [
+        "servers"
+      ],
+      "sha256": "861d0edeebbea441aeba3103344fa39c5a5b017263b604659e324b819063fabb"
+    },
+    {
+      "id": "docs/messaging.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/messaging.md",
+      "topics": [
+        "chat-channels",
+        "troubleshooting"
+      ],
+      "sha256": "84f91c759901fa93cec4f83182fb78103ed8fb4bd41c7fcba8471191410b9ebb"
+    },
+    {
+      "id": "docs/openbot-mcp-remote.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/openbot-mcp-remote.md",
+      "topics": [
+        "marketplace-mcp"
+      ],
+      "sha256": "366bb0400d85007170e9324561f7a2ba0b072c5043b229307b215c100cb3e0cb"
+    },
+    {
+      "id": "docs/openbot-mcp.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/openbot-mcp.md",
+      "topics": [
+        "marketplace-mcp",
+        "permissions"
+      ],
+      "sha256": "9cd48f48f0fde9df72039685c54f04c312fc71f9f67756e4b793069f99142f7e"
+    },
+    {
+      "id": "docs/provider-terms.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/provider-terms.md",
+      "topics": [
+        "pricing-license",
+        "providers"
+      ],
+      "sha256": "165036c1fe33a9582654c12a1af88db4b3692131c5eb102be78decde6d12b3f9"
+    },
+    {
+      "id": "docs/self-hosted-server.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/self-hosted-server.md",
+      "topics": [
+        "servers"
+      ],
+      "sha256": "39a94f86c0b4ddd6169bf27cdc8d1fc8febf199b1694d52d41d88c2f2567d8f2"
+    },
+    {
+      "id": "docs/web-client.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/web-client.md",
+      "topics": [
+        "servers"
+      ],
+      "sha256": "25fce20911ed3bc867501b6fdd51e1e29c1c647fc57d6037ac8e100f14daa716"
+    },
+    {
+      "id": "docs/webhooks.md",
+      "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/webhooks.md",
+      "topics": [
+        "automation"
+      ],
+      "sha256": "29e2bfc676aa8216086566766b25d96e019c627b077b608e9f9d826b49f679ed"
+    },
+    {
+      "id": "guides/fix-agent-errors",
+      "url": "https://openbot.run/guides/fix-agent-errors.md",
+      "topics": [
+        "troubleshooting"
+      ],
+      "sha256": "672d4275850819774b4f671ac73711eab389df650e0754f7c39038a29ca62527"
+    },
+    {
+      "id": "guides/import-hermes-agents",
+      "url": "https://openbot.run/guides/import-hermes-agents.md",
+      "topics": [
+        "agents"
+      ],
+      "sha256": "6ebac7aa315a4b47d531a3fa9289ff9efa99749718963d3d2cd4c11d22a93445"
+    },
+    {
+      "id": "guides/install-openbot-vps",
+      "url": "https://openbot.run/guides/install-openbot-vps.md",
+      "topics": [
+        "servers"
+      ],
+      "sha256": "97a0d4c15518f0d15f6cb1de556e67e377e3d0987d9b310b547833a0944b07a7"
+    },
+    {
+      "id": "guides/is-openbot-open-source",
+      "url": "https://openbot.run/guides/is-openbot-open-source.md",
+      "topics": [
+        "pricing-license"
+      ],
+      "sha256": "985188ce00403d52dd2def09a9c32511ae2026cc3dfd0fd8ab4a21912992cd60"
+    },
+    {
+      "id": "guides/openbot-101",
+      "url": "https://openbot.run/guides/openbot-101.md",
+      "topics": [
+        "agents",
+        "automation",
+        "memory-files",
+        "permissions"
+      ],
+      "sha256": "3175b0e3daa1c7b6beb1e61c6fa521412e028e2a2f758941a0bc0f1f0792c951"
+    },
+    {
+      "id": "guides/openbot-hosted-servers",
+      "url": "https://openbot.run/guides/openbot-hosted-servers.md",
+      "topics": [
+        "pricing-license",
+        "servers"
+      ],
+      "sha256": "f554dd71ad7f31188f008cf0845d657a73ad835913ef7196cef93344916a7f1b"
+    },
+    {
+      "id": "guides/openbot-marketplace",
+      "url": "https://openbot.run/guides/openbot-marketplace.md",
+      "topics": [
+        "marketplace-mcp",
+        "skills"
+      ],
+      "sha256": "f3ea9889268833a06b5ce9dcf303cb35b2fbf00f287993d303c0a1f77faf54a5"
+    },
+    {
+      "id": "guides/server-links",
+      "url": "https://openbot.run/guides/server-links.md",
+      "topics": [
+        "servers"
+      ],
+      "sha256": "6ab7d4435d521006af5efe3ba9dd75464bf6abd04a25bb587557cc7794bf529b"
+    },
+    {
+      "id": "guides/whatsapp-ai-agent",
+      "url": "https://openbot.run/guides/whatsapp-ai-agent.md",
+      "topics": [
+        "chat-channels"
+      ],
+      "sha256": "0fd87195a89510e59f50f96b0511b332a8572ac9486ce9aeddd4819d64d6f74e"
+    },
+    {
+      "id": "llms.txt",
+      "url": "https://openbot.run/llms.txt",
+      "topics": [
+        "index",
+        "providers"
+      ],
+      "sha256": "a365c6095e16827b4c6bac7e7d708d3fd805a18724737e17ba320492abf24510"
+    }
+  ]
+}
