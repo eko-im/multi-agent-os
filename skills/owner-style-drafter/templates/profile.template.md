@@ -39,7 +39,7 @@ Category and global profiles list the contact HMACs each pooled field counted, s
 
 ## Rules (promoted from the edits ledger)
 
-- {rule} (ledger: {line-ids})
+- {rule} (ledger: {n, n})
 
 ## Not me
 

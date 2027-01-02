@@ -18,7 +18,7 @@ The owner assigns them; the agent may propose one, never assign it silently.
 | `providers` | service providers (bank, ISP, doctor's office admin) | draft (opt-in) | topics often sensitive: tag overlays |
 | `business-partners` | partners in a business | draft (opt-in) | |
 | `community` | clubs, open-source, neighbors one-to-one | draft (opt-in) | |
-| `unknown-first-contact` | anyone not in `contacts.yaml`, or a first message | **draft, always** | never autonomous |
+| `unknown-first-contact` | a first message, or a sender not yet in `contacts.yaml` (add an entry with a new opaque id before drafting) | **draft, always** | never autonomous |
 
 ## Sensitive overlays
 
