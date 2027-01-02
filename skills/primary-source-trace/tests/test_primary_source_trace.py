@@ -11,10 +11,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin"))
 import primary_source_trace as pst  # noqa: E402
@@ -71,6 +73,24 @@ def fake_yta(result):
 
     mod.YouTubeTranscriptApi = Api
     return mod
+
+
+def captions(*texts, error=None):
+    """A transcript list with one manual track holding `texts`, or whose fetch() raises `error`."""
+    snip = types.SimpleNamespace
+
+    def fetch():
+        if error:
+            raise error
+        return snip(snippets=[snip(start=0, duration=1, text=t) for t in texts])
+    track = snip(language_code="pt", is_generated=False, fetch=fetch)
+
+    class TList(list):
+        def find_manually_created_transcript(self, langs):
+            return track
+
+        find_generated_transcript = find_manually_created_transcript
+    return TList([track])
 
 
 class Net(unittest.TestCase):
@@ -173,8 +193,36 @@ class Units(unittest.TestCase):
 
     def test_context_drops_only_the_matched_occurrence(self):
         links = pst.extract_links("see https://a.example/x and https://a.example/x/full for the paper")
-        self.assertEqual(links[0]["context"], "see  and https://a.example/x/full for the paper")
-        self.assertEqual(links[1]["context"], "see https://a.example/x and  for the paper")
+        self.assertEqual(links[0]["context"], "see and for the paper")
+        self.assertEqual(links[1]["context"], "see and for the paper")
+
+    def test_bare_url_context_is_the_heading_never_another_url(self):
+        text = ("https://www.instagram.com/me\nhttps://talks.example.org/keynote\n\n"
+                "Instagram: https://www.instagram.com/you\nhttps://a.example/1\n\n"
+                "Fonte original\nhttps://b.example/1\nhttps://b.example/2")
+        got = {link["url"]: (link["kind"], link["context"]) for link in pst.extract_links(text)}
+        self.assertEqual(got["https://talks.example.org/keynote"], ("link", ""))
+        self.assertEqual(got["https://a.example/1"], ("link", ""))
+        self.assertEqual(got["https://b.example/2"], ("link", "Fonte original"))
+
+    def test_balanced_parentheses_stay_in_the_url(self):
+        text = "(see https://en.example/wiki/Foo_(bar)) [a](https://x.example/p)[b](https://y.example/q_(r)), end"
+        self.assertEqual([link["url"] for link in pst.extract_links(text)],
+                         ["https://en.example/wiki/Foo_(bar)", "https://x.example/p", "https://y.example/q_(r)"])
+
+    def test_names_video(self):
+        vid = "w8o44Oz8CwQ"
+        for url, want in ((f"/t/{vid}", True), (f"/transcripts/{vid}.md", True), (f"/t?v={vid}", True),
+                          ("/t/my-talk", None), (f"/t/O_zcc6Xl12g?ref={vid}", False), (f"/t?ref={vid}", None),
+                          (f"/t/O_zcc6Xl12g?v={vid}", False), ("/transcripts/x", None)):
+            self.assertIs(pst.names_video("https://t.example" + url, vid), want, url)
+
+    def test_hostile_text_is_scanned_in_linear_time(self):
+        for text in ("youtube.com/watch?" * 40000, "https://a.example/(" * 40000, "https://a.example/x " * 40000,
+                     "".join(f"https://a.example/{i}\n" for i in range(40000))):
+            start = time.monotonic()
+            pst.extract_links(text)
+            self.assertLess(time.monotonic() - start, 10, text[:30])  # quadratic takes minutes here
 
     def test_timestamps(self):
         self.assertEqual(pst.ts(65.9), "01:05")
@@ -194,7 +242,7 @@ class Guard(Net):
         for host, ip in (("meta.example", METADATA_IP), ("lan.example", "10.0.0.5"),
                          ("loop.example", "127.0.0.1"), ("v6.example", "::1"),
                          ("sitelocal.example", "fec0::1"), ("nat64.example", "64:ff9b::a00:1"),
-                         ("mapped.example", "::ffff:10.0.0.1"), ("mcast.example", "ff02::1")):
+                         ("mapped.example", "::ffff:10.0.0.1"), ("compat.example", "::127.0.0.1"), ("mcast.example", "ff02::1")):
             self.ips[host] = ip
             with self.assertRaises(pst.UnsafeURL, msg=host):
                 pst.check_url(f"http://{host}/x")
@@ -314,6 +362,56 @@ class Pages(Net):
         self.pages["https://x.example/p"] = ("<p>ok</p>", "application/xhtml+xml")
         self.assertEqual(pst.fetch_page("https://x.example/p")["text"], "ok")
 
+    def test_html_under_a_md_url_is_parsed_as_html(self):
+        url = "https://code.example/blob/main/README.md"
+        self.pages[url] = ("<!DOCTYPE html><p>hello</p>", "text/html; charset=utf-8")
+        got = pst.fetch_page(url)
+        self.assertEqual((got["method"], got["text"]), ("html-text", "hello"))
+        self.pages[url] = ("# md", "text/plain")
+        self.assertEqual(pst.fetch_page(url)["method"], "markdown")
+
+    def test_html_alternate_is_not_saved_as_markdown(self):
+        self.pages["https://x.example/t"] = (
+            '<link rel="alternate" type="text/markdown" href="t.md"><p>h</p>', "text/html")
+        self.pages["https://x.example/t.md"] = ("<html>login</html>", "text/html")
+        got = pst.fetch_page("https://x.example/t")
+        self.assertEqual((got["method"], got["text"]), ("html-text", "h"))
+        self.assertIn("served as HTML", got["alternate_error"])
+
+    def test_non_ascii_urls_are_encoded(self):
+        self.pages["https://pt.example/wiki/Educa%C3%A7%C3%A3o?q=%C3%A9&r=%20"] = ("<p>ok</p>", "text/html")
+        self.assertEqual(pst.fetch_page("https://pt.example/wiki/Educação?q=é&r=%20")["text"], "ok")
+        self.pages["https://xn--caf-dma.example:8443/"] = ("<p>ok</p>", "text/html")
+        self.assertEqual(pst.fetch_page("https://café.example:8443/")["text"], "ok")
+        self.ips["127.0.0.1"] = "127.0.0.1"
+        with self.assertRaises(pst.UnsafeURL):  # full-width digits become an IP address once encoded
+            pst.http_get("http://１２７.0.0.1/")
+
+    def test_page_without_head_end_tag_keeps_its_text(self):
+        got = self.candidates('<html><head><title>T</title><body><p>The <a href="/p">original</a></p>')
+        self.assertEqual(got[0]["url"], "https://blog.example/p")
+        self.assertEqual(pst.fetch_page("https://blog.example/a/post")["text"], "The original")
+
+    def test_page_without_text_is_an_error(self):
+        for body, ctype in (("<html><body><script>x</script></body></html>", "text/html"), (" \n", "text/markdown")):
+            self.pages["https://x.example/p"] = (body, ctype)
+            with self.assertRaises(pst.UnsupportedContent, msg=ctype):
+                pst.fetch_page("https://x.example/p")
+
+    def test_missing_content_type_accepts_only_text(self):
+        for body in (b"\x89PNG\r\n", b"PK\x03\x04\x00\x00"):
+            self.pages["https://x.example/p"] = (body, "")
+            with self.assertRaises(pst.UnsupportedContent):
+                pst.http_get("https://x.example/p")
+        self.pages["https://x.example/p"] = ("<p>ação</p>", "")
+        self.assertEqual(pst.fetch_page("https://x.example/p")["text"], "ação")
+
+    def test_hostile_page_is_read_in_linear_time(self):
+        self.pages["https://x.example/p"] = ("youtube.com/watch?" * 10000, "text/html")
+        start = time.monotonic()
+        pst.page_links(pst.fetch_page("https://x.example/p"))
+        self.assertLess(time.monotonic() - start, 2)  # the quadratic pattern took 4 s or more
+
     def test_truncated_flag(self):
         self.pages["https://x.example/big.md"] = ("a" * (pst.MAX_BYTES + 10), "text/markdown")
         got = pst.fetch_page("https://x.example/big.md")
@@ -352,23 +450,95 @@ class Videos(Net):
         self.assertEqual((self.out / "transcript.official.md").read_text(), "# Talk\n\nfull transcript")
         self.assertIn("official transcript page", err)
 
-    def test_transcript_page_confirmed_by_its_only_video(self):
-        url = "https://talks.example.org/my-talk"
-        pst.youtube_metadata = lambda u: {"description": f"transcript: {url}\n"}
-        embed = '<iframe src="https://www.youtube.com/embed/{}"></iframe>'
-        self.pages[url] = (embed.format("w8o44Oz8CwQ") + "<p>words</p>", "text/html")
-        self.assertEqual(self.video("RequestBlocked")[1], 0)
-        self.pages[url] = (embed.format("w8o44Oz8CwQ") + embed.format("O_zcc6Xl12g") + "<p>w</p>", "text/html")
-        self.assertEqual(self.video("RequestBlocked")[1], pst.EXIT_BLOCKED)
+    def test_page_that_only_mentions_this_video_is_not_its_transcript(self):
+        """A presenter's page can embed their own video and hold the words of the original talk."""
+        for url, body in (("https://talks.example.org/my-talk",
+                           '<iframe src="https://www.youtube.com/embed/w8o44Oz8CwQ"></iframe><p>words</p>'),
+                          ("https://talks.example.org/t/O_zcc6Xl12g?ref=w8o44Oz8CwQ", "<p>words</p>")):
+            pst.youtube_metadata = lambda u, link=url: {"description": f"transcript: {link}\n"}
+            self.pages[url] = (body, "text/html")
+            manifest, rc, _ = self.video("RequestBlocked")
+            self.assertEqual((rc, manifest["candidates"][0]["url"]), (pst.EXIT_BLOCKED, url))
 
-    def test_rerun_leaves_no_stale_transcript(self):
+    def saved(self):
+        return sorted(str(p.relative_to(self.out)) for p in self.out.rglob("*") if p.is_file())
+
+    def test_blocked_rerun_keeps_the_good_transcript(self):
+        self.video(captions("olá"))
+        before = (self.out / "transcript.txt").read_text()
+        for _ in range(2):  # the second rerun reads a manifest that already holds a kept transcript
+            manifest, rc, err = self.video("RequestBlocked")
+            self.assertEqual(rc, pst.EXIT_BLOCKED)
+            self.assertEqual((self.out / "transcript.txt").read_text(), before)
+            self.assertEqual(manifest["transcript"]["kept"]["status"], "ok")
+            self.assertIn("transcript.json", manifest["files"])
+            self.assertIn("kept the transcript", err)
+        manifest, rc, _ = self.video(captions("novo"))
+        self.assertEqual((rc, (self.out / "transcript.txt").read_text()), (0, "[00:00] novo\n"))
+        self.assertNotIn("kept", manifest["transcript"])
+
+    def test_blocked_rerun_keeps_description_and_followed_sources(self):
+        sys.modules["youtube_transcript_api"] = fake_yta(captions("x"))
+        first, _, _ = self.video(captions("x"), follow=1)
+        self.assertEqual(first["followed"][0]["dir"], "primary-1")
+        pst.youtube_metadata = lambda url: {"title": "T", "description": None, "metadata_method": "oembed"}
+        manifest, _, _ = self.video("RequestBlocked", follow=1)
+        self.assertEqual(manifest["description"], DESC)
+        self.assertIn("description", manifest["metadata_kept"])
+        self.assertTrue(manifest["followed"][0]["kept"])
+        manifest, _, _ = self.video("RequestBlocked")  # now without --follow
+        self.assertTrue(manifest["followed"][0]["kept"])
+        self.assertIn("primary-1/transcript.txt", self.saved())
+
+    def test_rerun_keeps_the_saved_page_and_refreshes_it(self):
         pst.youtube_metadata = lambda url: {"description": f"transcript: {OWN_TRANSCRIPT}\n"}
         self.pages[OWN_TRANSCRIPT] = ("old", "text/markdown")
         self.assertEqual(self.video("RequestBlocked")[1], 0)
-        (self.out / "notes.md").write_text("mine")
+        self.pages[OWN_TRANSCRIPT] = ("new", "text/markdown")
+        self.assertEqual(self.video("RequestBlocked")[1], 0)
         del self.pages[OWN_TRANSCRIPT]
         self.assertEqual(self.video("RequestBlocked")[1], pst.EXIT_BLOCKED)
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["description.txt", "notes.md", "source.json"])
+        self.assertEqual((self.out / "transcript.official.md").read_text(), "new")
+
+    def test_another_source_leaves_nothing_of_the_previous_one(self):
+        self.video(captions("x"), follow=1)
+        (self.out / "notes.md").write_text("mine")
+        (self.out / "primary-1" / "notes.md").write_text("mine")
+        self.pages["https://blog.example/post"] = ("no links", "text/markdown")
+        pst.fetch("https://blog.example/post", self.out, ["en"], 0)
+        self.assertEqual(self.saved(), ["notes.md", "page.md", "primary-1/notes.md", "source.json"])
+
+    def test_malformed_or_empty_captions_exit_3_with_a_manifest(self):
+        for result in (captions(error=ParseError("no element found")), captions()):
+            manifest, rc, _ = self.video(result)
+            self.assertEqual((rc, manifest["transcript"]["status"]), (pst.EXIT_BLOCKED, "error"))
+            self.assertTrue((self.out / "source.json").exists())
+
+    def test_unreadable_description_is_said(self):
+        pst.youtube_metadata = lambda url: {"description": None, "metadata_error": "bot check"}
+        self.assertIn("description could not be read", self.video("RequestBlocked")[2])
+
+    def test_metadata_is_asked_for_the_video_not_its_playlist(self):
+        asked = []
+        pst.youtube_metadata = lambda url: asked.append(url) or {"description": ""}
+        sys.modules["youtube_transcript_api"] = fake_yta("RequestBlocked")
+        with redirect_stderr(io.StringIO()):
+            pst.fetch("https://www.youtube.com/watch?v=w8o44Oz8CwQ&list=PL1", self.out, ["en"], 0)
+        self.assertEqual(asked, ["https://www.youtube.com/watch?v=w8o44Oz8CwQ"])
+
+    def test_empty_yt_dlp_result_falls_back_to_oembed(self):
+        class Ydl:
+            def __init__(self, opts): pass
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def extract_info(self, url, download, process): return {"_type": "url", "title": None}
+        sys.modules["yt_dlp"].YoutubeDL = Ydl
+        url = "https://www.youtube.com/watch?v=w8o44Oz8CwQ"
+        self.pages["https://www.youtube.com/oembed?format=json&url=" + pst.urllib.parse.quote(url, safe="")] = (
+            '{"title": "From oEmbed"}', "application/json")
+        meta = self._saved[2](url)
+        self.assertEqual((meta["metadata_method"], meta["title"]), ("oembed", "From oEmbed"))
+        self.assertIn("no title", meta["metadata_error"])
 
     def test_directory_without_our_manifest_is_not_cleaned(self):
         self.out.mkdir()
@@ -388,7 +558,7 @@ class Videos(Net):
     def test_control_chars_in_urls_are_stripped_on_stderr(self):
         url = OWN_TRANSCRIPT + "/\x1b[2Jx"
         pst.youtube_metadata = lambda u: {"description": f"transcript: {url}\n"}
-        self.pages[url] = ("t", "text/markdown")
+        self.pages[pst.ascii_url(url)] = ("t", "text/markdown", url)  # the server echoes the raw URL
         _, rc, err = self.video("RequestBlocked")
         self.assertEqual(rc, 0)
         self.assertNotIn("\x1b", err)
@@ -485,6 +655,22 @@ class Cli(Net):
         rc, _, err = self.run_main(["fetch", "http://lan.example/x", "--out", str(self.out)])
         self.assertEqual(rc, pst.EXIT_USAGE)
         self.assertIn("non-public", err)
+
+    def test_out_that_is_a_file_exits_2(self):
+        self.out.write_text("mine")
+        self.pages["https://blog.example/post"] = ("text", "text/markdown")
+        rc, _, err = self.run_main(["fetch", "https://blog.example/post", "--out", str(self.out)])
+        self.assertEqual((rc, self.out.read_text()), (pst.EXIT_USAGE, "mine"))
+        self.assertIn("cannot write", err)
+
+    def test_failed_page_rerun_keeps_the_saved_page(self):
+        argv = ["fetch", "https://blog.example/post", "--out", str(self.out)]
+        self.pages["https://blog.example/post"] = ("text", "text/markdown")
+        self.assertEqual(self.run_main(argv)[0], 0)
+        self.pages.clear()
+        self.assertEqual(self.run_main(argv)[0], pst.EXIT_USAGE)
+        self.assertEqual((self.out / "page.md").read_text(), "text")
+        self.assertTrue((self.out / "source.json").exists())
 
     def test_setup_failure_exits_2(self):
         saved = pst.subprocess.run

@@ -6,7 +6,7 @@ description: >-
   and an adopt / adapt / discard decision. A deterministic script does the mechanical part: from
   one URL it saves title, channel, date, description, every linked URL ranked as a
   primary-source candidate, and the transcript (youtube-transcript-api; when YouTube blocks it,
-  the official transcript page of that same video linked in the description). Use for "find the original source of
+  an official transcript page linked in the description whose URL carries that video's id). Use for "find the original source of
   this video", "what does the original talk actually say", "trace this back to the primary
   source", "fonte primária", "palestra original", "extrair a transcrição". Not for vetting a
   tool to install (agentic-tool-intake), NotebookLM corpora (source-curator), or rendering
@@ -79,20 +79,24 @@ A step that only adds ritual may be skipped with a one-line log. These are never
 | Exit | Meaning | Agent action |
 |---|---|---|
 | 0 | done; `transcript.status` is `ok` or `<cause>-fallback-used` | read the files |
-| 2 | usage error, missing dependency, failed `setup`, or the top-level URL could not be fetched, is not text (a PDF, an image) or was refused by the network guard (JSON on stderr with `data.instructions`); also a followed video without the packages (`followed[].error`, page kept) | run the instruction; read a PDF with a PDF tool |
-| 3 | YouTube blocked or failed the transcript request (`transcript.status` `blocked` or `error`) and no official transcript page of that video could be used (`transcript.fallback_errors`) | retry later or from another network, or run `fetch` on a known transcript page URL |
-| 4 | the video has no transcript (`none`) and no official page of it could be used | find a written source; never invent one |
+| 2 | usage error, missing dependency, failed `setup`, an `--out` that cannot be written, or the top-level URL could not be fetched, has no readable text (a PDF, an image, an empty page) or was refused by the network guard (JSON on stderr with `data.instructions`); also a followed video without the packages (`followed[].error`, page kept) | run the instruction; read a PDF with a PDF tool |
+| 3 | YouTube blocked or failed the transcript request (`transcript.status` `blocked` or `error`) and no official transcript page of that video could be used (`transcript.fallback_errors`) | when `transcript.kept` is present, read the transcript an earlier run saved (check its `language`); else retry later or from another network, or run `fetch` on a known transcript page URL |
+| 4 | the video has no transcript (`none`) and no official page of it could be used | read `transcript.kept` when present; else find a written source; never invent one |
 
 Files: `source.json` (manifest with metadata, links, candidates, transcript status),
 `description.txt`, `transcript.txt` (`[mm:ss] text`), `transcript.json`,
 `transcript.official.md` (fallback), `page.md` (non-YouTube URL). A page that offers a
 `text/markdown` alternate is saved from that alternate. A page cut at the 5 MiB cap carries
-`truncated: true` in the manifest and a warning on stderr. A rerun into the same directory first
-removes the files an earlier run of this tool wrote there; other files stay.
+`truncated: true` in the manifest and a warning on stderr.
+
+**Rerun into the same directory.** For the same URL or video, new text replaces the old, edits
+included; when the new request gets no text, the saved files stay and the manifest says so
+(`transcript.kept`, `metadata_kept`, `followed[].kept`). For another source, the files this tool
+wrote there, `primary-<k>/` included, are removed. Your own files always stay.
 
 **Whose transcript.** A description often links the transcript of the original talk. The script
-uses a page as this video's transcript only when the page URL carries this video's id or this is
-the only YouTube video the page refers to. Any other transcript page stays in `candidates` and is
+uses a page as this video's transcript only when the page URL carries this video's id, as a path
+segment or the `v` parameter, and no other video's id. What the page embeds proves nothing. Any other transcript page stays in `candidates` and is
 listed in `fallback_errors`; run `fetch` on it to read it as the primary source.
 
 **Network guard.** Links come from untrusted pages, so every fetch accepts only `http`/`https`,
@@ -139,4 +143,4 @@ retracts it, or after 3 runs whose candidate ranking was wrong (move the ranking
 
 | Version | Date | Change |
 |---|---|---|
-| 0.1.0 | 2026-12-16 | First version: `fetch` (metadata, ranked candidates, transcript, official-page fallback, exits 2/3/4), `setup` (hash-pinned venv, Python 3.11+), a network guard (http/https only, public addresses only, re-checked on redirects), the seven steps. Before the first release (2027-01-02, PR review): transcript page must belong to the requested video, relative links and per-link context in HTML, PDFs refused, stale files removed on rerun. Forged for the backlog ticket linked from multi-agent-os#671. |
+| 0.1.0 | 2026-12-16 | First version: `fetch` (metadata, ranked candidates, transcript, official-page fallback, exits 2/3/4), `setup` (hash-pinned venv, Python 3.11+), a network guard (http/https only, public addresses only, re-checked on redirects), the seven steps. Before the first release (2027-01-02, two PR reviews): a transcript page must carry the requested video's id in its URL, relative links and per-link context in HTML, responses without readable text refused, a rerun never loses saved text. Forged for the backlog ticket linked from multi-agent-os#671. |
