@@ -35,17 +35,19 @@ alvo de `gh api` errado).
 **Preservar o host para a verificação** — a sonda `gh api` tem de rodar contra o **mesmo host** que
 receberá o push, não o `github.com` default; senão, num remote de GitHub Enterprise (ou host custom),
 `gh api repos/<slug>` validaria um repo homônimo em `github.com` ou pararia num 404 do host errado.
-Resolve-se o host **de um alias** via `git` (que já consulta o `~/.ssh/config`) e passa-se via
-`--hostname`:
+O host **de um alias** se resolve com `ssh -G` (que consulta o `~/.ssh/config`), só quando o push vai por SSH:
+HTTP(S) não usa essa configuração, e o host é o da própria URL. Passa-se via `--hostname`:
 
 ```
-# host real por trás de um alias (resolve HostName do ssh_config); fallback para o host literal
 rawhost=$(printf '%s' "$url" | sed -E 's#^(https?|ssh)://##; s#^[^/@]*@##; s#[:/].*$##')
-apihost=$(ssh -G "$rawhost" 2>/dev/null | awk '/^hostname /{print $2; exit}'); apihost=${apihost:-$rawhost}
-# normaliza endpoints de TRANSPORTE SSH de volta ao host de API (o setup porta-443 mapeia
-# github.com -> ssh.github.com; a API não vive em ssh.<host>)
-# só o mapeamento de transporte CONHECIDO (ssh.github.com -> github.com); host custom fica intacto
-[ "$apihost" = "ssh.github.com" ] && apihost=github.com
+case "$url" in
+  http://*|https://*) apihost=$rawhost ;;
+  *) # SSH: host real por trás de um alias (HostName do ssh_config); sem resposta, o host literal
+     apihost=$(ssh -G "$rawhost" 2>/dev/null | awk '/^hostname /{print $2; exit}'); apihost=${apihost:-$rawhost}
+     # o setup porta-443 mapeia github.com -> ssh.github.com, e a API não vive em ssh.<host>;
+     # só esse mapeamento CONHECIDO volta ao host de API; host custom fica intacto
+     [ "$apihost" != "ssh.github.com" ] || apihost=github.com ;;
+esac
 gh api --hostname "$apihost" "repos/$slug" >/dev/null 2>&1 || die "repo $slug não resolve em $apihost"
 ```
 
@@ -174,7 +176,8 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
 - **Branch que já existe**: recusada, salvo com `--reuse`, que só se usa com a prova de "próprio" da §A7.
   Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`, mesmo sem nada novo a levar. O
   mesmo vale para o que o `status` dela esconde e o `move` perderia: arquivo ignorado no caminho do escopo e
-  arquivo marcado `assume-unchanged`. A
+  arquivo marcado `assume-unchanged`, os dois checados só quando há algo a levar. Edição marcada `skip-worktree` na
+  worktree não se perde, mas passa sem aviso. A
   configuração própria dela passa pela mesma checagem de `hooks` antes de qualquer gravação.
 - **Limites do `hooks`**: cobre hooks instalados, `core.hooksPath`, `core.fsmonitor`, `filter.*`, `merge.*.driver`
   e `hook.*.command`, na raiz e em cada submódulo baixado. `includeIf` na configuração do repo também para, porque

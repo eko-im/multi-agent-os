@@ -14,6 +14,7 @@ pass=0 fail=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   - $1"
           else fail=$((fail+1)); echo "  FAIL - $1: want [$2] got [$3]"; fi; }
 snapshot() { (cd "$R" && sha256sum .git/index && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum && git stash list); }
+untouched() { local now; now="$(snapshot)"; check "root untouched" "0 $b" "$? $now"; }   # a snapshot that fails never matches
 new() { # fresh publication repo ($P) and root checkout ($R)
   n=$((${n:-0}+1)); D="$T/c$n"; P="$D/pub"; R="$D/root"; fx_mkdir "$D" || exit 1
   git init -q -b main "$P" && fx_assert_root "$P" || exit 1
@@ -35,7 +36,7 @@ new; sed -i.bak 's/^c$/C/' "$R/src/a.txt"; rm "$R/src/a.txt.bak" "$R/gone"; chmo
 printf '\0\1' > "$R/src/new file.bin"; echo wip >> "$R/other"; b="$(snapshot)"
 move one -- src gone run.sh; check "edit, new, delete, mode, binary" 0 $?
 check "staged exactly the scope" "D gone;M run.sh;M src/a.txt;A src/new file.bin;" "$(staged one)"
-check "root untouched" "$b" "$(snapshot)"
+untouched
 check "content equal" "$(cat "$R/src/a.txt")" "$(cat "$D/one/src/a.txt")"
 check "no temporary patch message" "" "$(ls "$R/.git/worktrees/one/MERGE_MSG" 2>/dev/null)"
 
@@ -53,7 +54,7 @@ printf 'v1\nv2\n' > "$R/src/n.txt"; sed -i.bak 's/^d$/D2/' "$R/src/a.txt"; rm "$
 move two -- src gone; check "applies" 0 $?
 check "only the new edits" "M src/a.txt;M src/n.txt;" "$(staged two)"
 check "one line each" "2 1" "$(git -C "$D/two" diff --cached --numstat | awk '{a+=$1;d+=$2} END{print a, d}')"
-check "root untouched" "$b" "$(snapshot)"
+untouched
 merge two; echo z > "$R/src/z.txt"
 move three -- src; check "third cycle" "0 A src/z.txt;" "$? $(staged three)"
 
@@ -159,6 +160,10 @@ sub() { new; git init -q -b main "$D/lib"; echo l > "$D/lib/l"; git -C "$D/lib" 
   git -C "$R" -c protocol.file.allow=always submodule --quiet add "$D/lib" lib 2>/dev/null; git -C "$R" commit -qm sub; git -C "$R" push -q "$P" main:refs/heads/main; rm -f "$R"/.git/modules/lib/hooks/*; }
 sub; echo e >> "$R/lib/l"; echo n > "$R/src/n.txt"; move one -- .; check "edits inside a submodule stay and are named" "0 A src/n.txt; 1" "$? $(staged one) $(grep -c 'left out.*submodule.: lib$' "$D/out")"
 git -C "$R/lib" commit -qam e; move two -- .; check "its new commit goes" "0 M lib;A src/n.txt;" "$? $(staged two)"
+for how in "an empty .git" "a link to the root"; do sub; rm -rf "$R/lib"; case "$how" in *link*) ln -s . "$R/lib" ;; *) mkdir -p "$R/lib/.git" ;; esac
+  (cd "$R" && bash "$ST" hooks) >/dev/null 2>&1; check "submodule folder with $how is not entered" 0 $?; done
+new; git init -q "$D/else"; ln -s "$R/src" "$D/else/in"; echo n > "$R/src/n.txt"; echo o > "$D/else/n.txt"
+(cd "$D/else/in" && bash "$ST" move --url "$P" --base main --branch one --worktree "$D/one" -- .) >/dev/null 2>&1; check "called through a link in another repository" "0 A src/n.txt; " "$? $(staged one) $(git -C "$D/else" for-each-ref)"
 new; git -C "$R" rm -q --cached other; echo other > "$R/.gitignore"; move one -- .; check "removed only from the index: named" "0 A .gitignore; 1" "$? $(staged one) $(grep -c 'left out (removed only.*: other$' "$D/out")"
 if [ "$(id -u)" -ne 0 ]; then new; mkdir "$R/src/p"; echo p > "$R/src/p/p"; echo n > "$R/src/n.txt"; chmod 000 "$R/src/p"; move one -- src; rc=$?; chmod 700 "$R/src/p"; check "a folder that cannot be read stops" "1 " "$rc $(linked one)"; fi
 
@@ -176,7 +181,7 @@ check "occupied path stops, nothing carried" "1 f" "$? $(ls "$D/one")"
 echo "stops"
 new; sed -i.bak 's/^c$/C/' "$R/src/a.txt"; rm "$R/src/a.txt.bak"
 (cd "$P" && git checkout -q main && sed -i.bak 's/^c$/OTHER/' src/a.txt && rm src/a.txt.bak && git commit -qam o && git checkout -q --detach)
-b="$(snapshot)"; move one -- src; check "conflict leaves nothing behind" "2 " "$? $(linked one)"; check "root untouched" "$b" "$(snapshot)"
+b="$(snapshot)"; move one -- src; check "conflict leaves nothing behind" "2 " "$? $(linked one)"; untouched
 new; move one -- nope; check "missing path leaves nothing behind" "1 " "$? $(linked one)"
 echo n > "$R/src/n.txt"; move one -- src; check "and can be retried" 0 $?
 new; echo n > "$R/src/n.txt"; move a -- src; git -C "$D/a" commit -qm a; git -C "$R" worktree remove "$D/a"; git -C "$R" branch -q -D a

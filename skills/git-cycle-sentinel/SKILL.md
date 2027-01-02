@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "0c69c300e98908ff8b4ff556e316632a7b366e837af7548a2232f57a244da2fa"
+  body_sha256: "816d1fcddbe466e36ef6f24ed95907450716049be8044d3ce701fbc85558e359"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -593,11 +593,12 @@ guardrail em software, com diagnóstico de uma linha. Tabela por fase em `refere
  "required_checks":["<nome>"],"actor_can_bypass":"true|false|unknown","extra_rules":["conversation_resolution","linear_history","signatures"],"merge_automations":[{"name":"<nome>","trigger":"<gatilho>","respects_label":"true|false|unknown"}],"model":"gitflow|trunk","phase":"stage|worktree|pr-cycle|merge|boy-scout|done",
  "signed":true,"merge_engine":"merge-queue|mergify|hierarchical","pr":123,"idempotency_key":"docs-fix-myrepo-20261022-a1b2c3","skill_version":"0.2.0","body_sha256":"<sha do corpo>",
  "domain_class":"cliente|comunitario|privado|outra_soberania|restritivo","governance_sources":[{"path":"<fonte>","sha":"<blob>","state":"present|absent|unknown"}],
- "overlays":{"repo":"<sha|absent>","domain":"<sha|absent>"},"overlay_ignored_keys":["<chave>"],"overlay_suspect_keys":["<chave>"],"overlay_rejected":{"motivo":"<texto>","ignorado":["<chave>"],"mantido":["<chave>"]}|null,"governance_gaps":["<lacuna>"],"cache":"hit|miss|stale",
+ "overlays":{"repo":"<sha|absent>","domain":"<sha|absent>"},"overlay_ignored_keys":["<chave>"],"overlay_suspect_keys":["<chave>"],"overlay_rejected":{"motivo":"<texto>","ignorado":["<chave>"],"mantido":["<chave>"]},"governance_gaps":["<lacuna>"],"cache":"hit|miss|stale",
  "verdict":"CYCLED|PR_OPEN|BLOCKED|DEFER","status_line":"<uma linha>","stop_marker":"STOP-DONE|STOP-HITL|STOP-ERROR|CONTINUE","_agent_feedback":"<hints>"}
 ```
 Campos que ainda não se aplicam à fase (ex. `signed`, `merge_engine`, `pr` num `--dry-run` ou antes do
-PR) saem como `null`, nunca omitidos nem com valor inventado; os de enumeração aceitam também `null`.
+PR) saem como `null`, nunca omitidos nem com valor inventado; os de enumeração aceitam também `null`, e
+`overlay_rejected` é `null` quando nenhum valor de overlay foi recusado.
 Exemplos mínimos: plano `--dry-run` → `"phase":"pr-cycle","signed":null,"merge_engine":null,"pr":null,
 "stop_marker":"STOP-DONE"` (exit 0); parada por humano → `"verdict":"BLOCKED","stop_marker":"STOP-HITL"`
 com o motivo em `status_line`; erro → `"verdict":"BLOCKED","stop_marker":"STOP-ERROR"`.

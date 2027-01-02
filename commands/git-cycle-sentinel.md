@@ -70,8 +70,9 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
 - **Automações que mesclam**: lidas, sem mutar (fila de merge, `allow_auto_merge`, Mergify, apps de
   aprovação, bots e workflows que chamem `gh pr merge`). Registradas em `merge_automations`.
 - **Aprovação**: o registro de aprovadores capacitados é artefato do projeto (`login`, `id`,
-  `type: Bot`). Quem não está nele não conta, e projeto sem registro não tem aprovador
-  (`STOP-HITL` no merge, anunciado já na Fase 0). A lista de contas proibidas prevalece. A
+  `type: Bot`) e rege só os automatizados: quem não está nele não conta, e projeto sem registro não tem
+  aprovador automatizado. O dono humano sempre pode aprovar, sem registro: no head atual, se não for o autor e com a
+  confirmação descrita abaixo. Sem nenhum dos dois → `STOP-HITL` no merge, anunciado já na Fase 0. A lista de contas proibidas prevalece. A
   sentinela lê o registro e não o edita. Agente que opera com o token ou a conta do dono humano
   nunca emite `APPROVED`, override nem convergência em nome dele; vindos dessa conta, só valem
   com confirmação do próprio humano por um canal fora dessa credencial, citando o PR e o SHA do

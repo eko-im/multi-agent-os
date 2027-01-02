@@ -100,6 +100,13 @@ worktree_of() { # sets "at" to the path of the worktree that has branch $1 check
   done < <(git worktree list --porcelain -z)
 }
 
+submodule() { # is $1 a checked-out submodule: a repository of its own, with no link on the way to it?
+  local up here real
+  [ -e "$1/.git" ] || return 1
+  physical "$PWD"; here="$real"; physical "$here/$1"
+  [ "$real" = "$here/$1" ] && up="$(git -C "./$1" rev-parse --show-cdup 2>/dev/null)" && [ -z "$up" ]
+}
+
 # Reads configuration only: no command here writes a ref or an index, so none of them runs a hook.
 hooks_report() {
   local hp dir f scope item key value first found=0
@@ -132,7 +139,7 @@ hooks_report() {
   while IFS= read -r -d '' item; do
     f="${item#*$'\t'}"
     case "$item" in "160000 "*) ;; *) continue ;; esac
-    if [ -e "$f/.git" ] && ! (cd "./$f" && hooks_report); then echo "in submodule: $f"; found=1; fi
+    if submodule "$f" && ! (cd "./$f" && hooks_report); then echo "in submodule: $f"; found=1; fi
   done < <(git -c core.fsmonitor=false ls-files -s -z)
   [ "$found" -eq 0 ]
 }
@@ -182,7 +189,7 @@ case "$branch" in -*|@|HEAD) die "invalid --branch" ;; esac   # git would read t
 case "$wt" in ""|/*) ;; *) wt="$PWD/$wt" ;; esac
 
 [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || die "not inside a git checkout"
-up="$(git rev-parse --show-cdup)"; cd "./$up"
+up="$(git rev-parse --show-cdup)"; cd -P "./$up"   # -P: the current folder may be a link into the checkout
 git worktree list --porcelain -z >/dev/null 2>&1 || die "git 2.36 or newer is needed"
 pub="refs/git-cycle/pub/$base"
 
@@ -293,7 +300,7 @@ git diff-index --cached -r -z --name-only --no-renames --diff-filter=D "$head" -
 done
 with now ls-files -s -z -- "$@" | while IFS= read -r -d '' line; do
   path="${line#*$'\t'}"; case "$line" in "160000 "*) ;; *) continue ;; esac
-  if [ -e "$path/.git" ] && [ -n "$(git -C "./$path" status --porcelain 2>/dev/null)" ]; then
+  if submodule "$path" && [ -n "$(git -C "./$path" status --porcelain 2>/dev/null)" ]; then
     echo "left out (uncommitted changes inside a submodule): $path" >&2
   fi
 done
