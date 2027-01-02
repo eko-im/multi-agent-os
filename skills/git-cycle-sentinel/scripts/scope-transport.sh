@@ -151,15 +151,18 @@ head="$(git rev-parse -q --verify 'HEAD^{commit}')" || die "the root checkout ha
 none="000000 $(printf '%s' "$head" | tr '0-9a-f' '0')"
 tmp="$(mktemp -d)"
 with() { local i="$1"; shift; GIT_INDEX_FILE="$tmp/$i" git "$@"; }
-lines() { LC_ALL=C tr '\0\n' '\n\002'; }   # NUL records to lines; a newline inside a path becomes \002
-raw() { git diff-tree -r -z --raw --no-abbrev --no-renames --no-commit-id "$@" | lines; } # meta line, path line
+# The tables below hold one path per line, as git itself writes it: a name with a line break, a control
+# character, a quote or a backslash comes quoted, so no two names look alike and git reads it back.
+quoted() { git -c core.quotePath=false "$@"; }
+raw() { quoted diff-tree -r --raw --no-abbrev --no-renames --no-commit-id "$@"; } # ":meta<TAB>path"
 
 # One move at a time per branch: between the clean-worktree check and the reset after a failed merge,
 # another move would lose what it had staged. Created only if absent (set -C), so two runs cannot both get it.
 token="$$ ${tmp##*/}"
 lock="$(git rev-parse --path-format=absolute --git-common-dir)/git-cycle/$(printf '%s' "$branch" | git hash-object --stdin).lock"
 mkdir -p "${lock%/*}"
-if ! (set -C; printf '%s\n' "$token" > "$lock") 2>/dev/null; then
+if ! (trap '' HUP INT TERM; set -C; exec 3> "$lock" || exit 1   # from here on the file is this run's
+      echo "$token" >&3; [ "$(cat "$lock")" = "$token" ] || { rm -f "$lock"; exit 1; }) 2>/dev/null; then
   [ -e "$lock" ] || die "cannot lock branch $branch, nothing was changed: $lock"
   holder="$(cat "$lock" 2>/dev/null || true)"
   die "another move is using branch $branch (process ${holder%% *}), nothing was changed: run again when it ends; if that process is gone, delete $lock"
@@ -201,8 +204,8 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
 done < "$tmp/changed" > "$tmp/restore"
 with now update-index -z --index-info < "$tmp/restore"
 now="$(with now write-tree)"
-with now ls-files -z -- "$@" | lines > "$tmp/inscope"
-git ls-files -c -i --exclude-standard -z -- "$@" | lines > "$tmp/ignored"
+with now -c core.quotePath=false ls-files -- "$@" > "$tmp/inscope"
+quoted ls-files -c -i --exclude-standard -- "$@" > "$tmp/ignored"
 LC_ALL=C awk 'N {in_now[$0]; next} !($0 in in_now) {print "left out (ignored by git, staged by hand in the root): " $0}' \
   N=1 "$tmp/inscope" N=0 "$tmp/ignored" >&2
 # 2. Where each file starts from: the root HEAD, or the version this checkout already published to
@@ -212,7 +215,7 @@ if [ -n "$r" ] && [ "$(git rev-parse "$r^1")" != "$head" ]; then r=""; fi
 : > "$tmp/carried"
 while [ -n "$r" ]; do # newest first
   raw "$head" "$r" >> "$tmp/carried"
-  with rec read-tree "$r"; with rec ls-files -z -- "$@" | lines >> "$tmp/inscope"
+  with rec read-tree "$r"; with rec -c core.quotePath=false ls-files -- "$@" >> "$tmp/inscope"
   r="$(git rev-parse -q --verify "$r^2" || true)"
 done
 : > "$tmp/published"
@@ -220,16 +223,16 @@ if [ -s "$tmp/carried" ]; then
   git rev-list "$head..$target" | raw --stdin -m --root > "$tmp/history"
   raw "$head" "$target" > "$tmp/target"; raw "$head" "$now" > "$tmp/now"
   # One line per path whose carried version is in the target's history:
-  # HEAD entry, published entry, target entry, root entry, in scope?, path (closed by "/").
+  # HEAD entry, published entry, target entry, root entry, in scope?, path.
   LC_ALL=C awk '
     F=="scope" {scope[$0]; next}
-    FNR%2 {split(substr($0,2),m," "); old=m[1] " " m[3]; new=m[2] " " m[4]; next}
-    F=="history" {seen[new "\t" $0]; next}
-    F=="target" {target[$0]=new; next}
-    F=="now" {now[$0]=new; next}
-    !($0 in done) && ((new "\t" $0) in seen) {
-      done[$0]
-      print old "\t" new "\t" (($0 in target)?target[$0]:old) "\t" (($0 in now)?now[$0]:old) "\t" (($0 in scope)?1:0) "\t" $0 "/"
+    {t=index($0,"\t"); path=substr($0,t+1); split(substr($0,2,t-2),m," "); old=m[1] " " m[3]; new=m[2] " " m[4]}
+    F=="history" {seen[new "\t" path]; next}
+    F=="target" {target[path]=new; next}
+    F=="now" {now[path]=new; next}
+    !(path in done) && ((new "\t" path) in seen) {
+      done[path]
+      print old "\t" new "\t" ((path in target)?target[path]:old) "\t" ((path in now)?now[path]:old) "\t" ((path in scope)?1:0) "\t" path
     }' F=scope "$tmp/inscope" F=history "$tmp/history" F=target "$tmp/target" F=now "$tmp/now" F=carried "$tmp/carried" > "$tmp/published"
 fi
 # Does root entry $4 drop something published ($2, over HEAD $1) that the target still has ($3)?
@@ -237,6 +240,8 @@ fi
 undoes() {
   local e n=0
   if [ "$2" = "$none" ]; then [ "$3" = "$none" ]; return; fi         # published as deleted, back with edits
+  # Gone from the root, or replaced by another kind of file (the first two digits of the mode).
+  if [ "${4:0:2}" != "${2:0:2}" ]; then [ "${3:0:2}" = "${2:0:2}" ]; return; fi
   for e in "$@"; do [ "$e" != "$none" ] || return 2; done
   if [ "${4%% *}" = "${1%% *}" ] && [ "${2%% *}" != "${1%% *}" ] && [ "${3%% *}" = "${2%% *}" ]; then return 0; fi  # mode
   for e in "$@"; do
@@ -251,7 +256,6 @@ undoes() {
   ! cmp -s "$tmp/with-root" "$tmp/with-kept"
 }
 while IFS=$'\t' read -r h p t w inscope path; do
-  path="${path%/}"; path="${path//$'\002'/$'\n'}"
   if [ "$w" = "$h" ]; then
     [ "$inscope" = 1 ] && [ "$w" != "$t" ] || continue
     rc=0; undoes "$h" "$p" "$t" "$w" || rc=$?
@@ -261,10 +265,10 @@ while IFS=$'\t' read -r h p t w inscope path; do
   if [ "$w" != "$p" ] && undoes "$h" "$p" "$t" "$w"; then
     hitl "the root no longer has content already published in $path: cleanup or reversal?"
   fi
-  printf '%s\t%s\0' "$p" "$path" >&3
+  printf '%s\t%s\n' "$p" "$path" >&3
 done < "$tmp/published" 3> "$tmp/start-entries"
 with start read-tree "$head"
-with start update-index --replace -z --index-info < "$tmp/start-entries"
+with start update-index --replace --index-info < "$tmp/start-entries"
 start="$(with start write-tree)"
 
 # 3. The cycle worktree.

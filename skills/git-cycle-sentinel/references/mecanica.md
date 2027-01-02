@@ -133,9 +133,11 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
 - **Falha não deixa resto**: o escopo é lido antes de criar a worktree, e uma falha ou interrupção posterior
   remove a branch e a worktree que esta execução criou, então repetir o comando funciona. Com `--reuse`, a branch
   fica. A remoção nunca é forçada: worktree com algo inesperado fica, com a branch e um aviso.
+  Por isso, interrompido depois que o escopo entrou no stage, o `move` deixa as duas e avisa `kept`: repetir o
+  comando só funciona depois de conferir essa worktree e remover as duas.
 - **Um `move` por vez em cada branch**: o segundo sai com `STOP-ERROR` sem mudar nada, e basta repeti-lo quando o
-  primeiro terminar. A trava é um arquivo em `git-cycle/`, na pasta comum do git, apagado até em falha ou
-  interrupção. Só um processo morto à força a deixa para trás: a mensagem dá o número do processo e o caminho, e
+  primeiro terminar. A trava é um arquivo em `git-cycle/`, na pasta comum do git, apagado até em falha,
+  disco cheio ou interrupção. Só um processo morto à força a deixa para trás: a mensagem dá o número do processo e o caminho, e
   quem confere que ele não existe mais apaga o arquivo.
 - **Base de publicação**: `<base-de-publicação>` = `refs/git-cycle/pub/<base>`, nunca `origin/<base>`. É a ref
   usada na worktree, no `rebase`, em `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
@@ -149,7 +151,8 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   commitado. O `move` guarda o que a raiz tinha em `refs/worktree/git-cycle/carried`, mas **levado não é
   publicado**: uma versão só vira ponto de partida se estiver no histórico da branch de destino daquele
   arquivo. Não há comando a rodar depois do merge. Se o `HEAD` da raiz muda, o registro deixa de valer.
-- **Raiz que voltou atrás**: conteúdo, modo ou exclusão já publicados que sumiram da raiz podem ser limpeza ou
+- **Raiz que voltou atrás**: conteúdo, modo ou exclusão já publicados que sumiram da raiz (inclusive o
+  arquivo apagado ou trocado por outro tipo, como um link) podem ser limpeza ou
   reversão desejada; o script para em `STOP-HITL` antes de criar a worktree, mesmo que outra parte do arquivo
   tenha edição nova. Reversão feita no destino é respeitada e não conta como perda da raiz. Limites, que seguem como edição e
   aparecem no diff do PR: edição nova no mesmo trecho publicado, volta de só uma parte

@@ -84,6 +84,17 @@ move two -- src; check "a record from another root commit is ignored" "0 A src/z
 new; echo n > "$R/src/n.txt"; move one -- src; merge one; rm "$R/src/n.txt"; echo z > "$R/src/z"
 move two -- src; check "a published new file removed from the root stops" "2 " "$? $(linked two)"
 
+new; echo e >> "$R/src/a.txt"; move one -- src; merge one; rm "$R/src/a.txt"; echo z > "$R/src/z"
+move two -- src; check "a file with published edits deleted from the root stops" "2 " "$? $(linked two)"
+ln -s z "$R/src/a.txt"; move two -- src; check "or replaced by a link" "2 " "$? $(linked two)"; rm "$R/src/a.txt"
+(cd "$P" && git checkout -q main && git rm -q src/a.txt && git commit -qm rm && git checkout -q --detach)
+move two -- src; check "but goes when the target deleted it too" "0 A src/z;" "$? $(staged two)"
+new; rm "$R/src/a.txt"; move one -- src; merge one; echo z > "$R/src/z"
+move two -- src; check "a published deletion does not stop the next cycle" "0 A src/z;" "$? $(staged two)"
+new; l=$'src/x\ny' c=$'src/x\002y' q='src/"q\é '; for f in "$l" "$c" "$q"; do echo 1 > "$R/$f"; done; move one -- src; merge one
+for f in "$l" "$c" "$q"; do echo 2 >> "$R/$f"; done; move two -- src
+check "look-alike and quoted names keep apart in the next cycle" "0 3 3 0 222" "$? $(git -C "$D/two" diff --cached --numstat | awk '{n++;a+=$1;d+=$2} END{print n, a, d}') $(for f in "$l" "$c" "$q"; do tail -n 1 "$D/two/$f"; done | tr -d '\n')"
+
 echo "partly undone after publishing"
 lined() { new; printf '%s\n' $(seq 1 40) > "$P/src/l"; (cd "$P" && git checkout -q main && git add . && git commit -qm l && git checkout -q --detach); git -C "$R" pull -q; }
 lined; sedi 's/^5$/FIVE/;s/^30$/THIRTY/' "$R/src/l"; move one -- src; merge one; sedi 's/^FIVE$/5/;s/^THIRTY$/30 again/' "$R/src/l"
@@ -174,6 +185,11 @@ move one --reuse -- src/z; check "and goes when the first one ends" "0 A src/z; 
 new; echo n > "$R/src/n.txt"; mkdir "$R/.git/git-cycle"; l="$R/.git/git-cycle/$(printf one | git hash-object --stdin).lock"; echo "999999 gone" > "$l"
 move one -- src; check "a lock left by a killed run stops, is named and stays" "1  1 999999 gone" "$? $(linked one) $(grep -cF "delete $l" "$D/out") $(cat "$l")"
 rm "$l"; move one -- src; check "and deleting it is enough" "0 A src/n.txt; 0" "$? $(staged one) $(locks)"
+new; echo n > "$R/src/n.txt"; mkdir "$D/bin"; printf '#!/bin/sh\ncase "$1" in *.lock) exit 0;; esac\nexec "%s" "$@"\n' "$(command -v cat)" > "$D/bin/cat"; chmod +x "$D/bin/cat"
+PATH="$D/bin:$PATH" move one -- src; check "a lock that could not be written is not left behind" "1 0" "$? $(linked one)$(locks)"
+new; echo n > "$R/src/n.txt"; mkdir "$D/bin"; G="$(command -v git)"
+printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in *cherry-pick*) kill -TERM "$PPID"; sleep 1;; esac\nexit $rc\n' "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
+PATH="$D/bin:$PATH" move one -- src; check "interrupted after the stage: kept and named" "143 worktree branch A src/n.txt; 1 0" "$? $(linked one | tr '\n' ' ')$(staged one) $(grep -c '^kept' "$D/out") $(locks)"
 
 echo "hooks"
 hooks() { (cd "$R" && bash "$ST" hooks) >"$D/out" 2>&1; }
