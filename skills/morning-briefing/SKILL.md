@@ -1,12 +1,12 @@
 ---
 name: morning-briefing
 description: |-
-  Deterministic,scannable,evidence-backed briefing of operator's work state now (repos/PRs/tasks/memory):restores context fast after sleep/break/post-compact fresh context
+  Deterministic,scannable,evidence-backed briefing of operator's work state now (repos/PRs/tasks/memory):restores context fast after sleep cycle/break/post-compact fresh context
   7 SitRep-inspired sections:state,done,in-flight,blockers,decisions-awaiting,risks,next-action;optional narrative polish
   v1.3.0+ session-end --mode=recap:primary/secondary/auxiliary objective N-Tree,task/subtask/step tree,% done,2 measured %:PRs green+PR agentic convergence (§4 execution-metrics:v1.9.0+ always-on ASCII progress bars+GREEN/WARN/RED state tokens),gaps,pendings,HITL-pendings,unasked/unanswered-Qs,undecided decisions,Eisenhower 2x2 next-tasks,interdependency DAG,blocked/blockers
   Triggers:operator starts/ends session,"morning briefing|bom dia, retomando|where was I|give me a state recap|what's pending|end of session recap"
-  Capability-detects optional git/gh/jq,cross-vendor (AAIF spec),no hardcoded vendors,OSS-promotable
-  Vs /context-restore:works cold,no prior /context-save;vs /retro:daily/decision-oriented,not weekly/retrospective
+  Detects optional git/gh/jq,cross-vendor (AAIF spec),no hardcoded vendors,OSS-promotable
+  Vs /context-restore:works cold,no prior /context-save;vs /retro:daily,not weekly;decision-oriented,not retrospective
 prompt_version: "1.9.0"
 type: skill
 spec: AAIF / agentskills.io
