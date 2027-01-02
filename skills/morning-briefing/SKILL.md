@@ -1,22 +1,12 @@
 ---
 name: morning-briefing
-description: |
-  Deliver a deterministic, scannable, evidence-backed briefing of the operator's current
-  work state across repos / PRs / tasks / memory — fast context restoration after a sleep
-  cycle, break, or post-compact fresh context. Produces a 7-section SitRep-inspired output
-  (state · done · in-flight · blockers · decisions-awaiting · risks · next-action), optional
-  narrative polish. Supports end-of-session recap mode via `--mode=recap` flag (v1.3.0+) —
-  multi-tier objective N-Tree (primary/secondary/auxiliary) + tasks/subtasks/steps tree + %
-  done + % PRs green + % agentic convergence + gaps + pendings + unasked-questions +
-  unanswered-questions + undecided-decisions + HITL-pendings + Eisenhower 2×2 next-tasks +
-  inter-dependencies DAG + blocked/blockers. Triggers: the operator starts/ends a session,
-  "morning briefing", "bom dia, retomando", "where was I", "give me a state recap", "what's
-  pending", "end of session recap". Capability-detected (git/gh/jq
-  optional), cross-vendor (AAIF spec), no hardcoded vendors, open-source-promotable. Differs
-  from /context-restore (no prior /context-save required — works cold) and /retro (daily,
-  not weekly, decision-oriented not retrospective). Recap (v1.9.0+) renders always-on ASCII
-  progress bars in §4 execution-metrics for the two measured PR metrics (PRs-green,
-  PR-agentic-convergence) with GREEN/WARN/RED state tokens.
+description: |-
+  Deterministic,scannable,evidence-backed briefing of operator's work state now (repos/PRs/tasks/memory):restores context fast after sleep cycle/break/post-compact fresh context
+  7 SitRep-inspired sections:state,done,in-flight,blockers,decisions-awaiting,risks,next-action;optional narrative polish
+  v1.3.0+ session-end --mode=recap:primary/secondary/auxiliary objective N-Tree,task/subtask/step tree,% done,2 measured %:PRs green+PR agentic convergence (§4 execution-metrics:v1.9.0+ always-on ASCII progress bars+GREEN/WARN/RED state tokens),gaps,pendings,HITL-pendings,unasked/unanswered-Qs,undecided decisions,Eisenhower 2x2 next-tasks,interdependency DAG,blocked/blockers
+  Triggers:operator starts/ends session,"morning briefing|bom dia, retomando|where was I|give me a state recap|what's pending|end of session recap"
+  Detects optional git/gh/jq,cross-vendor (AAIF spec),no hardcoded vendors,OSS-promotable
+  Vs /context-restore:works cold,no prior /context-save;vs /retro:daily,not weekly;decision-oriented,not retrospective
 prompt_version: "1.9.0"
 type: skill
 spec: AAIF / agentskills.io

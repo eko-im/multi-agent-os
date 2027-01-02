@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — `morning-briefing`: the description fits the 1,024-byte import limit
+
+- The frontmatter `description` went from 1,373 to 1,023 UTF-8 bytes (parsed value), within the
+  1,024 that Perplexity accepts for an imported skill. The import itself was not tested. The facts, the
+  versions, the six trigger phrases and the contrasts with `/context-restore` and `/retro` are kept.
+  The skill body and the other frontmatter fields did not change.
+
 ## [1.27.0] - 2026-12-31
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
