@@ -85,18 +85,20 @@ A step that only adds ritual may be skipped with a one-line log. These are never
 
 Files: `source.json` (manifest with metadata, links, candidates, transcript status),
 `description.txt`, `transcript.txt` (`[mm:ss] text`), `transcript.json`,
-`transcript.official.md` (fallback), `page.md` (non-YouTube URL). A page that offers a
+`transcript.official.md` (fallback), `page.md` (non-YouTube URL). Plain text and markdown are saved as published. A page that offers a
 `text/markdown` alternate is saved from that alternate. A page cut at the 5 MiB cap carries
 `truncated: true` in the manifest and a warning on stderr.
 
 **Rerun into the same directory.** For the same URL or video, new text replaces the old, edits
 included; when the new request gets no text, the saved files stay and the manifest says so
-(`transcript.kept`, `metadata_kept`, `followed[].kept`). For another source, the files this tool
+(`transcript.kept`, `metadata_kept`, `followed[].kept`). When the page itself cannot be fetched
+(exit 2), the earlier run, manifest included, stays untouched. A followed source keeps its
+`primary-<k>/` when its rank changes: read the folder from `followed[].dir`. For another source, the files this tool
 wrote there, `primary-<k>/` included, are removed. Your own files always stay.
 
 **Whose transcript.** A description often links the transcript of the original talk. The script
 uses a page as this video's transcript only when the page URL carries this video's id, as a path
-segment or the `v` parameter, and no other video's id. What the page embeds proves nothing. Any other transcript page stays in `candidates` and is
+segment or the `v` parameter, still after redirects, and no other video's id. What the page embeds proves nothing. Any other transcript page stays in `candidates` and is
 listed in `fallback_errors`; run `fetch` on it to read it as the primary source.
 
 **Network guard.** Links come from untrusted pages, so every fetch accepts only `http`/`https`,

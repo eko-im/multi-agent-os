@@ -193,8 +193,19 @@ class Units(unittest.TestCase):
 
     def test_context_drops_only_the_matched_occurrence(self):
         links = pst.extract_links("see https://a.example/x and https://a.example/x/full for the paper")
-        self.assertEqual(links[0]["context"], "see and for the paper")
-        self.assertEqual(links[1]["context"], "see and for the paper")
+        self.assertEqual([link["context"] for link in links], ["see", "and for the paper"])
+
+    def test_each_url_of_a_line_has_its_own_label(self):
+        talk, other = "https://a.example/t", "https://b.example/z"
+        for line, contexts in ((f"Talk: {talk} | Instagram: {other}", ["Talk", "Instagram"]),
+                               (f"Talk: {talk} Instagram: {other}", ["Talk", "Instagram"]),
+                               (f"{talk} (Talk) | {other} (Instagram)", ["(Talk)", "(Instagram)"]),
+                               (f"{talk} Talk {other} Instagram", ["Talk", "Instagram"])):
+            links = pst.extract_links(line)
+            self.assertEqual([link["context"] for link in links], contexts, line)
+            self.assertEqual([link["kind"] for link in links], ["link", "promo"], line)
+        links = pst.extract_links(f"Hosting: {other} (cupom X) | Talk: {talk}")
+        self.assertEqual([link["kind"] for link in links], ["promo", "link"])
 
     def test_bare_url_context_is_the_heading_never_another_url(self):
         text = ("https://www.instagram.com/me\nhttps://talks.example.org/keynote\n\n"
@@ -370,6 +381,18 @@ class Pages(Net):
         self.pages[url] = ("# md", "text/plain")
         self.assertEqual(pst.fetch_page(url)["method"], "markdown")
 
+    def test_plain_text_is_saved_as_published(self):
+        body = "RFC 1\n\n  Original paper: <https://u.example/p>\n  a < b\n"
+        for ctype in ("text/plain; charset=utf-8", ""):
+            self.pages["https://x.example/rfc.txt"] = (body, ctype)
+            got = pst.fetch_page("https://x.example/rfc.txt")
+            self.assertEqual((got["method"], got["text"]), ("text", body))
+            self.assertEqual(pst.rank_candidates(pst.page_links(got))[0]["url"], "https://u.example/p")
+
+    def test_html_coupon_note_stays_with_its_own_link(self):
+        got = self.candidates('<p><a href="https://h.example/">Host</a> (cupom X) | <a href="/t">Talk</a></p>')
+        self.assertEqual([c["url"] for c in got], ["https://blog.example/t"])
+
     def test_html_alternate_is_not_saved_as_markdown(self):
         self.pages["https://x.example/t"] = (
             '<link rel="alternate" type="text/markdown" href="t.md"><p>h</p>', "text/html")
@@ -499,6 +522,31 @@ class Videos(Net):
         del self.pages[OWN_TRANSCRIPT]
         self.assertEqual(self.video("RequestBlocked")[1], pst.EXIT_BLOCKED)
         self.assertEqual((self.out / "transcript.official.md").read_text(), "new")
+
+    def test_dead_transcript_link_that_redirects_home_is_not_used(self):
+        pst.youtube_metadata = lambda url: {"description": f"transcript: {OWN_TRANSCRIPT}\n"}
+        self.pages[OWN_TRANSCRIPT] = ("<p>Welcome, buy tickets</p>", "text/html", "https://talks.example.org/")
+        manifest, rc, _ = self.video("RequestBlocked")
+        self.assertEqual((rc, manifest["files"]), (pst.EXIT_BLOCKED, ["description.txt"]))
+        # the alternate that this video's own page declares may have any address
+        self.pages[OWN_TRANSCRIPT] = ('<link rel="alternate" type="text/markdown" href="/raw/7.md">', "text/html")
+        self.pages["https://talks.example.org/raw/7.md"] = ("words", "text/markdown")
+        self.assertEqual(self.video("RequestBlocked")[1], 0)
+
+    def test_followed_transcript_survives_a_new_rank(self):
+        post = "https://blog.example/post"
+        talk = "Talk: https://youtu.be/O_zcc6Xl12g\n"
+        self.pages[post] = (talk, "text/markdown")
+        sys.modules["youtube_transcript_api"] = fake_yta(captions("x"))
+        pst.fetch(post, self.out, ["en"], 1)
+        self.pages[post] = ("Original talk: https://youtu.be/AAAAAAAAAA1\n" + talk, "text/markdown")
+        sys.modules["youtube_transcript_api"] = fake_yta("RequestBlocked")
+        for follow in (2, 1):
+            with redirect_stderr(io.StringIO()):
+                manifest, _ = pst.fetch(post, self.out, ["en"], follow)
+            entries = {e["url"][-11:]: (e["dir"], e.get("kept", False)) for e in manifest["followed"]}
+            self.assertEqual(entries, {"AAAAAAAAAA1": ("primary-2", False), "O_zcc6Xl12g": ("primary-1", True)})
+            self.assertEqual((self.out / "primary-1" / "transcript.txt").read_text(), "[00:00] x\n")
 
     def test_another_source_leaves_nothing_of_the_previous_one(self):
         self.video(captions("x"), follow=1)

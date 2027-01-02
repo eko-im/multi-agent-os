@@ -41,6 +41,7 @@ import argparse
 import codecs
 import http.client
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -285,6 +286,13 @@ def video_id(url: str) -> str | None:
     return cand if YT_ID_RE.match(cand) else None
 
 
+def split_gap(text: str) -> tuple[str, str]:
+    """The text between two links of a line, as (what belongs to the first, what belongs to the
+    second). Without a separator it introduces the second one."""
+    parts = re.split(r"[|•·;]", text)
+    return (parts[0], parts[-1]) if len(parts) > 1 else ("", text)
+
+
 class _Page(HTMLParser):
     """Collect visible text, links with their label and nearby text, and a text/markdown alternate."""
     # not "head": its end tag is optional, and everything after an unclosed one would be lost
@@ -354,17 +362,20 @@ class _Page(HTMLParser):
                 continue
             prev_end = self.anchors[i - 1][2] if i else 0
             next_start = self.anchors[i + 1][1] if i + 1 < len(self.anchors) else len(self.text)
-            before = "".join(self.text[prev_end:start]).rpartition("\n")[2]
+            _, newline, before = "".join(self.text[prev_end:start]).rpartition("\n")
+            if i and not newline:
+                before = split_gap(before)[1]
             after, newline, _ = "".join(self.text[end:next_start]).partition("\n")
-            if not newline and next_start != len(self.text):
-                after = ""  # the text between two links introduces the second one
+            if i + 1 < len(self.anchors) and not newline:
+                after = split_gap(after)[0]
             context = before + "".join(self.text[start:end]) + after
             out.append({"url": url, "context": " ".join(URL_RE.sub(" ", context).split())})
         return out
 
 
-def _markdown(url: str, method: str, text: str, truncated: bool) -> dict:
-    """A markdown page; relative link targets are made absolute for link extraction only."""
+def _as_published(url: str, method: str, text: str, truncated: bool) -> dict:
+    """A markdown or plain-text page, saved as it came; relative markdown link targets are made
+    absolute for link extraction only."""
     def absolute(m: re.Match) -> str:
         try:
             return "](" + urllib.parse.urljoin(url, m.group(1))
@@ -379,9 +390,11 @@ def _markdown(url: str, method: str, text: str, truncated: bool) -> dict:
 def fetch_page(url: str) -> dict:
     """Page text, preferring its text/markdown alternate. Raises one of FETCH_ERRORS."""
     body, ctype, truncated, final = http_get(url, "text/markdown, text/html;q=0.9, */*;q=0.5")
-    is_html = "html" in ctype.lower()  # a code host serves an HTML view under a URL ending in .md
-    if "markdown" in ctype.lower() or (not is_html and urllib.parse.urlsplit(final).path.endswith(".md")):
-        return _markdown(final, "markdown", body, truncated)
+    mime = ctype.split(";")[0].strip().lower()
+    # the type decides, not the URL: a code host serves an HTML view under a URL ending in .md
+    if not (re.search(r"html|[/+]xml$", mime) or (not mime and body.lstrip("\ufeff \t\r\n").startswith("<"))):
+        is_md = "markdown" in mime or urllib.parse.urlsplit(final).path.endswith(".md")
+        return _as_published(final, "markdown" if is_md else "text", body, truncated)
     page = _Page()
     page.feed(body)
     page.close()
@@ -393,7 +406,7 @@ def fetch_page(url: str) -> dict:
             md, md_ctype, md_truncated, alt_final = http_get(alt, "text/markdown")
             if "html" in md_ctype.lower():
                 raise UnsupportedContent("the markdown alternate is served as HTML")
-            return _markdown(alt_final, "markdown-alternate", md, md_truncated)
+            return _as_published(alt_final, "markdown-alternate", md, md_truncated) | {"page_url": final}
         except FETCH_ERRORS as exc:
             alt_error = f"{alt}: {type(exc).__name__}: {exc}"
     text = re.sub(r" ?\n\s*\n+ ?", "\n\n", "".join(page.text)).strip()
@@ -429,7 +442,7 @@ def classify(url: str, context: str, self_id: str | None) -> str:
 
 
 def extract_links(text: str, self_id: str | None = None) -> list[dict]:
-    """Every URL with its context: the text around it on its line (other URLs blanked out), else the
+    """Every URL with its context: its own label on its line, never the label of another URL, else the
     heading above. A line that labels its own URL is no heading for the URLs under it."""
     out, seen = [], set()
     heading = ""
@@ -439,12 +452,22 @@ def extract_links(text: str, self_id: str | None = None) -> list[dict]:
         has_url = plain != line
         if label:
             heading = "" if has_url else label
-        for m in URL_RE.finditer(line) if has_url else ():
+        found = list(URL_RE.finditer(line)) if has_url else []
+        # cut at each URL: the text before the first, between two, and after the last
+        cuts = [0] + [x for m in found for x in m.span()] + [len(line)]
+        gaps = [line[a:b] for a, b in zip(cuts[::2], cuts[1::2])]
+        label_first = bool(gaps[0].strip(LABEL_EDGE))
+        for n, m in enumerate(found):
             url = m.group(0).rstrip(".,;:")
             if url in seen:
                 continue
             seen.add(url)
-            near = plain[max(0, m.start() - 200):m.start()] + " " + plain[m.end():m.end() + 200]
+            before, after = gaps[n], gaps[n + 1]
+            if n:
+                before = split_gap(before)[1] if label_first or split_gap(before)[0] else ""
+            if n + 1 < len(found):
+                after = split_gap(after)[0] or ("" if label_first else after)
+            near = before[-200:] + " " + after[:200]
             ctx = " ".join(near.split()).strip(LABEL_EDGE) or heading[:200]
             out.append({"url": url, "context": ctx[:400], "kind": classify(url, ctx, self_id), "line": i + 1})
     return out
@@ -585,6 +608,11 @@ def old_followed(old: dict) -> list[dict]:
         if isinstance(entries, list) else []
 
 
+def source_key(url: str) -> str:
+    """What makes two URLs the same source: the video id, else the URL itself."""
+    return video_id(url) or url
+
+
 def clear_previous(out: Path, old: dict, keep: tuple[str, ...] = (), followed: bool = True) -> None:
     """Remove the files the earlier run `old` wrote here: known names only, never the user's own.
     Called once the new content is in hand, so a failed fetch costs nothing."""
@@ -638,11 +666,13 @@ def transcript_from_pages(links: list[dict], tr: dict, vid: str) -> dict | None:
     for page in (c for c in links if c["kind"] == "transcript-page"):
         try:
             got = fetch_page(page["url"])
-            named = {names_video(page["url"], vid), names_video(got["url"], vid)}
+            final = got.get("page_url", got["url"])  # the page itself, when its alternate was read
+            named = [names_video(u, vid) for u in (final, page["url"], got["url"])]
         except FETCH_ERRORS as exc:
             errors.append(f"{page['url']}: {type(exc).__name__}: {exc}")
             continue
-        if True in named and False not in named:
+        # after redirects the page must still be this video's: a dead link often lands on a home page
+        if named[0] and False not in named:
             break
         errors.append(f"{page['url']}: not confirmed as the transcript of {vid}; kept as a candidate")
     else:
@@ -710,7 +740,7 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
     out.mkdir(parents=True, exist_ok=True)
     vid = video_id(url)
     old = previous_run(out)
-    same = bool(old) and (old.get("url") == url or (vid is not None and old.get("video_id") == vid))
+    same = bool(old) and source_key(str(old.get("url"))) == source_key(url)
     manifest: dict = {"tool": "primary-source-trace", "version": VERSION, "url": url, "video_id": vid}
     rc = 0
     if vid:
@@ -739,7 +769,9 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
     earlier = old_followed(old) if same else []
     followed = manifest["followed"] = []
     save_manifest(out, manifest | {"followed": earlier})  # an interrupted follow still leaves a manifest
-    for k, cand in enumerate(manifest["candidates"][:follow] if depth == 0 else (), 1):
+    folders = {source_key(e["url"]): e["dir"] for e in earlier if isinstance(e.get("url"), str)}
+    taken = {e["dir"] for e in earlier}
+    for cand in manifest["candidates"][:follow] if depth == 0 else ():
         lacking = missing_deps() if video_id(cand["url"]) else None
         if lacking:  # the page itself needs no package: keep it, and say what the video needs
             print(f"primary-source-trace: {safe(cand['url'])} not followed: {safe(lacking[0])}"
@@ -748,15 +780,20 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
                              "title": None, "error": lacking[0], "transcript": None})
             rc = EXIT_USAGE
             continue
-        sub, sub_rc = fetch(cand["url"], out / f"primary-{k}", primary_langs or langs, 0, depth + 1)
-        entry = {"dir": f"primary-{k}", "url": cand["url"], "exit": sub_rc,
+        # a source keeps its folder when its rank changes, so its saved text stays with it
+        folder = folders.get(source_key(cand["url"])) or next(
+            d for d in (f"primary-{k}" for k in itertools.count(1)) if d not in taken)
+        taken.add(folder)
+        folders[source_key(cand["url"])] = folder
+        sub, sub_rc = fetch(cand["url"], out / folder, primary_langs or langs, 0, depth + 1)
+        entry = {"dir": folder, "url": cand["url"], "exit": sub_rc,
                  "title": sub.get("title"), "error": sub.get("error"),
                  "transcript": (sub.get("transcript") or {}).get("status")}
         if sub.get("kept") or (sub.get("transcript") or {}).get("kept"):
             entry["kept"] = True
         followed.append(entry)
     used = {e["dir"] for e in followed}
-    followed += [e | {"kept": True} for e in earlier if e["dir"] not in used and (out / e["dir"]).is_dir()]
+    followed += [e | {"kept": True} for e in earlier if e["dir"] not in used and previous_run(out / e["dir"])]
     save_manifest(out, manifest)
     return manifest, rc
 
