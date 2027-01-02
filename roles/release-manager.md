@@ -17,6 +17,7 @@ out_of_domain:
 - personal or relational decisions
 reports_to: board
 binding:
+- agent:release-engineer
 - agent:gitops-engineer
 - skill:hierarchical-merge
 - skill:worktree-policy

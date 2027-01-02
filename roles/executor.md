@@ -23,8 +23,11 @@ binding:
 - agent:supabase-engineer
 - agent:gitops-engineer
 - agent:devops-engineer
+- agent:cloud-iac-engineer
 - agent:site-reliability-engineer
 - agent:devsecops-engineer
+- agent:secops-engineer
+- agent:security-incident-responder
 - agent:prompt-context-engineer
 - agent:openrig-fleet-engineer
 - agent:data-analyst

@@ -45,14 +45,14 @@ originating goal and its own secondary goals, plus DoR/DoD, stop conditions and 
 | orchestrator | orchestrator | orchestrator, auto-pilot, agentic-delegation, delegate-governance, atomize-and-route, agent-select, ooda-loop | ≥50% | contract + binding |
 | chief-of-staff | orchestrator | chief-of-staff, work-compass, pulse, morning-briefing, work-drain | ≥50% | contract + binding |
 | product-lead | managerial | agile-product-lead, sprint-carryover, roadmap-tree-projector, eisenhower-matrix, decompose-abstract-to-measurable | ≥50% | contract + binding |
-| release-manager | managerial | gitops-engineer, hierarchical-merge, worktree-policy, signoff, postflight | ≥50% | contract + binding |
+| release-manager | managerial | release-engineer, gitops-engineer, hierarchical-merge, worktree-policy, signoff, postflight | ≥50% | contract + binding |
 | architect | tactical | solution-architect (#504), reveng, deliberate-coding, decision-capture | ≥50% | contract + binding |
 | verifier | tactical | qa-validator, code-reviewer, validation-auditor, data-validator, persona-pipeline, red-team, convergence-engine | ≥50% | contract + binding |
-| executor | operational | stack engineers (react, angular, quarkus, supabase), gitops-engineer, prompt-context-engineer, openrig-fleet-engineer, data-analyst, debugger, memory-curator, naming-organizer, legacy-archaeologist, devops-engineer, devsecops-engineer (#504), **site-reliability-engineer, technical-writer (new)** | specialties below | contract + binding |
+| executor | operational | stack engineers (react, angular, quarkus, supabase), gitops-engineer, prompt-context-engineer, openrig-fleet-engineer, data-analyst, debugger, memory-curator, naming-organizer, legacy-archaeologist, devops-engineer, devsecops-engineer (#504), cloud-iac-engineer, secops-engineer, security-incident-responder, **site-reliability-engineer, technical-writer (new)** | specialties below | contract + binding |
 
 Executor specialties (attribute, not separate roles): `dev` (stack engineers, debugger) · `ops`
-(devops-engineer, gitops-engineer) · `sre` (site-reliability-engineer) · `security` (devsecops-engineer, with
-data-privacy-officer for personal data) · `ai-ops` (prompt-context-engineer, openrig-fleet-engineer,
+(devops-engineer, gitops-engineer, cloud-iac-engineer) · `sre` (site-reliability-engineer) · `security` (devsecops-engineer, secops-engineer,
+security-incident-responder, with data-privacy-officer for personal data) · `ai-ops` (prompt-context-engineer, openrig-fleet-engineer,
 sentinel-monitor, slm-routing, agentic-tool-evaluator) · `data` (data-analyst) · `docs` (technical-writer) ·
 `knowledge` (memory-curator, naming-organizer).
 
@@ -63,7 +63,7 @@ lanes bind to those agents (DRY; Forge [2b] finds ≥50% coverage). Two gaps rem
 
 | New agent | Why existing coverage was under 50% |
 |---|---|
-| `site-reliability-engineer` | sentinel-monitor watches agent orchestration, not running services; no SLO, alerting, incident or postmortem owner. |
+| `site-reliability-engineer` | sentinel-monitor watches agent orchestration, not running services; no SLO, alerting, service-incident or postmortem owner (`security-incident-responder` covers security exposure only). |
 | `technical-writer` | The default delegation chain ends in "Doc", and no agent owned docs, runbooks or release notes. |
 
 Not created, on purpose: a `postgres-dba` (still the EXTEND-candidate of `agents/README.md`; host-specific DBA
