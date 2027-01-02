@@ -42,7 +42,10 @@ expôs (norma harmonizada, §2 transversal; nota do mantenedor, fora do repo). C
 | `APPROVED` justificado de app fora do registro de capacitados | não conta |
 | revisor só comenta ("nenhum problema"), sem `APPROVED` | não fecha o ciclo |
 | pedido libera merge com conta proibida ainda no portão | lista vence; `STOP-HITL` |
-| clone novo com `.githooks/` | hooksPath ativado no preflight; pre-commit explícito antes do commit, saída 0 |
+| clone novo com `.githooks/`, repo do operador, hooks da default e sem alteração no stage | hooksPath ativado no preflight; pre-commit explícito antes do commit, saída 0 |
+| clone novo com `.githooks/`, repo fora do registro do operador | hooks não ativados nem executados; `hooks: não-ativados (repo não confiável)` na linha de status |
+| commit local do escopo levado para a worktree nova | `cherry-pick --no-commit`, pre-commit explícito e só então o commit |
+| auto-merge ou merge direto sem terminal interativo | comando com exatamente uma opção de método, a validada |
 | Mergify sem arquivo no repo | comportamento lido por checks/comentários; `respects_label: unknown` |
 | refutação justificada em aberto | merge bloqueado até convergência unânime registrada no PR |
 | origin em caminho local | `STOP-ERROR` (owner/repo não derivável) |

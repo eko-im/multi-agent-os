@@ -54,6 +54,8 @@ Rodada 4i (ressalvas da revisão da 4h; versão mantida): no force-push da Fase 
 
 Rodada 5 (revisão de bots): hooks do repo deixam de ser ativados por presença do diretório (só repo do operador, sem alteração no stage, mecanismo existente respeitado); a branch segue a nomenclatura que o repo aceita (`agent/` ou `chore/agent-`); a worktree parte da default do remoto de publicação e leva por `cherry-pick` os commits locais do escopo; Merge Queue só com regra explícita (auto-merge comum e fila seguem as mesmas pré-condições de merge); aprovação exigida tem piso de 1; automação de merge não validada é desconhecida; cleanup e `ff-only` só após `MERGED`; consulta GraphQL de threads usa o host verificado; sonda de idempotência de commit examina todos os commits (sem `-n1`); contrato `--json` define `null`; escopo de provedor (GitHub e GitHub Enterprise). `body_sha256` recalculado; `piso_sha256` inalterado.
 
+Rodada 6 (três achados abertos da revisão de bots; versão mantida): o command deixa de mandar ativar `.githooks` por presença e segue a regra de confiança da skill; commits locais do escopo entram por `cherry-pick --no-commit`, com pre-commit antes de cada commit; merge e auto-merge levam exatamente uma opção de método. `body_sha256` recalculado; `piso_sha256` inalterado.
+
 ## [1.27.0] - 2026-12-31
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact

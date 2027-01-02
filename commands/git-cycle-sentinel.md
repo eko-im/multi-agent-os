@@ -47,10 +47,10 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
 - **Preflight**: raiz fora da default (outra branch, HEAD destacado, worktrees anexadas) não é
   trocada nem limpa. O trabalho segue numa worktree nova a partir de `origin/<default>`, preservando
   o que está na raiz.
-- **`.githooks`**: em clone novo, no preflight, se o diretório existe e `core.hooksPath` não está
-  definido, ativar com `git config core.hooksPath .githooks` (config local). Husky, pre-commit ou
-  outro hooksPath existente é respeitado.
-- **Pre-commit explícito**: depois do stage, rodar o hook e só commitar com saída 0
+- **`.githooks`**: hook é código do repositório e nunca é ativado só porque o diretório existe. Quem
+  decide é a regra de confiança da Fase 2 da skill (repo do operador, hooks vindos da branch default,
+  nenhum hook alterado no stage). Husky, pre-commit ou outro hooksPath existente é respeitado.
+- **Pre-commit explícito**: só com hooks aprovados nessa regra; depois do stage, rodar o hook e só commitar com saída 0
   (`.githooks/pre-commit`, `pre-commit run` ou `.husky/pre-commit`). Falha vai para self-heal, nunca
   para contorno.
 - **Merge preso ao SHA**: só com `--match-head-commit`, checks obrigatórios verdes, zero thread

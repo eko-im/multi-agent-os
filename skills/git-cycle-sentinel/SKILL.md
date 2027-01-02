@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "2b96caecf1f6db72f961c408563c1a62dee8d536b413d71e769291fbae6e8cae"
+  body_sha256: "113906c5f5a9b4da7c169cb3f702e5d44817bb5635ff0008fd3c05036e0fe76f"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -229,8 +229,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   verificou, que pode ser o `pushurl` e diferir do remoto de fetch): `fetch` dele para uma ref
   remota própria e worktree criada **dessa** ref, nunca da base de fetch, para a branch publicada
   não carregar commits que o destino não conhece. Os commits do **escopo pedido** que só existem
-  localmente (na raiz ou numa branch local) entram na branch nova por `cherry-pick` dos SHAs
-  listados no escopo (ou a worktree parte do tip local quando o escopo é a branch inteira e ela
+  localmente (na raiz ou numa branch local) entram na branch nova por `cherry-pick --no-commit` dos SHAs
+  listados no escopo, um por vez, cada um com o pre-commit explícito abaixo antes de ser gravado com a
+  mensagem e a autoria originais, porque o `cherry-pick` comum grava sem rodar o pre-commit (ou a worktree parte do tip local quando o escopo é a branch inteira e ela
   deriva da base de publicação); SHA fora do escopo nunca entra, e escopo ambíguo → `STOP-HITL`.
   Arquivos não commitados do escopo entram pelo stage escopado, dentro da worktree. Antes do push,
   `git log <base-de-publicação>..HEAD` lista exatamente os commits do escopo. Origin que não deriva `owner/repo` (ex. caminho local)
@@ -399,13 +400,15 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   update-branch por merge (cria merge commit na branch); usar o update-branch por rebase
   (`gh pr update-branch --rebase` / `update_method: rebase`), que reescreve a branch e por isso
   segue a regra de force-push (só branch própria), ou não atualizar. Branch já atualizada → nada.
-- **ENFORCE** — **merge amarrado ao head**: `gh pr merge --match-head-commit <SHA_HEAD>` (ou o
+- **ENFORCE** — **merge amarrado ao head**: `gh pr merge --match-head-commit <SHA_HEAD>`, com a opção do
+  método validado, que o `gh` exige sem terminal interativo (ou o
   parâmetro `sha` equivalente da API); se o head mudou, o merge falha e o ciclo volta à Fase 3. A
   linha de status cita o **SHA do head** mesclado e o **SHA do commit de merge**. Nunca `--admin`.
 - **MERGE ENGINE** — **Merge Queue só existe com regra explícita**: regra `merge_queue` num ruleset
   efetivo da branch alvo (ou a fila confirmada pela API do provedor). Com ela, **enfileirar** o PR em
   vez de mesclar à mão. `allow_auto_merge=true` + checks obrigatórios, sem essa regra, é **auto-merge
-  comum** (`gh pr merge --auto --match-head-commit <SHA_HEAD>`), nunca fila. Enfileirar e ligar
+  comum** (`gh pr merge --auto --match-head-commit <SHA_HEAD>` com exatamente uma de `--squash`,
+  `--rebase` ou `--merge`, a do método validado acima), nunca fila. Enfileirar e ligar
   auto-merge **são merge**: valem as mesmas pré-condições acima (portão desconhecido → nada é
   enfileirado nem ligado; head preso ao SHA; zero thread; aprovação válida), reavaliadas no head atual,
   e o auto-merge ligado é desligado se o head mudar. Fallback: `mergify` → `hierarchical-merge`
