@@ -128,7 +128,12 @@ case "$cmd" in
   fetch|move)
     [ -n "$url" ] && [ -n "$base" ] || die "$cmd needs --url and --base"
     if [ "$trusted" -eq 0 ]; then
-      hooks_report >&2 || { echo "repository program active: apply the trust rule first" >&2; exit 3; }
+      blocked() { echo "repository program active: apply the trust rule first" >&2; exit 3; }
+      hooks_report >&2 || blocked
+      if [ "$cmd" = move ] && [ "$reuse" -eq 1 ] && [ -n "$branch" ]; then   # it may have its own configuration
+        at="$(worktree_of "$branch")"
+        if [ -d "$at" ]; then (cd "$at" && hooks_report) >&2 || blocked; fi
+      fi
     fi ;;
   *) die "usage: scope-transport.sh hooks|fetch|move" ;;
 esac
@@ -187,8 +192,8 @@ LC_ALL=C awk 'N {in_now[$0]; next} !($0 in in_now) {print "left out (ignored by 
   N=1 "$tmp/inscope" N=0 "$tmp/ignored" >&2
 # 2. Where each file starts from: the root HEAD, or the version this checkout already published to
 #    the target. Proof of publication is the target's own history, never the record alone.
-r="$(git rev-parse -q --verify "$CARRIED" || true)" last=""
-if [ -n "$r" ] && [ "$(git rev-parse "$r^1")" = "$head" ]; then last="$r"; else r=""; fi
+r="$(git rev-parse -q --verify "$CARRIED" || true)"
+if [ -n "$r" ] && [ "$(git rev-parse "$r^1")" != "$head" ]; then r=""; fi
 : > "$tmp/carried"
 while [ -n "$r" ]; do # newest first
   raw "$head" "$r" >> "$tmp/carried"
@@ -212,30 +217,33 @@ if [ -s "$tmp/carried" ]; then
       print old "\t" new "\t" (($0 in target)?target[$0]:old) "\t" (($0 in now)?now[$0]:old) "\t" (($0 in scope)?1:0) "\t" $0 "/"
     }' F=scope "$tmp/inscope" F=history "$tmp/history" F=target "$tmp/target" F=now "$tmp/now" F=carried "$tmp/carried" > "$tmp/published"
 fi
-# True when root entry $4 may be dropping something already published ($2, over HEAD $1) that the target
-# still has ($3), instead of editing it.
+# Does root entry $4 drop something published ($2, over HEAD $1) that the target still has ($3)?
+# 0 yes | 1 no | 2 cannot tell
 undoes() {
   local e n=0
   if [ "$2" = "$none" ]; then [ "$3" = "$none" ]; return; fi         # published as deleted, back with edits
-  for e in "$@"; do [ "$e" != "$none" ] || return 1; done
+  for e in "$@"; do [ "$e" != "$none" ] || return 2; done
   if [ "${4%% *}" = "${1%% *}" ] && [ "${2%% *}" != "${1%% *}" ] && [ "${3%% *}" = "${2%% *}" ]; then return 0; fi  # mode
   for e in "$@"; do
-    case "$e" in 100*) ;; *) return 1 ;; esac
+    case "$e" in 100*) ;; *) return 2 ;; esac
     n=$((n+1)); git cat-file blob "${e#* }" > "$tmp/v$n"
   done
-  # Over HEAD, only what the root changed wins; over the published version, what it dropped wins too.
-  git merge-file -p --theirs "$tmp/v3" "$tmp/v1" "$tmp/v4" > "$tmp/from-head" 2>/dev/null || return 1
-  git merge-file -p "$tmp/v3" "$tmp/v2" "$tmp/v4" > "$tmp/from-pub" 2>/dev/null || return 1
-  ! cmp -s "$tmp/from-head" "$tmp/from-pub"
+  # "kept" = the published version plus what the root changed over HEAD, that is, the root without its drops.
+  # If carrying "kept" gives the target the same result as carrying the root, no drop reaches it.
+  git merge-file -p --theirs "$tmp/v2" "$tmp/v1" "$tmp/v4" > "$tmp/kept" 2>/dev/null || return 2
+  git merge-file -p "$tmp/v3" "$tmp/v2" "$tmp/v4" > "$tmp/with-root" 2>/dev/null || return 2
+  git merge-file -p "$tmp/v3" "$tmp/v2" "$tmp/kept" > "$tmp/with-kept" 2>/dev/null || return 2
+  ! cmp -s "$tmp/with-root" "$tmp/with-kept"
 }
 while IFS=$'\t' read -r h p t w inscope path; do
   path="${path%/}"; path="${path//$'\002'/$'\n'}"
   if [ "$w" = "$h" ]; then
     [ "$inscope" = 1 ] && [ "$w" != "$t" ] || continue
+    rc=0; undoes "$h" "$p" "$t" "$w" || rc=$?
+    [ "$rc" -ne 1 ] || continue          # the target dropped it too
     hitl "the root is back to its old commit in $path, already published: cleanup or reversal?"
   fi
   if [ "$w" != "$p" ] && undoes "$h" "$p" "$t" "$w"; then
-    undoes "$h" "$p" "$p" "$w" || hitl "the target no longer has what was published in $path, the root still does: keep which?"
     hitl "the root no longer has content already published in $path: cleanup or reversal?"
   fi
   printf '%s\t%s\0' "$p" "$path" >&3
@@ -256,10 +264,21 @@ if [ -z "$at" ]; then
   git worktree add -q "$wt" "$branch" >&2 || die "cannot create the worktree"
 fi
 
+record() { # add this move on top of the newest record, even if another move in this root wrote one meanwhile
+  local prev new _
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    prev="$(git rev-parse -q --verify "$CARRIED" || true)"
+    if [ -n "$prev" ] && [ "$(git rev-parse "$prev^1")" = "$head" ]; then
+      new="$(internal commit-tree "$now" -p "$head" -p "$prev" -m carried)"
+    else new="$(internal commit-tree "$now" -p "$head" -m carried)"; fi
+    git update-ref "$CARRIED" "$new" "${prev:-${none#* }}" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
 # 4. Three-way merge by content: no patch text, so user diff/apply settings cannot redirect a path.
-if [ "$now" = "$start" ]; then
-  echo "no uncommitted change left to carry" >&2
-elif [ -n "$(git -C "$wt" status --porcelain)" ]; then
+if [ -n "$(git -C "$wt" status --porcelain)" ]; then
   # Same root content, still staged exactly as an earlier move left it: nothing to repeat.
   s="$(git -C "$wt" rev-parse -q --verify "$STAGED" || true)"
   [ -n "$s" ] && [ "$(git log -1 --format=%s "$s")" = "$now" ] && git -C "$wt" diff --no-ext-diff --no-textconv --quiet \
@@ -267,6 +286,8 @@ elif [ -n "$(git -C "$wt" status --porcelain)" ]; then
     && [ "$(git -C "$wt" write-tree)" = "$(git rev-parse "$s^{tree}")" ] \
     || hitl "the cycle worktree has other uncommitted changes: $wt"
   echo "already staged" >&2
+elif [ "$now" = "$start" ]; then
+  echo "no uncommitted change left to carry" >&2
 else
   base_commit="$(internal commit-tree "$start" -p "$head" -m start)"
   pick="$(internal commit-tree "$now" -p "$base_commit" -m scope)"
@@ -277,10 +298,8 @@ else
   rm -f "$(git -C "$wt" rev-parse --path-format=absolute --git-path MERGE_MSG)"
   s="$(internal commit-tree "$(git -C "$wt" write-tree)" -m "$now")"
   git -C "$wt" update-ref "$STAGED" "$s"
-  if [ -n "$last" ]; then r="$(internal commit-tree "$now" -p "$head" -p "$last" -m carried)"
-  else r="$(internal commit-tree "$now" -p "$head" -m carried)"; fi
   # Without the record the next cycle on the same file may stop, but never drops or reverts anything.
-  git update-ref "$CARRIED" "$r" || echo "warning: this move was not recorded" >&2
+  record || echo "warning: this move was not recorded" >&2
 fi
 adding="" created=""
 echo "$pub"

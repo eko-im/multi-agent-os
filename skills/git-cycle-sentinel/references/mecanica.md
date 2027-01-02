@@ -135,14 +135,16 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   arquivo. Não há comando a rodar depois do merge. Se o `HEAD` da raiz muda, o registro deixa de valer.
 - **Raiz que voltou atrás**: conteúdo, modo ou exclusão já publicados que sumiram da raiz podem ser limpeza ou
   reversão desejada; o script para em `STOP-HITL` antes de criar a worktree, mesmo que outra parte do arquivo
-  tenha edição nova. Se quem reverteu foi o destino, a mensagem diz isso. Limites, que seguem como edição e
+  tenha edição nova. Reversão feita no destino é respeitada e não conta como perda da raiz. Limites, que seguem como edição e
   aparecem no diff do PR: edição nova no mesmo trecho publicado, arquivo binário e arquivo que volta a uma
   versão intermediária já levada.
 - **Publicado diferente do levado**: se o destino já tinha outra mudança no arquivo, ou o review o corrigiu na
   worktree, a versão publicada não é a da raiz. O ciclo seguinte parte então do `HEAD`: nada se perde, mas uma
-  edição vizinha à publicada para em `STOP-HITL`. Atualizar a raiz por `--ff-only` resolve.
+  edição vizinha à publicada para em `STOP-HITL`. O git recusa o `--ff-only` enquanto o arquivo seguir não
+  commitado na raiz, então quem resolve é o dono do arquivo.
 - **Branch que já existe**: recusada, salvo com `--reuse`, que só se usa com a prova de "próprio" da §A7.
-  Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`.
+  Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`, mesmo sem nada novo a levar. A
+  configuração própria dela passa pela mesma checagem de `hooks` antes de qualquer gravação.
 - **Limites do `hooks`**: cobre hooks instalados, `core.hooksPath`, `core.fsmonitor`, `filter.*`, `merge.*.driver`
   e `hook.*.command`. Configuração global ou de sistema é tratada como do operador, salvo programa em caminho
   relativo; hook em caminho absoluto fora do repo também, mesmo que chame arquivos do repo. Outros programas

@@ -95,7 +95,13 @@ move two -- .; check "deleted file back with an edit: stops" "2 " "$? $(linked t
 new; echo n > "$R/src/n.txt"; move one -- src; merge one; (cd "$P" && git checkout -q main && git rm -q src/n.txt && git commit -qm rm && git checkout -q --detach)
 rm "$R/src/n.txt"; echo z > "$R/src/z"; move two -- src; check "gone on both sides: goes" "0 A src/z;" "$? $(staged two)"
 lined; sedi 's/^5$/FIVE/' "$R/src/l"; move one -- src; merge one; (cd "$P" && git checkout -q main && git revert --no-edit HEAD >/dev/null && git checkout -q --detach)
-sedi 's/^30$/THIRTY/' "$R/src/l"; move two -- src; check "reverted on the target: stops and says so" "2 1" "$? $(grep -c 'the target no longer has' "$D/out")"
+sedi 's/^30$/THIRTY/' "$R/src/l"; move two -- src; check "reverted on the target: respected, new edit goes" "0 1 1 src/l" "$? $(git -C "$D/two" diff --cached --numstat | tr '\t' ' ')"
+lined; sedi 's/^5$/FIVE/' "$R/src/l"; move one -- src; merge one; (cd "$P" && git checkout -q main && sedi 's/^6$/six/' src/l && git commit -qam six && git checkout -q --detach)
+sedi 's/^30$/THIRTY/' "$R/src/l"; move two -- src; check "neighbouring change on the target: goes" "0 1 1 src/l" "$? $(git -C "$D/two" diff --cached --numstat | tr '\t' ' ')"
+lined; sedi 's/^5$/FIVE/;s/^20$/TWENTY/' "$R/src/l"; move one -- src; merge one; (cd "$P" && git checkout -q main && sedi 's/^FIVE$/5/;s/^TWENTY$/theirs/' src/l && git commit -qam x && git checkout -q --detach)
+sedi 's/^FIVE$/5/;s/^30$/THIRTY/' "$R/src/l"; move two -- src; check "dropped on both sides beside another change: goes" "0 1 1 src/l" "$? $(git -C "$D/two" diff --cached --numstat | tr '\t' ' ')"
+lined; sedi 's/^5$/FIVE/' "$R/src/l"; move one -- src; merge one; (cd "$P" && git checkout -q main && git revert --no-edit HEAD >/dev/null && sedi 's/^20$/x/' src/l && git commit -qam x && git checkout -q --detach)
+git -C "$R" checkout -q -- src; echo z > "$R/src/z"; move two -- src; check "dropped on both sides, target moved on: goes" "0 A src/z;" "$? $(staged two)"
 
 echo "scope is exactly what was asked"
 new; mkdir "$R/src/s"; echo k > "$R/src/s/k"; echo n > "$R/src/n.txt"; echo wip >> "$R/other"
@@ -148,6 +154,12 @@ move one --reuse -- src; check "conflict on a reused branch keeps only the branc
 new; echo n > "$R/src/n.txt"; mkdir "$D/bin"; G="$(command -v git)"
 printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in "worktree add"*) kill -TERM "$PPID"; sleep 1;; esac\nexit $rc\n' "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
 PATH="$D/bin:$PATH" move one -- src; check "interrupted run leaves nothing behind" "143 " "$? $(linked one)"
+new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; echo mine > "$D/one/foreign"; git -C "$D/one" add foreign
+move one --reuse -- src; check "foreign change stops even with nothing new to carry" 2 $?
+new; echo n > "$R/src/n.txt"; echo m > "$R/other2"; mkdir "$D/bin"; G="$(command -v git)"
+printf '#!/bin/sh\nif [ "$1 $2" = "update-ref refs/worktree/git-cycle/carried" ] && [ ! -e "%s/raced" ]; then : > "%s/raced"\n  (PATH="%s:$PATH"; cd "%s" && bash "%s" move --url "%s" --base main --branch rival --worktree "%s/rival" -- other2) >/dev/null 2>&1; fi\nexec "%s" "$@"\n' \
+  "$D" "$D" "$(dirname "$G")" "$R" "$ST" "$P" "$D" "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
+PATH="$D/bin:$PATH" move one -- src; check "two moves at once keep both records" "0 A other2; 2" "$? $(staged rival) $(git -C "$R" rev-list refs/worktree/git-cycle/carried --not HEAD | wc -l | tr -d ' ')"
 
 echo "hooks"
 hooks() { (cd "$R" && bash "$ST" hooks) >"$D/out" 2>&1; }
@@ -160,6 +172,9 @@ new; git -C "$R" config core.fsmonitor true; hooks; check "built-in fsmonitor" 0
 for k in filter.x.clean filter.x.process merge.x.driver hook.x.command; do new; git -C "$R" config $k ./tool; hooks; check "$k" 3 $?; done
 new; git config --file "$HOME/.gitconfig" filter.lfs.clean 'git-lfs clean -- %f'; hooks; check "operator filter" 0 $?
 git config --file "$HOME/.gitconfig" filter.y.clean 'tools/y %f'; hooks; check "global filter with a relative program" 3 $?; rm "$HOME/.gitconfig"
+new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; git -C "$R" config extensions.worktreeConfig true
+printf '#!/bin/sh\necho ran > "%s/ran"\n' "$D" > "$D/m"; chmod +x "$D/m"; git -C "$D/one" config --worktree core.fsmonitor "$D/m"; echo z > "$R/src/z"
+move one --reuse -- src; check "program set only in the reused worktree" "3 no" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
 new; for h in post-index-change reference-transaction post-checkout; do printf '#!/bin/sh\necho ran >> "%s/ran"\n' "$D" > "$R/.git/hooks/$h"; chmod +x "$R/.git/hooks/$h"; done
 echo n > "$R/src/n.txt"; move one -- src; check "move refuses before any hook runs" "3 no" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
 move one --hooks-trusted -- src; check "trusted repository runs them" "0 ran" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
