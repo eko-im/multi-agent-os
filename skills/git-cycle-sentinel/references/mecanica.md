@@ -62,10 +62,10 @@ pula o passo já feito:
   comentário: `<!--idmp:docs-fix-myrepo-20261022-a1b2c3-->`. Na leitura aceitar também a forma antiga sem
   espaço e keys antigas fora do formato, só para reconhecer artefato já feito; nunca gerar key nova
   fora do formato.
-- **commit** — `git log --format=%H -F --grep="<key>" origin/<base>..HEAD` (a key vai no
+- **commit** — `git log --format=%H -F --grep="<key>" <base-de-publicação>..HEAD` (ref da §A8) (a key vai no
   trailer do commit), **sem `-n1`**: examinar **todos** os commits que casam e confirmar cada um com
   `git interpret-trailers --parse`; só para quando um deles tiver o trailer exato (um casamento de
-  substring mais recente não esconde o commit legítimo mais antigo); **escopado ao range não-mergeado da branch** (`origin/<base>..HEAD`), **nunca**
+  substring mais recente não esconde o commit legítimo mais antigo); **escopado ao range não-mergeado da branch** (`<base-de-publicação>..HEAD`), **nunca**
   à história alcançável inteira — senão uma key reusada numa branch mergeada-e-deletada ainda seria
   alcançável de `HEAD` e daria falso-positivo, pulando um commit legítimo. O `-F` (fixed-string)
   casa a key **literalmente** (`.*` não casa qualquer marcador), mas casa substring (a key
@@ -95,7 +95,7 @@ pula o passo já feito:
 
 **Key estável entre reruns (persistência é a regra, derivação é só o seed)** — nenhuma derivação de
 estado git é estável entre reruns assíncronos: `headSha` muda ao commitar, e `baseSha` muda porque a
-própria Fase 4 faz `fetch`+`rebase origin/<base>` (A2), então `origin/<base>` avança entre a 1ª
+própria Fase 4 faz `fetch`+`rebase <base-de-publicação>` (A2), então essa ref avança entre a 1ª
 entrega e o retry. Logo a regra primária é **persistir** a key: a 1ª invocação deriva um seed
 (`<theme>-<repo>-<AAAAMMDD>-<6 hex>` da 1ª invocação; o antigo `hash(repo + theme + baseSha)` segue aceito
 como key explícita), **grava** essa key no trailer do commit e no corpo
@@ -105,6 +105,28 @@ re-derivar. Só quando ainda não há nenhum artefato (a verdadeira 1ª vez) o s
 roda **antes** da mutação; sem ela a mutação é
 **recusada** (não é "best-effort"). Isto torna A7 verificável: um segundo run com a mesma key não
 produz nenhum objeto novo (prova: contagem de PR/commit/comentário idêntica ao 1º run).
+
+## §A8 — base de publicação e transporte do escopo
+`$url` é o destino de push já verificado pela §A6; `$wt` é a worktree do ciclo; `escopo` é a lista da Fase 1.
+
+```
+pub=refs/git-cycle/pub/$base            # <base-de-publicação>; nunca origin/<base>
+git fetch -q "$url" "+refs/heads/$base:$pub" || die "base de publicação ilegível"
+git worktree add -b "$branch" "$wt" "$pub"
+
+# na raiz: patch do escopo com índice temporário (arquivos e índice da raiz ficam como estão)
+idx=$(mktemp -u); patch=$(mktemp)
+GIT_INDEX_FILE=$idx git read-tree HEAD &&
+GIT_INDEX_FILE=$idx git add -- "${escopo[@]}" &&
+GIT_INDEX_FILE=$idx git diff --cached --binary HEAD -- "${escopo[@]}" > "$patch" || die "escopo ilegível"
+rm -f "$idx"
+if [ -s "$patch" ]; then
+  git -C "$wt" apply --index --3way "$patch" || stop_hitl "escopo não aplica na base"
+fi
+```
+
+Patch vazio significa que não há mudança não commitada no escopo. O `fetch` se repete antes de cada rebase
+e retry, e a ref resultante é a usada no `rebase`, em `git log $pub..HEAD` e nas sondas da §A7.
 
 > **Assinatura opcional (A4, decisão D2 do dono, 2026-11-21, #602)**: commit assinado **não** é
 > obrigatório. A sentinela **tenta** assinar onde `commit.gpgsign=true` (lido **ao vivo**); se o
@@ -209,9 +231,9 @@ Per o mandato do operador (`pref.tool_hybrid_and_selfheal_mandate`):
 ## Como funciona (fluxo)
 ```text
 agente escreve arquivos → dispara git-cycle-sentinel "<theme>" --scope <globs>
-      │  Fase 1 STAGE     → scoped-add (nunca -A), gitleaks, status -sb limpo
-      │  Fase 2 WORKTREE  → preflight fail-closed → worktree-policy/worktree-gate.sh → anti-conflict
-      │  Fase 3 PR-CYCLE  → LÊ ruleset → classifica forte/fraco → commit assinado → PR (se forte)
+      │  Fase 1 ESCOPO    → lista os arquivos do trabalho; índice da raiz intocado
+      │  Fase 2 WORKTREE  → preflight fail-closed → worktree da base de publicação → patch do escopo (§A8) → stage scoped (nunca -A) → gitleaks
+      │  Fase 3 PR-CYCLE  → LÊ ruleset → classifica forte/fraco → commit (assina se puder) → PR (sempre)
       │  Fase 4 MERGE     → rebase+retry (base móvel) → push refspec-literal → Merge Queue / mergify / hierarchical
       │  Fase 5 BOY-SCOUT → remove worktree+branch → ff-only sync raiz → triage Eisenhower
       ▼

@@ -1,7 +1,7 @@
 ---
 name: git-cycle-sentinel
 description: |
-  Orquestrador idempotente e repo-aware do ciclo-git completo (governança, stage, worktree,
+  Orquestrador idempotente e repo-aware do ciclo-git completo (governança, worktree, stage,
   commit assinado, push em lote, PR, merge, limpeza): o agente só salva arquivos e a sentinela
   roda o ciclo, devolvendo uma linha de status e pings quando precisa de decisão. Pai único: cada
   repo ou domínio declara só as diferenças num overlay de dados com chaves fechadas, que aperta e
@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "113906c5f5a9b4da7c169cb3f702e5d44817bb5635ff0008fd3c05036e0fe76f"
+  body_sha256: "7ef6142bf4e972968625919d0a773fbfd81f0dc68da5e2cd356b5930d61b4e05"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -106,7 +106,7 @@ Estas regras valem em todo repo e em todo domínio. Um overlay pode apertá-las,
    delegada nem canais onde agentes escrevem como o dono (conectores de chat ou de e-mail).
 
 ## When to use / not use
-- **Use**: o agente terminou os arquivos e quer o ciclo-git inteiro (stage → worktree → commit
+- **Use**: o agente terminou os arquivos e quer o ciclo-git inteiro (worktree → stage → commit
   assinado → push → PR → merge → boy-scout) fora do contexto dele, adaptado ao portão de cada repo.
 - **Provedor**: GitHub e GitHub Enterprise (`gh`, API, GraphQL). Outro provedor → `STOP-HITL` antes
   de mutar (a leitura do portão e as operações de PR/merge desta skill são específicas do GitHub).
@@ -116,8 +116,8 @@ Estas regras valem em todo repo e em todo domínio. Um overlay pode apertá-las,
 ## Contrato central: o agente SALVA, a sentinela CICLA
 
 **Wrap fino** sobre os primitivos das 5 fases (motivação na mecânica). O agente
-escreve arquivos e dispara; a sentinela faz preflight fail-closed, stage scoped (nunca
-`add -A` cego), worktree isolado (raiz nunca é worktree), commit ASSINADO (se o repo assina/exige),
+escreve arquivos e dispara; a sentinela faz preflight fail-closed, worktree isolado (raiz
+nunca é worktree), stage scoped dentro dela (nunca `add -A` cego), commit ASSINADO (se o repo assina/exige),
 push refspec-literal + rebase/retry, PR, espera checks, resolve threads, merge (Merge Queue quando houver)
 e boy-scout (remove worktree/branch, ff-only, triage), e devolve uma linha de status (ping SÓ se
 precisa decidir).
@@ -202,8 +202,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   Ausente ou ilegível → a 1ª linha de status já anuncia `STOP-HITL` no merge, antes de qualquer
   trabalho; o rotineiro segue.
 
-### Fase 1 — add/stage
-- **ENFORCE** — stage *scoped* só aos arquivos do próprio trabalho; **nunca** `git add -A` cego no
+### Fase 1 — escopo
+- **ENFORCE** — listar os arquivos do próprio trabalho, sem tocar no índice da raiz. O stage roda
+  **depois**, dentro da worktree da Fase 2, *scoped* só a essa lista; **nunca** `git add -A` cego no
   corpus compartilhado. (→ `corpus-git-persistence-discipline` §2/§4)
 - **APPLY** — "escrito no FS" = staging, não persistência; só `commit`+`push` persiste; reler
   `status -sb` limpo ao fim.
@@ -219,21 +220,25 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 - **ENFORCE** — **raiz fora da default** (branch atual ≠ default, HEAD destacado, raiz com
   worktrees anexadas, ahead/behind): **não** trocar de branch à força nem "limpar" a raiz (sem
   `switch/checkout/reset/stash/clean`), e não tocar worktrees alheias. O trabalho segue numa
-  worktree **nova** criada a partir de `origin/<default>` (`git worktree add -b
-  agent/<owner>-<theme> <path> origin/<default>`, depois de um `fetch` que só atualiza refs
-  remotas). Em retry (mesma key persistida), se a branch ou a worktree já existe, reusar:
+  worktree **nova** criada a partir de `<base-de-publicação>` (`git worktree add -b
+  agent/<owner>-<theme> <path> <base-de-publicação>`, depois do `fetch` que grava essa ref;
+  ver "Base e escopo" abaixo). Em retry (mesma key persistida), se a branch ou a worktree já existe, reusar:
   `git worktree add <path> agent/<owner>-<theme>` sem `-b`, ou a worktree já registrada; `-b` só
   para branch nova. Mudanças não commitadas ou commits só locais na raiz são preservados e registrados
   na linha de status, nunca descartados.
   **Base e escopo da worktree**: a base é a default **do remoto de publicação** (o destino que a A6
   verificou, que pode ser o `pushurl` e diferir do remoto de fetch): `fetch` dele para uma ref
-  remota própria e worktree criada **dessa** ref, nunca da base de fetch, para a branch publicada
+  própria (`<base-de-publicação>` = `refs/git-cycle/pub/<base>`, §A8 em `references/mecanica.md`) e worktree
+  criada **dessa** ref, nunca da base de fetch; a mesma ref serve ao rebase, ao retry e às sondas, para a branch publicada
   não carregar commits que o destino não conhece. Os commits do **escopo pedido** que só existem
   localmente (na raiz ou numa branch local) entram na branch nova por `cherry-pick --no-commit` dos SHAs
   listados no escopo, um por vez, cada um com o pre-commit explícito abaixo antes de ser gravado com a
   mensagem e a autoria originais, porque o `cherry-pick` comum grava sem rodar o pre-commit (ou a worktree parte do tip local quando o escopo é a branch inteira e ela
   deriva da base de publicação); SHA fora do escopo nunca entra, e escopo ambíguo → `STOP-HITL`.
-  Arquivos não commitados do escopo entram pelo stage escopado, dentro da worktree. Antes do push,
+  **Arquivos não commitados do escopo** passam da raiz para a worktree por um patch feito com índice
+  temporário e aplicado com `git apply --index --3way` (§A8): leva edição, arquivo novo, exclusão, modo
+  e binário, deixa o stage só na worktree e não altera arquivos nem índice da raiz. Patch que não
+  aplica → `STOP-HITL`, sem forçar. Se os arquivos já estão na worktree do ciclo, só o stage escopado. Antes do push,
   `git log <base-de-publicação>..HEAD` lista exatamente os commits do escopo. Origin que não deriva `owner/repo` (ex. caminho local)
   → `STOP-ERROR` (§A6 em `references/mecanica.md`).
 - **ENFORCE · repo-aware** — **hooks em clone novo, no preflight** (antes de qualquer commit).
@@ -244,11 +249,16 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   e registrar a lacuna em `governance_gaps`; (3) só com `.githooks/` como único sinal e
   `core.hooksPath` indefinido, ativar com `git config core.hooksPath .githooks` (config local do
   clone), **e só se** o repo for do operador (dono declarado no registro do operador ou no overlay
-  do repo) e o `.githooks/` lido venha de `origin/<default>`, sem alteração no stage do ciclo; stage
+  do repo) e o `.githooks/` lido venha de `<base-de-publicação>`, sem alteração no stage do ciclo; stage
   que toca hook (`.githooks/`, `.husky/`, `.pre-commit-config.yaml`) → `STOP-HITL`. Repo que não
   passa nisso fica com `hooks: não-ativados (repo não confiável)` na linha de status, e a sentinela
   roda só as verificações próprias dela (gitleaks, escopo do stage, nomenclatura da branch), nunca
-  `--no-verify`.
+  `--no-verify`. Isso só vale **sem hook ativo**: não ativar não é o mesmo que não executar, porque o
+  próprio `git` roda o hook já configurado. Por isso, antes do primeiro comando que dispara hook
+  (`worktree add`, `commit`, `rebase`, `push`), resolver o diretório ativo com `git rev-parse --git-path
+  hooks`; se houver ali hook executável que venha do repo (caminho versionado, ou hook instalado que
+  executa configuração versionada, como `.husky/` ou `.pre-commit-config.yaml`) e o repo não for
+  confiável → `STOP-HITL`, sem desligar o hook.
 - **ENFORCE · repo-aware** — **pre-commit explícito antes do commit**: depois do stage, rodar o
   hook diretamente (**só quando os hooks passaram na regra de confiança acima**) e só commitar com saída 0 — `"$(git rev-parse --git-path hooks)/pre-commit"`, que
   resolve o `core.hooksPath` ou o padrão `.git/hooks` (ex. `.githooks/pre-commit`), se existir e for executável, `pre-commit run --files <arquivos do stage>` com
@@ -407,11 +417,12 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 - **MERGE ENGINE** — **Merge Queue só existe com regra explícita**: regra `merge_queue` num ruleset
   efetivo da branch alvo (ou a fila confirmada pela API do provedor). Com ela, **enfileirar** o PR em
   vez de mesclar à mão. `allow_auto_merge=true` + checks obrigatórios, sem essa regra, é **auto-merge
-  comum** (`gh pr merge --auto --match-head-commit <SHA_HEAD>` com exatamente uma de `--squash`,
-  `--rebase` ou `--merge`, a do método validado acima), nunca fila. Enfileirar e ligar
-  auto-merge **são merge**: valem as mesmas pré-condições acima (portão desconhecido → nada é
-  enfileirado nem ligado; head preso ao SHA; zero thread; aprovação válida), reavaliadas no head atual,
-  e o auto-merge ligado é desligado se o head mudar. Fallback: `mergify` → `hierarchical-merge`
+  comum**, nunca fila, e a sentinela **não o liga**: `--match-head-commit` só confere o head no pedido,
+  e um push posterior poderia ser mesclado sem nova validação. Ela espera os checks e mescla na hora, com
+  `--match-head-commit <SHA_HEAD>` e exatamente uma de `--squash`, `--rebase` ou `--merge`, a do método
+  validado acima. Enfileirar **é merge**: valem as mesmas pré-condições acima (portão desconhecido → nada
+  é enfileirado; zero thread; aprovação válida), reavaliadas no head atual. Auto-merge achado já ligado
+  no PR próprio é desligado (`gh pr merge --disable-auto`); em PR de outro, só registrado. Fallback: `mergify` → `hierarchical-merge`
   (merge no PARENT, só com todos os filhos completos).
 - **APPLY** — colisão só de formatação, sem conflito em `-X theirs`/`-X ours`, com build vermelho
   = artefato **estrutural** → adotar a árvore inteira, nunca hunk a hunk.
@@ -419,7 +430,7 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   `state: MERGED` na fonte, não assumir. (→ `definition-of-well-done` §2/§3)
 - **ENFORCE** — green-PR só é prova quando o job decisivo rodou; job que importa SKIPPED por gate
   → PR não prova nada.
-- **ENFORCE** — antes do push: `fetch` + `rebase origin/<base>` com retry **bounded** até
+- **ENFORCE** — antes do push: `fetch` da base de publicação + `rebase <base-de-publicação>` com retry **bounded** até
   fast-forward (base móvel), empurrando por lote (P7).
 - **ENFORCE** — push com destino **estaticamente verificável**: refspec literal
   `"$SHA:refs/heads/<branch>"`, **sem substituição de shell no mesmo span**.
@@ -433,7 +444,8 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   **só depois de `state: MERGED` confirmado na fonte**; PR aberto, fechado sem merge ou estado
   desconhecido → preservar worktree, branch e raiz como estão e registrar o motivo.
 - **ENFORCE** — raiz sincronizada **só por `--ff-only`**, depois do `MERGED` confirmado e do push (nunca
-  checkout/commit na raiz).
+  checkout/commit na raiz). Se o git recusar porque os arquivos do escopo seguem não commitados na
+  raiz, registrar na linha de status e deixar como está; nunca limpar.
 - **ENFORCE** — restauração excepcional da raiz é custódia (só com pedido humano explícito); nunca
   "consertar" removendo worktree/stash alheio.
 - **ENFORCE · repo-aware** — respeitar `core.hooksPath` existente; **nunca `--no-verify`** num repo
@@ -596,7 +608,7 @@ Emite exatamente UM marcador terminal como última linha de cada turno:
 - §0 vale sempre: nenhum gate pulado; sem dismiss, `--no-verify` ou `--admin`.
 - Merge só com `--match-head-commit`, checks verdes e zero thread aberta; force-push só com
   `--force-with-lease` em branch criada pelo próprio agente.
-- Processos encerrados só pelo próprio PID ou pela própria porta; nunca `pkill`/`killall`/por nome.
+- Processos encerrados só pelo PID registrado, nunca pela porta (ela só confere a identidade); nunca `pkill`/`killall`/por nome.
 - Overlays só apertam; o piso inviolável vale sempre. Push por lote (P7).
 - Exatamente UM marcador STOP por turno.
 

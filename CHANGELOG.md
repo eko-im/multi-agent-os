@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regra estrita do 403: sem leitura da proteção clássica o portão é desconhecido, não há "forte-parcial", e o resumo `branches/<b>` nunca libera o merge autônomo.
 - Tabela de quem pode o quê no harness (coordenador sem credencial, executor de código, humano dono).
 - Conta proibida bloqueia só o merge autônomo; branch, commit e PR seguem.
-- Clone novo com `.githooks/` e `core.hooksPath` vazio ativa `core.hooksPath .githooks` na config local; outro mecanismo de hooks é respeitado.
+- Hooks do repo nunca são ativados só porque o diretório existe: só em repo do operador, vindos da base de publicação e sem alteração no stage; outro mecanismo de hooks é respeitado.
 - Trailer canônico de idempotência `idmp: <key>` (leitura também aceita `idmp:<key>`).
 - Automações que mesclam ou aprovam por fora são lidas e registradas, sem serem mutadas.
 - [NÃO MESCLAR] é imposto: rascunho, label `do-not-merge`, sem auto-merge; automação que ignore isso fecha o PR após o teste.
@@ -54,7 +54,9 @@ Rodada 4i (ressalvas da revisão da 4h; versão mantida): no force-push da Fase 
 
 Rodada 5 (revisão de bots): hooks do repo deixam de ser ativados por presença do diretório (só repo do operador, sem alteração no stage, mecanismo existente respeitado); a branch segue a nomenclatura que o repo aceita (`agent/` ou `chore/agent-`); a worktree parte da default do remoto de publicação e leva por `cherry-pick` os commits locais do escopo; Merge Queue só com regra explícita (auto-merge comum e fila seguem as mesmas pré-condições de merge); aprovação exigida tem piso de 1; automação de merge não validada é desconhecida; cleanup e `ff-only` só após `MERGED`; consulta GraphQL de threads usa o host verificado; sonda de idempotência de commit examina todos os commits (sem `-n1`); contrato `--json` define `null`; escopo de provedor (GitHub e GitHub Enterprise). `body_sha256` recalculado; `piso_sha256` inalterado.
 
-Rodada 6 (três achados abertos da revisão de bots; versão mantida): o command deixa de mandar ativar `.githooks` por presença e segue a regra de confiança da skill; commits locais do escopo entram por `cherry-pick --no-commit`, com pre-commit antes de cada commit; merge e auto-merge levam exatamente uma opção de método. `body_sha256` recalculado; `piso_sha256` inalterado.
+Rodada 6 (três achados abertos da revisão de bots; versão mantida): o command deixa de mandar ativar `.githooks` por presença e segue a regra de confiança da skill; commits locais do escopo entram por `cherry-pick --no-commit`, com pre-commit antes de cada commit; o merge leva exatamente uma opção de método. `body_sha256` recalculado; `piso_sha256` inalterado.
+
+Rodada 7 (revisão independente e cinco conversas de bot; versão mantida): a worktree vem antes do stage, e os arquivos não commitados do escopo passam da raiz para ela por patch com índice temporário (§A8), sem alterar a raiz; a base de publicação tem ref própria, usada na worktree, no rebase, no retry e nas sondas; hook do repo já ativo em repo não confiável para em `STOP-HITL`; o auto-merge comum deixa de ser ligado, porque um push posterior poderia ser mesclado sem nova validação; o command passa a usar a key com o sufixo de 6 hex e aceita `--idempotency-key`; processos só pelo PID registrado. `body_sha256` recalculado; `piso_sha256` inalterado.
 
 ## [1.27.0] - 2026-12-31
 

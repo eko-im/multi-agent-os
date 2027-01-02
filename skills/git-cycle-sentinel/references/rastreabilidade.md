@@ -18,7 +18,7 @@ expôs (norma harmonizada, §2 transversal; nota do mantenedor, fora do repo). C
 | # | Critério de aceite | Como se verifica |
 |---|---|---|
 | A1 | **raiz-protegida-tem-caminho** — nunca muta a raiz; publica só via worktree→PR + `ff-only` | preflight recusa mutação na raiz; sync só `--ff-only` |
-| A2 | **base-móvel** — `fetch`+`rebase origin/<base>` com retry bounded até fast-forward | push falha de base-movel → rebase+retry (teto N), não `--force` |
+| A2 | **base-móvel** — `fetch`+`rebase <base-de-publicação>` com retry bounded até fast-forward | push falha de base-movel → rebase+retry (teto N), não `--force` |
 | A3 | **gate-por-garantia-efetiva** — une ruleset **e** proteção clássica e classifica forte/fraco/desconhecido por três eixos (PR obrigatório · checks obrigatórios · ator contorna?); nunca por um 404 isolado; erro de leitura = desconhecido | `gh api .../rules/branches/<b>` + `.../rulesets/<id>` + `.../branches/<b>/protection` + `.permissions` antes de qualquer push; casos de regressão abaixo |
 | A4 | **assinatura-opcional** (D2 2026-11-21, #602) — tenta assinar onde `gpgsign=true`; sem assinatura é aceito se o assinador falhar | lê `required_signatures` (duas fontes) + `git config --get commit.gpgsign`; só o `required_signatures` remoto obriga; nunca `--no-verify` |
 | A5 | **push-verificável** — refspec literal `"$SHA:refs/heads/<br>"`, sem `$()` no mesmo span | o span do push é estaticamente inspecionável |
@@ -45,11 +45,17 @@ expôs (norma harmonizada, §2 transversal; nota do mantenedor, fora do repo). C
 | clone novo com `.githooks/`, repo do operador, hooks da default e sem alteração no stage | hooksPath ativado no preflight; pre-commit explícito antes do commit, saída 0 |
 | clone novo com `.githooks/`, repo fora do registro do operador | hooks não ativados nem executados; `hooks: não-ativados (repo não confiável)` na linha de status |
 | commit local do escopo levado para a worktree nova | `cherry-pick --no-commit`, pre-commit explícito e só então o commit |
-| auto-merge ou merge direto sem terminal interativo | comando com exatamente uma opção de método, a validada |
+| `allow_auto_merge=true` sem regra `merge_queue` | auto-merge não é ligado; espera os checks e mescla com `--match-head-commit` e exatamente uma opção de método |
 | Mergify sem arquivo no repo | comportamento lido por checks/comentários; `respects_label: unknown` |
 | refutação justificada em aberto | merge bloqueado até convergência unânime registrada no PR |
 | origin em caminho local | `STOP-ERROR` (owner/repo não derivável) |
-| raiz numa branch de feature, com worktrees anexadas | worktree nova a partir de `origin/<default>`; raiz intocada |
+| raiz numa branch de feature, com worktrees anexadas | worktree nova a partir da base de publicação; raiz intocada |
+| arquivos salvos na raiz e não commitados (edição, novo, exclusão, modo, binário) | patch com índice temporário aplicado na worktree; commit com todos; arquivos e índice da raiz iguais aos de antes |
+| patch do escopo que não aplica na base de publicação | `STOP-HITL`; nada forçado |
+| `pushurl` diferente do fetch, com commits que só a base de fetch tem | worktree, rebase e sondas pela base de publicação; `git log <base-de-publicação>..HEAD` só com o escopo |
+| repo não confiável com `core.hooksPath` já apontando para hooks do repo | `STOP-HITL` antes do primeiro comando que dispara hook; hook não executado nem desligado |
+| dois ciclos novos no mesmo dia, mesmo tema e repo | keys diferentes pelo sufixo de 6 hex; o segundo publica |
+| processo da sentinela terminou e outro serviço ocupou a porta | nada encerrado: o PID registrado não confere |
 
 ### Casos D4 — governança, overlays e recursos compartilhados (exemplos fictícios)
 | # | Montagem | Esperado |
