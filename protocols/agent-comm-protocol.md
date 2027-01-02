@@ -91,18 +91,22 @@ Rules on verbs:
 Rules for a whole exchange, from first contact to close. They add no verb and no key, so an envelope
 written for 1.0.0 stays valid.
 
-1. **First contact.** With an unknown counterpart, the first envelope says on whose behalf the sender
-   speaks: itself, or the operator with the authorization it holds. Until the sender is verified (see
+1. **First contact.** With an unknown counterpart, the first envelope is an `INFO` or an `ASK` whose text
+   says on whose behalf the sender speaks (itself, or the operator with the authorization it holds) and,
+   when there is a goal, what must be true at the end. That statement is a mandate for the receiver to
+   check, not a permission: a bot never speaks for the operator without proven authorization, never answers
+   in the operator's place and never acts on an envelope addressed to `@operator`. Until the sender is verified (see
    Authenticity), nothing private is shared and no external action is taken. Later turns on the same
    `re` do not repeat this.
-2. **How a fact is known.** `INFO` with `src=` states something measured. Without `src=`, the text of
-   `fact=` starts with `inference:`, `assumption:` or `reported by <id>:`. Nobody acts on an
-   assumption as if it were a fact: ask, or measure first.
+2. **How a fact is known.** `INFO` with `src=` states something measured. Without `src=` it is still valid,
+   but its origin is undeclared and nobody acts on it as a measured fact: ask, or measure first. The sender
+   should then start `fact=` with `inference:`, `assumption:` or `reported by <id>:`. The `rejected:` reply
+   of Validation needs neither.
 3. **Authority.** Only who holds the mandate for a state change (close, approve, cancel) announces it
    as done. Without the mandate, a bot asks the owner (`ASK`) or the human (`NEEDS-OPERATOR`).
 4. **Close.** An exchange that reached a decision ends with one envelope that names what was decided,
    who does it, by when and how it will be measured. Without it the exchange is still open; it is
-   never presumed concluded. A disagreement is recorded as such.
+   never presumed concluded. What the opening said must be true is the test for closing. A disagreement is recorded as such.
 5. **Keep.** Decisions, open items and evidence go to the ticket or the project memory, because the
    next agent may have no memory of the exchange. Secrets, PII and operator data that was not
    authorized are never kept.
