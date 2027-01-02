@@ -20,10 +20,10 @@ triggers:
   - converta isto em uma ferramenta
   - research then build the best tool
   - which artifact type should this be
-version: 1.3.0
+version: 1.4.0
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, WebSearch, WebFetch, Task, Skill
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
   scope: AAIF cross-vendor
   family: agentic-tool-lifecycle
   lifecycle-stage: forge
@@ -44,7 +44,7 @@ The forge **orchestrates existing assets, it does not reinvent them**: it reuses
 - A workflow/intent has recurred (≥3× — Triple-touch) and deserves codification.
 - You need to decide *which artifact type* an intent should become.
 
-**When NOT to use**: improving an existing tool (→ `agentic-tool-trainer`); scoring/QA a tool (→ `agentic-tool-evaluator`); validating a *rule* for self-consistency (→ `rule-quality-tests`); a messy/unstructured braindump that needs the REFINE+RED-TEAM discipline but is meant to become ONE executable prompt, not a recurring reusable tool (→ `refine-braindump-to-prompt`); one clear sentence already states the task (write the prompt inline). If an existing tool already covers ≥50% of the intent → the forge tells you to EXTEND it, not create a new one — except for an organizational role, where ≥50% coverage yields a role contract bound to those tools (step 2).
+**When NOT to use**: improving an existing tool (→ `agentic-tool-trainer`); scoring/QA a tool (→ `agentic-tool-evaluator`); validating a *rule* for self-consistency (→ `rule-quality-tests`); a messy/unstructured braindump that needs the REFINE+RED-TEAM discipline but is meant to become ONE executable prompt, not a recurring reusable tool (→ `refine-braindump-to-prompt`); one clear sentence already states the task (write the prompt inline). If existing tools already cover ≥50% of every piece of the intent → the forge tells you to reuse or EXTEND them, not create a new one — except for an organizational role, where ≥50% coverage yields a role contract bound to those tools (step 2).
 
 > ⚠️ **Boundary vs `refine-braindump-to-prompt` (Lapidary).** That skill's `--output-target=agentic-tool:{skill|command|agent|...}:<path>` sink can WRITE prompt-content directly into an agentic-tool's body — but it does **not** run this forge's dedup/naming/type-decision/invocation-surface-gate/DNA-geracional-inheritance/artifact-registry-record. It is for refining content into an artifact whose type+name+path+creation-governance are already resolved (or for updating an existing artifact's prose) — **not** a substitute for genesis. Casting a braindump into a NEW reusable tool should route through `transmute`'s cast router (`cast:agentic-tool` → this forge), or invoke this skill directly; do not reach for Lapidary's sink to skip these gates.
 
@@ -57,8 +57,8 @@ This skill serves the operator's intent. If any phase/gate obstructs delivering 
 | `<intent>` (positional) / `--goal` | — (required) | The raw instruction/intent to forge. |
 | `--scope` | `auto` | `user` (host user-scope, e.g. `~/.claude/`, `.cursor/`) · `project` (`./.claude` \| `.agents`) · `community` (this framework repo) · `auto` (infer). |
 | `--context` | — | Extra refs/links/files to ground research. |
-| `--type` | `auto` | Force the artifact type; `auto` = router decides. Cannot route an organizational role around the role contract (step 2). |
-| `--name` | `auto` | Force the name; `auto` = delegate to `anima` (else 5-axis inline fallback) decides. |
+| `--type` | `auto` | Force the artifact type of the main piece; the other pieces follow their layer. `agent` still has to pass the new-agent test; if it fails, say so and ask before routing. `auto` = router decides. Cannot route an organizational role around the role contract (step 2). |
+| `--name` | `auto` | Force the name of the main piece; `auto` = delegate to `anima` (else 5-axis inline fallback) decides. |
 | `--research` | `both` | `internal` · `external` · `both`. |
 | `--dry-run` | off | Research + decide + propose ONLY (no write). |
 | `--no-confirm` | off | Skip the pre-write confirmation (HITL-gated; only with standing authorization). Never applies to role contracts. |
@@ -79,16 +79,54 @@ Hybrid blend: **deterministic** (DRY scan, type/save-path resolution, frontmatte
    - *DRY + PR-state probe* — does it already exist? is there in-flight work on it? (scope-discipline-style Q2/Q2.1 check).
    - *dedup-memory* — `artifact-registry lookup --purpose "<intent>"` (the persisted log of past NAMES+CREATES): catches a *synonym* of a tool already forged that a namespace/PR probe misses. `DUP-RISK` ⇒ prefer EXTEND (step 2) over re-create. See `docs/artifact-registry-spec.md`.
    (Prefer inline `Glob`/`Grep` over spawning research subagents — large auto-loaded context can overflow subagent prompts; pivot to inline tools if a subagent prompt is rejected as too long.)
-2. **Compare & critique** — steelman→critique→compare (`debate-converge`/`converge` discipline). Apply a `NO_CANDIDATE` test: if an existing tool covers **≥50%** → recommend **EXTEND that tool** (give path + delta) and STOP. Else continue.
+2. **Split, compare & critique** — first split the intent into pieces by layer (§ "Layers and composition"); an organizational role is not split, it follows the exception below. Then steelman→critique→compare (`debate-converge`/`converge` discipline) and apply a `NO_CANDIDATE` test **to each piece**: if an existing tool covers **all of that piece** → **REUSE** it (bind it, give the path); if it covers **≥50% but not all** → recommend **EXTEND that tool** (give path + delta). In both cases stop for that piece. Continue with the pieces that are left. If none is left to create, go to step 8: output the proposal or the envelope and create no artifact. The only write allowed then is the binding line in the `## Composition` of an existing owner, after the step 8 confirmation.
    **Exception — organizational role:** if the intent is an organizational role or org chart (CEO, account manager, verifier, "build the team"), do NOT stop here. Existing coverage ≥50% is exactly the case the **role contract (binding)** type exists for: skip EXTEND, go to step 3, and select `role contract (binding)` in the router, bound to the covering tools. The forged contract is a **draft** with `status: latent` (the only admitted value), `tier` unset and no authority; the file's `status` never grants authority, and this version defines no way out of `latent` (`docs/adrs/ADR-019-role-activation-gate-deferred.md`). `--type` cannot route an organizational role around the contract, and `--no-confirm` never applies to role contracts. Below 50%, continue as for any other intent: EVOLVE an agent already carrying the role's name, else a new agent may be justified (`agents/forge.md` [2b] NO branches). Rules: `agents/forge.md` §"Organizational Roles".
-   **Coverage grounding (v1.2 — Prisma as regulatory helper):** the ≥50% call is an *eyeballed guess* exactly when it matters (multi-candidate, contested, high-stakes). When contested (or `--with-prisma`), decompose the intent into a value-tree per `decompose-abstract-to-measurable` (Prisma) — one leaf per deliverable capability — mark each leaf D-covered / not by the best existing candidate (for an organizational role: by the union of the tools the contract would bind, since a role may bind several), roll up `coverage = covered_leaves/total` deterministically (`aggregate_spec.py`): EXTEND iff ≥0.5 (organizational role: REUSE + binding iff ≥0.5). Clear calls keep the fast heuristic (KISS — Prisma on contested only, proportionality); the Prisma verdict is *evidence for* the decision, never a replacement for the decider.
-3. **Decide TYPE + invocation surface** — score the candidate types (router table below); pick the highest, or honor `--type` (except for an organizational role: step 2 already fixed the type). **Then run the Invocation-surface gate (§ below):** decide HOW it is fired (model auto-trigger · `plugin:name` · human `/slash`). If a human `/slash` surface is wanted, the type is **not** "skill" alone — it is the **skill + command pair**.
+   **Coverage grounding (v1.2 — Prisma as regulatory helper):** the ≥50% call is an *eyeballed guess* exactly when it matters (multi-candidate, contested, high-stakes). When contested (or `--with-prisma`), decompose **the piece** (the whole role, for an organizational role) into a value-tree per `decompose-abstract-to-measurable` (Prisma) — one leaf per deliverable capability — mark each leaf D-covered / not by the best existing candidate (for an organizational role: by the union of the tools the contract would bind, since a role may bind several), roll up `coverage = covered_leaves/total` deterministically (`aggregate_spec.py`), one coverage per piece: REUSE iff 1, EXTEND iff ≥0.5 and <1 (organizational role: REUSE + binding iff ≥0.5). Clear calls keep the fast heuristic (KISS — Prisma on contested only, proportionality); the Prisma verdict is *evidence for* the decision, never a replacement for the decider.
+3. **Decide TYPE + invocation surface** — for each piece left to create, score the candidate types (router table below); pick the highest, or honor `--type` for the main piece (except for an organizational role: step 2 already fixed the type). **Then run the Invocation-surface gate (§ below):** decide HOW it is fired (model auto-trigger · `plugin:name` · human `/slash`). If a human `/slash` surface is wanted, the type is **not** "skill" alone — it is the **skill + command pair**.
 4. **Name** — delegate to `anima` (sovereign 12-correctness + 4-resonance, register-aware namer) when available; else the 5-axis inline fallback (below), family-aware; or honor `--name`. (body↔soul: the forge shapes the body, `anima` breathes the name.)
 5. **Design** — condensed Socratic questionnaire (Scope/Capabilities/Limits/Interfaces/Governance/Validation) + **Goldilocks** sizing (atomic AND generic) + **RBAD** persona (if a role is implied) + filter the multi-agentic patterns relevant to *this* tool.
 6. **Gate** — apply the host's pre-creation + anti-theater gates **if present** (e.g. scope-discipline 6Q, anti-theater 8Q REALITY); always apply the embedded `rule-quality-tests` 6 Self-Validity. Any anti-theater fail (<8/8) or a failed self-validity test → DEFER/REJECT with the specific reason.
 7. **Forge** — author the type-appropriate artifact: house-style frontmatter + body, into the resolved path. Inherit DNA (§0 + gates + DUED sunset + Refs) so the child is itself governable. **Invocation-surface check (gotcha):** if the chosen surface is human `/slash`, author the `commands/<name>.md` wrapper in the SAME pass — a skill shipped without its wrapper is auto-trigger / `plugin:name`-only, so typing `/name` does nothing (empirical miss: a skill landed slash-less and `/name` simply never appeared). **Ignore-glob check (gotcha):** before writing into a git-tracked scope, verify the path is not excluded by an ignore-glob (e.g. a `skills/*/SKILL.md` rule). If excluded → `git add -f` OR add a `!`-exception line, else the artifact is silently dropped and the PR ships empty.
 8. **Confirm & save** — `--dry-run` ⇒ output the proposal only. `--json` ⇒ emit the machine envelope (§ below). Else present a 1-screen summary (type · name · path · gist) and **confirm before write** (never auto-write without operator confirmation; `--no-confirm` only under standing authorization, and never for a role contract). For a git-tracked scope, route the write through the host's worktree→branch→PR governance (never a direct main commit). Write idempotently (skip-if-identical; for untracked collisions, diff-before-overwrite + back up the divergent copy). **After a successful write, record the creation to the dedup-memory:** `artifact-registry record --kind create --slug <name> --type <t> --purpose "<intent>"` — closing the DRY loop with step 1 (Anima records the `name`; Forge records the `create` — the two faces of one artifact, not a duplicate).
 9. **Handoff briefing** — emit: created path · next steps `→ /agentic-tool-evaluator <path>` then `→ /agentic-tool-trainer` · governance (worktree→branch→PR→convergence→merge) · promotion note (dogfood ≥2 cycles → graduate to community framework).
+
+## Layers and composition (decide BEFORE the type)
+An agent, a skill and a tool are different things. An **agent** is the persona that answers for a result; the
+other pieces are what it uses. One agent composes many pieces, and one piece can serve many agents and subagents.
+
+| What is missing | Layer | Where it lives |
+|---|---|---|
+| Someone who answers for a result, with their own judgment, limits and voice | **persona** (agent) | `agents/` |
+| Knowing how to do a procedure that repeats | **skill** | `skills/`, written once, bound to every agent that needs it |
+| An isolated job with a clean context, or a second look at one's own work | **subagent** | an existing agent or a one-off call; no new file. A new `agents/` file only if it is a reusable persona that passes the new-agent test below |
+| Reaching a system, or computing something | **tool** (connector · MCP · script) | the host's tool surface |
+| Facts about one project, client or product | **knowledge** | that project's own repo or docs; the persona points to it |
+| A limit or norm that applies to more than one agent | **rule / hook** | `rules/` · `hooks/`; the persona cites it |
+| Running at the right time, unprompted | **routine** (schedule · event) | the host's scheduler, owned by the agent that already answers for the result |
+| Steps that need an engine to run: several owners in sequence, state kept between runs, or a wait for an event or a person | **workflow** | the host's workflow engine. A recurring multi-step procedure that one agent can run is a **skill** |
+
+1. Write each need of the intent on one line and mark its layer. One intent usually has more than one.
+2. For each piece, look for the one that already exists (step 1 of the pipeline) before you create it.
+3. **New-agent test:** take the skills, tools and knowledge out of the design. If no role with its own
+   responsibility is left, it is not an agent. Two projects of the same owner and the same trust domain, under
+   one responsibility, are one agent spec with two sets of knowledge. If work waits in line because one running
+   instance cannot keep up (measured), run more instances of the same spec; split the spec only when the
+   responsibility itself divides. Different clients or trust domains have separate instances, knowledge and
+   access from the start; the spec can be the same.
+4. A reusable piece carries no agent, client or project name. Project facts go to the knowledge layer.
+5. A mind-set, tone or trait enters the persona when it changes a decision the persona makes. Lines the host
+   requires in every persona (language, safety limits) always stay in it.
+6. Binding a piece gives ability, never authority. Access, spend, sending and approval stay with the host's gates.
+7. A subagent that got the author's context helps to find errors, but it is not an independent review. A reviewer
+   that did not write the change and starts with a clean context can do the host's delegated review, with its
+   degree of independence on record. Neither one is an approval.
+
+The design (step 5) and the confirmation (step 8) list the composition, one line per piece:
+`layer · piece · exists / extend / create / hand to host · where it lives`.
+
+The router below then picks the artifact type for each piece that must be created. Knowledge, routine and
+engine workflow are not artifacts of this forge: name the owner and hand them to the host. A workflow delivered
+as a skill, or asked for with `--type skill`, stays in the router.
 
 ## Type-decision router (content-based)
 Pick the **most atomic type that fully delivers** the intent (Goldilocks). Default for a recurring multi-step workflow = **skill (+ thin `/command` wrapper)**.
@@ -131,9 +169,10 @@ Every forged tool inherits this forge's DNA so it is itself governable: a §0 BE
 ## Machine output (`--json`)
 For agent-to-agent use (AAIF, aligns with the lifecycle family envelope), `--json` emits:
 ```json
-{"intent":"<…>","decision":{"type":"skill","name":"<…>","path":"<…>"},"verdict":"FORGED|EXTEND|DEFER|REJECT","rationale":"<…>","handoff":["agentic-tool-evaluator","agentic-tool-trainer"],"_agent_feedback":"<governance hints>"}
+{"intent":"<…>","decision":{"type":"skill","name":"<…>","path":"<…>"},"verdict":"FORGED|EXTEND|DEFER|REJECT","pieces":[{"layer":"skill","piece":"<…>","name":"<…>","action":"CREATE|EXTEND|REUSE|HAND_TO_HOST","type":"skill","path":"<…>"}],"rationale":"<…>","handoff":["agentic-tool-evaluator","agentic-tool-trainer"],"_agent_feedback":"<governance hints>"}
 ```
-Exit codes: `0` forged · `1` error · `2` deferred/extend-existing.
+`decision` is the main piece (the one the intent asks for by name or by `--type`; else the first piece to create; else the first piece). `pieces` lists all of them, also when there is only one. `verdict` and the exit code describe the run: at least one piece created (or proposed, under `--dry-run`) gives `FORGED` and `0`; none created and at least one reused or extended gives `EXTEND` and `2`; only pieces handed to the host gives `DEFER` and `2`. A gate that stops the run (step 6) keeps its `DEFER` or `REJECT`, with `2`.
+Exit codes: `0` forged · `1` error · `2` nothing created (extend, defer or reject).
 
 ## Worked example (dry-run trace)
 Intent: *"a tool that summarizes a PR diff for reviewers."*
@@ -143,7 +182,7 @@ Intent: *"a tool that summarizes a PR diff for reviewers."*
 1. **Self-Application** — this skill was forged *by its own pipeline* (research→type→name→gate). ✅
 2. **Non-Contradiction** — orchestrates sibling tools without duplicating them; consistent with best-fit routing / The Forge / scope-discipline / anti-theater. ✅
 3. **Survival** — applied to itself it advocates skill+command genesis; it IS a skill+command. ✅
-4. **Bounded-Responsibility** — `--dry-run` · confirm-before-write · recursion ≤2 · ≤50%-covered⇒EXTEND-not-create · DUED sunset. ✅
+4. **Bounded-Responsibility** — `--dry-run` · confirm-before-write · recursion ≤2 · ≥50%-covered⇒REUSE-or-EXTEND-not-create · DUED sunset. ✅
 5. **Explicit-Exception** — §0 BEING>Rules escape + HUMAN_DOMAIN escalation + `--type`/`--name` overrides. ✅
 6. **Utility-Sunset** — §DUED below. ✅
 Pre-creation scope-discipline 6Q (at user-scope genesis): 6/6 (WHERE · DRY=gap-confirmed · WHY=Triple-touch · WHO=amnesic agents · FITS=lifecycle-family · MIN=Goldilocks). Anti-theater 8Q REALITY: 8/8.
@@ -162,6 +201,7 @@ Deprecate when ANY: the lifecycle family absorbs forge into a unified `agentic-t
 ## Changelog
 | Version | Date | Change |
 |---|---|---|
+| 1.4.0 | 2026-12-30 | **MINOR — layers and composition.** New section before the type router: separates persona, skill, subagent, tool, knowledge, rule, routine and workflow; adds the new-agent test and the rule that a shared piece is written once. The ≥50% coverage test now runs per piece, and `--json` gains `pieces`. `agents/forge.md` points here (no duplication). |
 | 1.3.0 | 2026-10-06 | **MINOR — organizational-role verdict (TRAIN).** Adds the `role contract (binding)` row to the Type-decision router: for an org role already covered ≥50% by existing agents/skills, the output is a contract bound to them, not a new agent (rules live in `agents/forge.md` §"Organizational Roles" — pointer, no duplication). The contract is always `latent` (no authority; no activation path in this version, see ADR-019); `--type`/`--no-confirm` cannot bypass it. Evaluated with a static coverage smoke-set before/after (see PR). Unreleased: later review rounds amended this row in place, without a version bump. |
 | 1.2.0 | 2026-08-18 | **MINOR — Prisma-grounded create-vs-update gate.** Phase-2 `NO_CANDIDATE` (≥50% ⇒ EXTEND): the threshold stays, but contested/`--with-prisma` calls now decompose the intent into a value-tree (`decompose-abstract-to-measurable`) — one leaf per deliverable capability, D-covered/not per best existing candidate, deterministic roll-up `coverage = covered/total` — replacing the eyeball with reproducible evidence (fast heuristic retained for clear calls — KISS/proportionality). Dogfood: this round's own eisenhower-matrix decision ran exactly this test (existing v0.1.x spec + PR #368 draft ≥50% ⇒ HARMONIZE/EXTEND, not create — the shipped v0.2.0 is the extend). Aligns with `anima` v1.2.0 (§4.5 Prisma composition + §5 360° sweep). |
 | 1.1.1 | 2026-08-18 | **Boundary vs `refine-braindump-to-prompt` (Lapidary) + closed one-directional cross-ref gap.** Comparative audit (`refine-braindump-to-prompt` vs the `agentic-tool-*` family) found Lapidary named this forge as a hand-off target 3× (its "When NOT to use", its output-target orthogonality note, its "Relationship to siblings" table) while this forge never referenced Lapidary back nor distinguished itself from Lapidary's own `--output-target=agentic-tool:*` sink — which can write directly into a skill/command/agent's body WITHOUT this forge's dedup/naming/type-decision/invocation-surface-gate/DNA-geracional-inheritance/artifact-registry-record, risking the exact skill-without-`/`-wrapper regression this forge's own v1.1.0 was built to prevent. Fixes: (1) replaced the stale "just wanting better-worded prose for one turn (write the prompt inline)" hand-off with an explicit route to `refine-braindump-to-prompt` for the messy-braindump-needing-REFINE+RED-TEAM-but-not-a-recurring-tool case; (2) added a boundary note under "When NOT to use" naming Lapidary's sink and what it does NOT run; (3) added Lapidary + `transmute` (the conductor that correctly delegates any `cast:agentic-tool` to this forge, confirmed via its own Cast-router table) to §Refs. Non-fixed, flagged finding (out of scope for this PATCH, enqueued): `agentic-tool-pipeline` (v0.1.0) and `transmute` (v0.2.0) are both self-described "thin conductors that compose forge/intake/evaluator/trainer and reimplement nothing," with zero mutual cross-reference — likely organic-growth redundancy warranting its own dedicated investigation before any merge/deprecation. Zero behavioral change to the pipeline itself (docs/boundary-completeness only). |

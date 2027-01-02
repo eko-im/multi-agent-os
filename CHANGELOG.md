@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `agentic-tool-forge` `1.4.0` and `forge` `1.2.0`: layers before types
+
+- The forge now decides which layer is missing (persona, skill, subagent, tool, knowledge, rule, routine or
+  workflow) before it picks an artifact type. When the owner exists and only a piece is missing, it binds or
+  forges the piece and does not create an agent.
+- The ≥50% coverage test runs on each piece, not on the whole intent, and `--json` gains a `pieces` list.
+  `agentic-tool-pipeline` `0.1.4` reads it to fill `produced` and the new `pending`.
+- New-agent test, and the rule that a shared piece is written once, with no agent, client or project name.
+
 ## [1.27.0] - 2026-12-31
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
