@@ -31,12 +31,12 @@ adding=""    # branch whose worktree this run is creating
 created=""   # branch this run is creating
 lock="" token=""
 cleanup() { # a failed or interrupted move leaves no temporary file and nothing half-made behind
-  local at=""
+  local at="" unknown=""
   trap '' HUP INT TERM; trap - EXIT
-  [ -z "$adding" ] || worktree_of "$adding"
+  [ -z "$adding" ] || worktree_of "$adding" || unknown=1
   # Never forced: a worktree holding anything unexpected stays, with its branch.
-  if [ -n "$at" ] && ! git worktree remove "$at" >/dev/null 2>&1; then
-    echo "kept, could not be removed cleanly: branch $adding, worktree $at" >&2
+  if [ -n "$unknown" ] || { [ -n "$at" ] && ! remove_worktree "$at"; }; then
+    echo "kept, could not be removed cleanly: branch $adding, worktree ${at:-$wt}" >&2
   elif [ -n "$created" ]; then
     git update-ref -d "refs/heads/$created" "$target" >/dev/null 2>&1 \
       || ! git show-ref -q --verify "refs/heads/$created" || echo "kept, could not be removed: branch $created" >&2
@@ -81,25 +81,55 @@ within() { # is $1 folder $2, or below it? Also compares the folders themselves,
   return 1
 }
 
+# While another process creates a worktree, git may find its record half-written and fail. That passes in
+# an instant, so these try again; an answer that never comes is an error, never "there is no such worktree".
+worktrees() { # lists them with -z, closed by "end" when the list is complete
+  local _
+  for _ in 1 2 3 4 5 6 7 8; do
+    if git worktree list --porcelain -z 2>/dev/null; then printf 'end\0'; return 0; fi
+    sleep 0.1
+  done
+  return 1
+}
+remove_worktree() {
+  local _
+  for _ in 1 2 3; do
+    if git worktree remove "$1" >/dev/null 2>&1; then return 0; fi
+    sleep 0.1
+  done
+  return 1
+}
+add_worktree() {
+  local _
+  for _ in 1 2 3 4 5 6 7 8; do
+    if git worktree add -q "$wt" "$1" > "$tmp/err" 2>&1; then cat "$tmp/err" >&2; return 0; fi
+    grep -q '/commondir' "$tmp/err" || break
+    sleep 0.1
+  done
+  cat "$tmp/err" >&2; return 1
+}
+
 inside_repo() { # true when absolute path $1 lies in a worktree of this repository, or in the one to create
-  local p w real
+  local p w real end=""
   physical "$1"; p="$real"
   physical "$PWD"; if within "$p" "$real"; then return 0; fi   # the list below misses it in a submodule
   if [ -n "$wt" ]; then physical "$wt"; if within "$p" "$real"; then return 0; fi; fi
   while IFS= read -r -d '' w; do
-    case "$w" in "worktree "*) ;; *) continue ;; esac
+    case "$w" in end) end=1; continue ;; "worktree "*) ;; *) continue ;; esac
     physical "${w#worktree }"
     if within "$p" "$real"; then return 0; fi
-  done < <(git worktree list --porcelain -z)
+  done < <(worktrees)
+  [ -n "$end" ] || die "cannot list the worktrees"
   return 1
 }
 
-worktree_of() { # sets "at" to the path of the worktree that has branch $1 checked out
-  local line w=""
+worktree_of() { # sets "at" to the path of the worktree that has branch $1 checked out; fails when it cannot tell
+  local line w="" end=""
   at=""
   while IFS= read -r -d '' line; do
-    case "$line" in "worktree "*) w="${line#worktree }" ;; "branch refs/heads/$1") at="$w" ;; esac
-  done < <(git worktree list --porcelain -z)
+    case "$line" in end) end=1 ;; "worktree "*) w="${line#worktree }" ;; "branch refs/heads/$1") at="$w" ;; esac
+  done < <(worktrees)
+  [ -n "$end" ]
 }
 
 submodule() { # is $1 a checked-out submodule: a repository of its own, with no link on the way to it?
@@ -109,11 +139,15 @@ submodule() { # is $1 a checked-out submodule: a repository of its own, with no 
   [ "$real" = "$here/$1" ] && up="$(git -C "./$1" rev-parse --show-cdup 2>/dev/null)" && [ -z "$up" ]
 }
 
+configured_hooks() { # sets "hooks_path" to the configured hooks folder, empty when there is none
+  hooks_path=""   # read with -z: $(...) would drop a line break at the end of the name
+  IFS= read -r -d '' hooks_path < <(git config --type=path -z --get core.hooksPath) || true
+}
+
 # Reads configuration only: no command here writes a ref or an index, so none of them runs a hook.
-hooks_report() { # also sets "hooks_path" to the configured hooks folder, empty when there is none
+hooks_report() {
   local hp dir f scope item key value first found=0
-  hp="$(git config --type=path --get core.hooksPath)" || hp=""
-  hooks_path="$hp"
+  configured_hooks; hp="$hooks_path"
   if [ -n "$hp" ]; then
     case "$hp" in
       /*) if inside_repo "$hp"; then echo "core.hooksPath inside the repository: $hp"; found=1; fi ;;
@@ -164,7 +198,7 @@ fetch_base() {
           case "$old/" in "$pub"/*) git update-ref -d "$old" 2>/dev/null || true ;; esac
           case "$pub/" in "$old"/*) git update-ref -d "$old" 2>/dev/null || true ;; esac
         done < <(git for-each-ref --format='%(refname)' "${pub%"/$base"}") ;;
-      *"cannot lock ref"*|*"incorrect old value"*) ;;   # another move is refreshing the same base
+      *"cannot lock ref"*|*"incorrect old value"*|*/commondir*) ;;   # another move is at work in this repository
       *) break ;;
     esac
     sleep 0.2
@@ -194,7 +228,7 @@ case "$wt" in ""|/*) ;; *) wt="$PWD/$wt" ;; esac
 
 [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || die "not inside a git checkout"
 up="$(git rev-parse --show-cdup)"; cd -P "./$up"   # -P: the current folder may be a link into the checkout
-git worktree list --porcelain -z >/dev/null 2>&1 || die "git 2.36 or newer is needed"
+worktrees >/dev/null || die "cannot list the worktrees: git 2.36 or newer is needed"
 # One folder per destination: a move to another --url never rewrites the base this one starts from.
 pub="refs/git-cycle/pub/$(printf '%s' "$url" | git hash-object --stdin)/$base"
 
@@ -206,10 +240,10 @@ case "$cmd" in
       blocked() { echo "repository program active: apply the trust rule first" >&2; exit 3; }
       hooks_report >&2 || blocked
       if [ "$cmd" = move ] && [ "$reuse" -eq 1 ] && [ -n "$branch" ]; then   # it may have its own configuration
-        worktree_of "$branch"
+        worktree_of "$branch" || die "cannot list the worktrees"
         if [ -d "$at" ]; then
           (cd "$at" && hooks_report) >&2 || blocked
-          [ "$(git -C "$at" config --type=path --get core.hooksPath || true)" = "$hooks_path" ] \
+          (root="$hooks_path"; cd "$at" && configured_hooks && [ "$hooks_path" = "$root" ]) \
             || hitl "the cycle worktree uses another hooks folder than the root: $at"
         fi
       fi
@@ -255,7 +289,7 @@ reused=0 at="" stale="" target="$(git rev-parse "$pub")"
 if git show-ref -q --verify "refs/heads/$branch"; then
   [ "$reuse" -eq 1 ] || die "branch $branch already exists; --reuse only if it belongs to this cycle"
   reused=1 target="$(git rev-parse "refs/heads/$branch")"
-  worktree_of "$branch"
+  worktree_of "$branch" || die "cannot list the worktrees"
   if [ -n "$at" ]; then
     physical "$at"; p="$real"; physical "$wt"
     [ "$at" -ef "$wt" ] || [ "$p" = "$real" ] || die "branch $branch is checked out in another worktree"
@@ -399,10 +433,10 @@ if [ "$reused" -eq 0 ]; then
   created="$branch"
   git update-ref "refs/heads/$branch" "$target" "${none#* }" >&2 || { created=""; die "cannot create branch $branch"; }
 fi
-if [ -n "$stale" ]; then git worktree remove "$stale" >&2 || die "cannot drop the registration of $stale"; fi
+if [ -n "$stale" ]; then remove_worktree "$stale" || die "cannot drop the registration of $stale"; fi
 if [ -z "$at" ]; then
   adding="$branch"
-  git worktree add -q "$wt" "$branch" >&2 || die "cannot create the worktree"
+  add_worktree "$branch" || die "cannot create the worktree"
 fi
 
 record() { # add this move on top of the newest record, even if another move in this root wrote one meanwhile
@@ -418,6 +452,9 @@ record() { # add this move on top of the newest record, even if another move in 
   return 1
 }
 
+# A reading that fails is not a clean worktree: the reset below would erase what it could not show.
+state="$(git -C "$wt" status --porcelain --untracked-files=normal --ignore-submodules=none)" \
+  && git -C "$wt" ls-files -v -z > "$tmp/flags" || die "cannot read the state of the cycle worktree: $wt"
 # What "status" does not show would pass unnoticed, or be overwritten by the merge or by the reset when it
 # fails. A skip-worktree file absent from disk is the normal state of a sparse checkout.
 while IFS= read -r -d '' line; do
@@ -426,10 +463,10 @@ while IFS= read -r -d '' line; do
     [[:lower:]]*) hitl "the cycle worktree has a file marked assume-unchanged: $path, in $wt" ;;
     S*) if [ -e "$wt/$path" ] || [ -L "$wt/$path" ]; then hitl "the cycle worktree has a file marked skip-worktree: $path, in $wt"; fi ;;
   esac
-done < <(git -C "$wt" ls-files -v -z)
+done < "$tmp/flags"
 
 # 4. Three-way merge by content: no patch text, so user diff/apply settings cannot redirect a path.
-if [ -n "$(git -C "$wt" status --porcelain --untracked-files=normal --ignore-submodules=none)" ]; then
+if [ -n "$state" ]; then
   # Same root content, still staged exactly as an earlier move left it: nothing to repeat.
   s="$(git -C "$wt" rev-parse -q --verify "$STAGED" || true)"
   [ -n "$s" ] && [ "$(git log -1 --format=%s "$s")" = "$now" ] && git -C "$wt" diff --no-ext-diff --no-textconv --ignore-submodules=none --quiet \
