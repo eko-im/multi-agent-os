@@ -54,8 +54,9 @@ A step that only adds ritual may be skipped with a one-line log. These are never
 
    `--follow N` fetches the top N candidates into `<dir>/primary-<k>/` in the same run, with
    transcripts in `--primary-lang` (default `en`): YouTube also offers machine-translated tracks of
-   the original, which are not the author's words. Only a followed video needs the venv: when the
-   packages are missing the page is still saved and the run exits 2.
+   the original, which are not the author's words. Every YouTube source needs the venv packages,
+   fetched directly or through `--follow`; other pages need none. Without them, a direct YouTube URL
+   exits 2 before any fetch, and a page with a followed video is still saved and the run exits 2.
 2. **Confirm the primary source.** Read `source.json` `candidates` (fixed-rule rank: links whose
    own label or nearby text says *palestra, original, talk, source, paper, transcript*; promo, social and
    self-links are excluded). The script ranks; the agent confirms by reading the candidate. If
@@ -79,7 +80,7 @@ A step that only adds ritual may be skipped with a one-line log. These are never
 | Exit | Meaning | Agent action |
 |---|---|---|
 | 0 | done; `transcript.status` is `ok` or `<cause>-fallback-used` | read the files |
-| 2 | usage error, missing dependency, failed `setup`, an `--out` that cannot be written, or the top-level URL could not be fetched, has no readable text (a PDF, an image, an empty page) or was refused by the network guard (JSON on stderr with `data.instructions`); also a followed video without the packages (`followed[].error`, page kept) | run the instruction; read a PDF with a PDF tool |
+| 2 | usage error, missing dependency, failed `setup`, an `--out` that cannot be written or that holds a file of yours with an output's name, or the top-level URL could not be fetched, has no readable text (a PDF, an image, an empty page) or was refused by the network guard (JSON on stderr with `data.instructions`); also a followed video without the packages (`followed[].error`, page kept) | run the instruction; read a PDF with a PDF tool |
 | 3 | YouTube blocked or failed the transcript request (`transcript.status` `blocked` or `error`) and no official transcript page of that video could be used (`transcript.fallback_errors`) | when `transcript.kept` is present, read the transcript an earlier run saved (check its `language`); else retry later or from another network, or run `fetch` on a known transcript page URL |
 | 4 | the video has no transcript (`none`) and no official page of it could be used | read `transcript.kept` when present; else find a written source; never invent one |
 
@@ -94,7 +95,10 @@ included; when the new request gets no text, the saved files stay and the manife
 (`transcript.kept`, `metadata_kept`, `followed[].kept`). When the page itself cannot be fetched
 (exit 2), the earlier run, manifest included, stays untouched. A followed source keeps its
 `primary-<k>/` when its rank changes: read the folder from `followed[].dir`. For another source, the files this tool
-wrote there, `primary-<k>/` included, are removed. Your own files always stay.
+wrote there, `primary-<k>/` included, are removed. New files are staged first, so a failed write (a
+full disk) leaves the earlier run as it was. Your own files always stay: the tool removes or replaces
+only the files its manifest lists, and stops with exit 2 when a file of yours has an output's name
+(in a followed folder, `followed[].error` says so).
 
 **Whose transcript.** A description often links the transcript of the original talk. The script
 uses a page as this video's transcript only when the page URL carries this video's id, as a path

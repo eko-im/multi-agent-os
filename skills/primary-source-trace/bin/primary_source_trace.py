@@ -16,7 +16,9 @@ Subcommands:
 Outputs (DIR): source.json (manifest), description.txt, transcript.txt ([mm:ss] lines),
 transcript.json (segments) or transcript.official.md, page.md for a non-YouTube URL.
 A rerun for the same URL or video keeps the saved text when the new request gets none
-(transcript.kept); any other rerun replaces the files this tool wrote there, and only those.
+(transcript.kept); any other rerun replaces the files this tool wrote there, and only those. New files
+are staged first, so a failed write leaves the earlier run as it was. A file this tool did not write
+is never replaced: when one has an output's name, the run stops with exit 2.
 stdout: one JSON summary. Nothing here decides what is primary: candidates are ranked by
 fixed rules for the agent to confirm by reading them.
 
@@ -45,10 +47,12 @@ import itertools
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -234,7 +238,7 @@ def ascii_url(url: str) -> str:
 
 def _is_utf8_text(raw: bytes) -> bool:
     try:
-        codecs.getincrementaldecoder("utf-8")().decode(raw)  # incremental: the cap may cut a character
+        codecs.getincrementaldecoder("utf-8")().decode(raw, final=len(raw) <= MAX_BYTES)  # only the cap may cut a character
     except UnicodeDecodeError:
         return False
     return b"\0" not in raw
@@ -286,10 +290,13 @@ def video_id(url: str) -> str | None:
     return cand if YT_ID_RE.match(cand) else None
 
 
+GAP_SEP = r"[|•·;]"
+
+
 def split_gap(text: str) -> tuple[str, str]:
     """The text between two links of a line, as (what belongs to the first, what belongs to the
     second). Without a separator it introduces the second one."""
-    parts = re.split(r"[|•·;]", text)
+    parts = re.split(GAP_SEP, text)
     return (parts[0], parts[-1]) if len(parts) > 1 else ("", text)
 
 
@@ -467,6 +474,8 @@ def extract_links(text: str, self_id: str | None = None) -> list[dict]:
                 before = split_gap(before)[1] if label_first or split_gap(before)[0] else ""
             if n + 1 < len(found):
                 after = split_gap(after)[0] or ("" if label_first else after)
+            elif label_first and len(parts := re.split(GAP_SEP, m.group(0)[len(url):] + after)) > 1:
+                after = parts[0]  # "Original: URL; sponsored by X": the label came first
             near = before[-200:] + " " + after[:200]
             ctx = " ".join(near.split()).strip(LABEL_EDGE) or heading[:200]
             out.append({"url": url, "context": ctx[:400], "kind": classify(url, ctx, self_id), "line": i + 1})
@@ -588,9 +597,53 @@ OUTPUTS = ("source.json", "description.txt", "transcript.txt", "transcript.json"
            "transcript.official.md", "page.md")
 
 
-def write(path: Path, text: str) -> str:
+def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
-    return path.name
+
+
+class NotOurFile(OSError):
+    """A file this tool did not write has the name of an output."""
+
+
+def owned(out: Path, old: dict) -> set[str]:
+    """The output names the earlier run `old` wrote in out, as its manifest lists them."""
+    files = old.get("files")
+    names = {n for n in OUTPUTS if isinstance(files, list) and n in files} | ({"source.json"} if old else set())
+    return {n for n in names if not (out / n).is_dir()}
+
+
+def not_ours(out: Path, old: dict, names) -> list[str]:
+    """Those of `names` that exist in out and that this tool did not write."""
+    return sorted(n for n in set(names) - owned(out, old) if os.path.lexists(out / n))
+
+
+def commit(out: Path, texts: dict[str, str], remove: set[str]) -> None:
+    """Replace the files `remove` of out by `texts`, all or nothing: on any error the old ones are back."""
+    tmp = Path(tempfile.mkdtemp(prefix=".primary-source-trace-", dir=out))
+    new, aside = tmp / "new", tmp / "old"
+    try:
+        new.mkdir()
+        aside.mkdir()
+        for name, text in texts.items():
+            write(new / name, text)
+    except BaseException:  # nothing in out was touched yet
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    try:
+        for name in remove:
+            if os.path.lexists(out / name):
+                os.replace(out / name, aside / name)
+        for name in texts:
+            os.replace(new / name, out / name)
+    except BaseException:
+        for name in texts:
+            if not os.path.lexists(new / name):  # it was already moved into place
+                (out / name).unlink(missing_ok=True)
+        for path in list(aside.iterdir()):
+            os.replace(path, out / path.name)  # if this fails too, tmp stays and holds the old files
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    shutil.rmtree(tmp, ignore_errors=True)
 
 
 def previous_run(out: Path) -> dict:
@@ -613,15 +666,15 @@ def source_key(url: str) -> str:
     return video_id(url) or url
 
 
-def clear_previous(out: Path, old: dict, keep: tuple[str, ...] = (), followed: bool = True) -> None:
-    """Remove the files the earlier run `old` wrote here: known names only, never the user's own.
-    Called once the new content is in hand, so a failed fetch costs nothing."""
-    if not old:
-        return
-    for name in OUTPUTS:
-        if name not in keep:
-            (out / name).unlink(missing_ok=True)
-    for entry in old_followed(old) if followed else ():
+def clear_previous(out: Path, old: dict) -> None:
+    """Remove the files the earlier run `old` wrote here, never the user's own."""
+    for name in owned(out, old):
+        (out / name).unlink(missing_ok=True)
+    clear_followed(out, old)
+
+
+def clear_followed(out: Path, old: dict) -> None:
+    for entry in old_followed(old):
         sub = out / entry["dir"]
         clear_previous(sub, previous_run(sub))
         try:
@@ -689,8 +742,9 @@ def transcript_from_pages(links: list[dict], tr: dict, vid: str) -> dict | None:
     return got
 
 
-def fetch_video(vid: str, out: Path, langs: list[str], old: dict, same: bool, manifest: dict) -> tuple[list[dict], int]:
-    """Fill manifest and write the files of one video. (links, exit code)."""
+def fetch_video(vid: str, out: Path, langs: list[str], old: dict, same: bool,
+                manifest: dict) -> tuple[list[dict], dict[str, str], tuple[str, ...], int]:
+    """Fill manifest for one video. (links, texts to write by name, saved files to keep, exit code)."""
     manifest.update(youtube_metadata(f"https://www.youtube.com/watch?v={vid}"))  # no playlist, no bare id
     if same and manifest.get("metadata_method") != "yt-dlp":  # partial metadata: fill it from the earlier run
         kept_keys = [k for k in ("title", "channel", "channel_url", "upload_date", "duration", "description",
@@ -729,9 +783,7 @@ def fetch_video(vid: str, out: Path, langs: list[str], old: dict, same: bool, ma
             print(f"primary-source-trace: no transcript for {vid}: YouTube returned {safe(tr.get('error'))}{hint}; "
                   f"{outcome}", file=sys.stderr)
     manifest["transcript"] = tr
-    clear_previous(out, old, keep, followed=not same)
-    manifest["files"] = [write(out / name, text) for name, text in texts.items()] + list(keep)
-    return links, rc
+    return links, texts, keep, rc
 
 
 def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
@@ -742,9 +794,9 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
     old = previous_run(out)
     same = bool(old) and source_key(str(old.get("url"))) == source_key(url)
     manifest: dict = {"tool": "primary-source-trace", "version": VERSION, "url": url, "video_id": vid}
-    rc = 0
+    rc, keep = 0, ()
     if vid:
-        links, rc = fetch_video(vid, out, langs, old, same, manifest)
+        links, texts, keep, rc = fetch_video(vid, out, langs, old, same, manifest)
     else:
         try:
             got = fetch_page(url)
@@ -755,8 +807,7 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
                 return {"url": url, "error": f"{type(exc).__name__}: {exc}", "kept": same}, EXIT_USAGE
             die(EXIT_USAGE, f"cannot fetch {url}: {type(exc).__name__}: {exc}",
                 "check the URL and the network; only text pages on public http(s) addresses are fetched")
-        clear_previous(out, old, followed=not same)
-        manifest["files"] = [write(out / "page.md", got["text"])]
+        texts = {"page.md": got["text"]}
         manifest["page"] = {k: got[k] for k in ("url", "method", "truncated")} | {"chars": len(got["text"])}
         if got.get("alternate_error"):
             manifest["page"]["alternate_error"] = got["alternate_error"]
@@ -768,10 +819,23 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
     manifest["candidates"] = rank_candidates(links)
     earlier = old_followed(old) if same else []
     followed = manifest["followed"] = []
-    save_manifest(out, manifest | {"followed": earlier})  # an interrupted follow still leaves a manifest
+    manifest["files"] = [*texts, *keep]
+    blocking = not_ours(out, old, [*texts, "source.json"])
+    if blocking:
+        exc = NotOurFile(f"{', '.join(blocking)} in {out} was not written by this tool and is not replaced")
+        if depth:
+            return {"url": url, "error": f"NotOurFile: {exc}", "kept": same}, EXIT_USAGE
+        raise exc
+    # with the earlier followed entries, so that an interrupted follow still leaves a manifest
+    commit(out, texts | {"source.json": manifest_text(manifest | {"followed": earlier})}, owned(out, old) - set(keep))
+    if not same:
+        clear_followed(out, old)
     folders = {source_key(e["url"]): e["dir"] for e in earlier if isinstance(e.get("url"), str)}
     taken = {e["dir"] for e in earlier}
-    for cand in manifest["candidates"][:follow] if depth == 0 else ():
+    picks: dict[str, dict] = {}  # one per source: a video linked in two URL forms is one
+    for cand in manifest["candidates"]:
+        picks.setdefault(source_key(cand["url"]), cand)
+    for cand in itertools.islice(picks.values(), follow if depth == 0 else 0):
         lacking = missing_deps() if video_id(cand["url"]) else None
         if lacking:  # the page itself needs no package: keep it, and say what the video needs
             print(f"primary-source-trace: {safe(cand['url'])} not followed: {safe(lacking[0])}"
@@ -782,7 +846,8 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
             continue
         # a source keeps its folder when its rank changes, so its saved text stays with it
         folder = folders.get(source_key(cand["url"])) or next(
-            d for d in (f"primary-{k}" for k in itertools.count(1)) if d not in taken)
+            d for d in (f"primary-{k}" for k in itertools.count(1))
+            if d not in taken and not not_ours(out / d, previous_run(out / d), OUTPUTS))
         taken.add(folder)
         folders[source_key(cand["url"])] = folder
         sub, sub_rc = fetch(cand["url"], out / folder, primary_langs or langs, 0, depth + 1)
@@ -794,12 +859,12 @@ def fetch(url: str, out: Path, langs: list[str], follow: int, depth: int = 0,
         followed.append(entry)
     used = {e["dir"] for e in followed}
     followed += [e | {"kept": True} for e in earlier if e["dir"] not in used and previous_run(out / e["dir"])]
-    save_manifest(out, manifest)
+    commit(out, {"source.json": manifest_text(manifest)}, {"source.json"})
     return manifest, rc
 
 
-def save_manifest(out: Path, manifest: dict) -> None:
-    (out / "source.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+def manifest_text(manifest: dict) -> str:
+    return json.dumps(manifest, ensure_ascii=False, indent=1)
 
 
 def setup(venv: Path) -> int:
@@ -845,6 +910,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         manifest, rc = fetch(a.url, a.out, [x for x in a.lang.split(",") if x], a.follow,
                              primary_langs=[x for x in a.primary_lang.split(",") if x])
+    except NotOurFile as exc:
+        die(EXIT_USAGE, str(exc), "pass --out a new directory, or move that file")
     except OSError as exc:  # network errors are handled inside fetch: this is the output directory
         die(EXIT_USAGE, f"cannot write to {a.out}: {type(exc).__name__}: {exc}",
             "pass --out a directory you can write to")

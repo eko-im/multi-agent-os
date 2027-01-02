@@ -204,6 +204,9 @@ class Units(unittest.TestCase):
             links = pst.extract_links(line)
             self.assertEqual([link["context"] for link in links], contexts, line)
             self.assertEqual([link["kind"] for link in links], ["link", "promo"], line)
+        for line in (f"Original: {talk}; sponsored by Acme", f"Original: {talk} | cupom X"):
+            self.assertEqual([link["kind"] for link in pst.extract_links(line)], ["link"], line)
+        self.assertEqual(pst.extract_links(f"Curso: {talk} (cupom X)")[0]["kind"], "promo")
         links = pst.extract_links(f"Hosting: {other} (cupom X) | Talk: {talk}")
         self.assertEqual([link["kind"] for link in links], ["promo", "link"])
 
@@ -422,12 +425,14 @@ class Pages(Net):
                 pst.fetch_page("https://x.example/p")
 
     def test_missing_content_type_accepts_only_text(self):
-        for body in (b"\x89PNG\r\n", b"PK\x03\x04\x00\x00"):
+        for body in (b"\x89PNG\r\n", b"PK\x03\x04\x00\x00", b"caf\xc3"):  # the last one ends inside a character
             self.pages["https://x.example/p"] = (body, "")
             with self.assertRaises(pst.UnsupportedContent):
                 pst.http_get("https://x.example/p")
         self.pages["https://x.example/p"] = ("<p>ação</p>", "")
         self.assertEqual(pst.fetch_page("https://x.example/p")["text"], "ação")
+        self.pages["https://x.example/p"] = ("a" + "ã" * (pst.MAX_BYTES // 2 + 1), "")  # cut by the cap: still text
+        self.assertTrue(pst.http_get("https://x.example/p")[2])
 
     def test_hostile_page_is_read_in_linear_time(self):
         self.pages["https://x.example/p"] = ("youtube.com/watch?" * 10000, "text/html")
@@ -719,6 +724,89 @@ class Cli(Net):
         self.assertEqual(self.run_main(argv)[0], pst.EXIT_USAGE)
         self.assertEqual((self.out / "page.md").read_text(), "text")
         self.assertTrue((self.out / "source.json").exists())
+
+    def test_user_file_added_after_a_run_stays(self):
+        post = "https://blog.example/post"
+        self.pages[post] = ("text", "text/markdown")
+        pst.fetch(post, self.out, ["en"], 0)
+        (self.out / "description.txt").write_text("mine")
+        self.pages[post] = ("new", "text/markdown")
+        pst.fetch(post, self.out, ["en"], 0)
+        self.assertEqual([(self.out / n).read_text() for n in ("page.md", "description.txt")], ["new", "mine"])
+        # a video writes description.txt: refused, and the earlier run stays
+        sys.modules["youtube_transcript_api"] = fake_yta(captions("x"))
+        rc, _, err = self.run_main(["fetch", "https://youtu.be/w8o44Oz8CwQ", "--out", str(self.out)])
+        self.assertEqual(rc, pst.EXIT_USAGE)
+        self.assertIn("description.txt", json.loads(err.splitlines()[0])["error"]["message"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["description.txt", "page.md", "source.json"])
+        self.assertEqual([(self.out / n).read_text() for n in ("page.md", "description.txt")], ["new", "mine"])
+
+    def test_user_file_in_a_new_directory_is_not_replaced(self):
+        post = "https://blog.example/post"
+        self.pages[post] = ("The original: https://uni.example/p\n", "text/markdown")
+        self.pages["https://uni.example/p"] = ("# Paper", "text/markdown")
+        for name in ("page.md", "source.json"):
+            with self.subTest(name):
+                out = self.out / name.split(".")[0]
+                out.mkdir(parents=True)
+                (out / name).write_text("mine")
+                rc, _, _ = self.run_main(["fetch", post, "--out", str(out)])
+                self.assertEqual((rc, [p.name for p in out.iterdir()]), (pst.EXIT_USAGE, [name]))
+                self.assertEqual((out / name).read_text(), "mine")
+        mine = self.out / "x" / "primary-1" / "page.md"  # a followed source takes the next free folder
+        mine.parent.mkdir(parents=True)
+        mine.write_text("mine")
+        manifest, _ = pst.fetch(post, self.out / "x", ["en"], 1)
+        self.assertEqual((manifest["followed"][0]["dir"], mine.read_text()), ("primary-2", "mine"))
+
+    def test_user_file_in_a_followed_folder_is_reported(self):
+        post, paper = "https://blog.example/post", "https://uni.example/p"
+        self.pages[post] = (f"The original: {paper}\n", "text/markdown")
+        self.pages[paper] = ("# Paper", "text/markdown")
+        pst.fetch(post, self.out, ["en"], 1)
+        manifest_file = self.out / "primary-1" / "source.json"
+        manifest_file.write_text("mine")
+        manifest, _ = pst.fetch(post, self.out, ["en"], 1)
+        self.assertIn("NotOurFile", manifest["followed"][0]["error"])
+        self.assertEqual(manifest_file.read_text(), "mine")
+
+    def test_failed_write_keeps_the_earlier_run(self):
+        post, video = "https://blog.example/post", "https://youtu.be/w8o44Oz8CwQ"
+        sys.modules["youtube_transcript_api"] = fake_yta(captions("x"))
+        real = {"write": pst.write, "replace": pst.os.replace}
+        for url in (post, video):
+            self.pages[post] = ("old", "text/markdown")
+            out = self.out / url[-4:]
+            pst.fetch(url, out, ["en"], 0)
+            before = {p.name: p.read_bytes() for p in out.iterdir()}
+            self.pages[post] = ("new", "text/markdown")
+            for step in ("write", "replace"):
+                for fail_at in range(1, 2 * len(before) + 1 if step == "replace" else len(before) + 1):
+                    calls = []
+
+                    def flaky(a, b):
+                        calls.append(a)
+                        if len(calls) == fail_at:
+                            raise OSError(28, "No space left on device")
+                        return real[step](a, b)
+                    target = pst if step == "write" else pst.os
+                    setattr(target, step, flaky)
+                    try:
+                        with self.subTest(url=url, step=step, fail_at=fail_at), self.assertRaises(OSError):
+                            pst.fetch(url, out, ["en"], 0)
+                    finally:
+                        setattr(target, step, real[step])
+                    self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
+
+    def test_one_video_in_two_url_forms_is_followed_once(self):
+        sys.modules["youtube_transcript_api"] = fake_yta(captions("x"))
+        post = "https://blog.example/post"
+        self.pages[post] = ("Talk: https://youtu.be/O_zcc6Xl12g\nTalk: https://www.youtube.com/watch?v=O_zcc6Xl12g\n"
+                            "Paper: https://uni.example/p\n", "text/markdown")
+        self.pages["https://uni.example/p"] = ("# Paper", "text/markdown")
+        manifest, _ = pst.fetch(post, self.out, ["en"], 2)
+        self.assertEqual([e["url"] for e in manifest["followed"]],
+                         ["https://youtu.be/O_zcc6Xl12g", "https://uni.example/p"])
 
     def test_setup_failure_exits_2(self):
         saved = pst.subprocess.run
