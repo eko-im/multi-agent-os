@@ -34,7 +34,7 @@ Options:
   --status VAL       complete | in-progress | abandoned   (default: in-progress)
   --ratified         mark the cycle as ratified (REQUIRED for --status complete)
   --evidence REF     evidence the cycle is real (repeatable; REQUIRED for complete),
-                     e.g. github:ekson73/multi-agent-os/pull/97 · session:<sid> · path:...
+                     e.g. github:eko-im/multi-agent-os/pull/97 · session:<sid> · path:...
   --session SID      session id   (default: \$CLAUDE_CODE_SESSION_ID)
   --project NAME     project slug (default: basename of git toplevel / PWD)
   --vendor NAME      ai-vendor    (default: auto-detect; else "unknown")
@@ -49,7 +49,7 @@ Examples:
   $(basename "$0") debate-converge 001 --status in-progress \\
     --evidence session:da7015 --note "language-cascade run, round 3 pending"
   $(basename "$0") debate-converge 001 --status complete --ratified \\
-    --evidence github:ekson73/multi-agent-os/pull/97 --evidence session:da7015
+    --evidence github:eko-im/multi-agent-os/pull/97 --evidence session:da7015
   $(basename "$0") --backfill docs/dogfood-backfill-example.jsonl    # batch historical cycles
 EOF
   exit 0

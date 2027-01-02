@@ -1,5 +1,8 @@
 # quiesce — changelog
 
+- v0.3.1 (2026-12-28) — **PATCH**: agentic convergence no longer requires every review bot GREEN.
+  It requires green required checks, one independent review of the current head (bot or DIY),
+  resolved findings and no active `CHANGES_REQUESTED`, as in `CONTRIBUTING.md` (Review gate).
 - v0.3.0 (2026-08-16) — **rubric-driven MINOR** (pilot-eval FAILs C1-C3, PR #354): three rubric
   conjuncts added to the default quiescence predicate (loose-end sweep across ALL worktrees ·
   check-failure classification externo-quota|gate-real · stale-verdict re-measurement) +

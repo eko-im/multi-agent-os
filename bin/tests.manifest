@@ -1,0 +1,30 @@
+# Every file in bin/tests, read by bin/run-tests.sh. A file that is not listed fails the job.
+# <run|observe|helper> <batch> <path relative to bin/tests>
+# New tests enter as `run 0`. To promote an observed test, change it to `run` here and remove it
+# from OBSERVE_ALLOWED in bin/run-tests.sh.
+
+run 0 close-out-manifest.test.sh
+run 0 context-budget.test.sh
+run 0 continuation-broadcast.test.sh
+run 0 research-dossier.test.sh
+run 0 run-tests.test.sh
+run 0 test_find_old_names.py
+
+observe 1 artifact-registry.test.sh
+observe 1 atomize-and-route.test.sh
+observe 1 check-layer-purity.test.sh
+observe 1 test_conflict_checker.py
+observe 1 test_work_compass.py
+observe 1 test_work_state.py
+
+observe 2 locus.test.sh
+observe 2 scorecard-next-model.test.sh
+observe 2 scorecard-select-model.test.sh
+observe 2 spawn-continuation-name.test.sh
+observe 2 verdict-at-head.test.sh
+
+observe 3 cmux-concierge.test.sh
+observe 3 harness-mcp-sync.test.sh
+observe 3 sync-agentic-tools.test.sh
+
+helper 0 harness-mcp-sync.crash.py

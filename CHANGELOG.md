@@ -12,7 +12,207 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New skill `skills/primary-source-trace/`: seven steps from a video or post that retells a method to the original, its practices with citations, the divergences, a comparison with existing equivalents, prioritization, red-team and an adopt / adapt / discard decision. Analysis, red-team, council and persistence call existing skills (`transmute`, `red-team`, `council-gate`, `decision-engine`, `ref-claim-verify`, `research-dossier`, `atomize-and-route`, `agentic-tool-forge`).
 - `bin/primary_source_trace.py` `fetch <url> --out DIR [--follow N]`: title, channel, date, description and chapters (yt-dlp, oEmbed fallback), every description link with its context, ranked primary-source candidates (promo, social and self-links excluded), and the transcript (youtube-transcript-api, manual captions first). When YouTube blocks the transcript it uses an official transcript page linked in the description, read from its `text/markdown` alternate when one exists. Exit 3 when YouTube blocks or fails the request (retry) and no page could be fetched, 4 when no transcript exists, 2 for usage, a missing dependency, a failed `setup` or an unfetchable top-level URL (JSON on stderr with the fix). `setup <venv>` installs the hash-pinned `bin/requirements.txt`.
 - Network guard on every fetch: http/https only, no proxy, at most 5 redirects (each re-checked), and only globally routable addresses (checked on the connected address), so `file://`, private-network and cloud-metadata links from untrusted pages are refused and recorded. Untrusted URLs on stderr have control characters stripped; pages cut at the 5 MiB cap are flagged `truncated`.
-- 28 stdlib unittest scenarios (no network; the opener and the resolver are stubbed), the `primary-source-trace-tests` workflow, and a pip-audit step for `bin/requirements.txt` (Python 3.12 lock, 3.11+ supported) in `supply-chain-sentinel.yml`. Forged for eko-im/eko-backlog#395.
+- 44 stdlib unittest scenarios (no network; the opener and the resolver are stubbed), the `primary-source-trace-tests` workflow, and a pip-audit step for `bin/requirements.txt` (Python 3.12 lock, 3.11+ supported) in `supply-chain-sentinel.yml`. Forged for eko-im/eko-backlog#395.
+
+## [1.27.0] - 2026-12-31
+
+### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
+
+- `contacts.py write` refuses a replacement of `contacts.yaml` when stored records would match no
+  contact, if it drops a key from any entry, adds a contact, moves an address or a label to another
+  contact, or repairs a misplaced entry, a repeated key or a damaged or missing file. This covers an id line that
+  was deleted, truncated or lost its colon. `--records-reviewed` is the owner's confirmation.
+- The same replacement is refused when an opted-out contact is not in the new text, or when
+  `optout.jsonl` is damaged or missing.
+- A new contact cannot take an id that already has stored records.
+
+### Fixed — `owner-style-drafter`: erase finds contacts in UTF-16 and UTF-32 files
+
+- An id that may be a common word, such as `contacts`, no longer blocks an erase for good: the owner
+  reads the files in `label_only` and repeats with `--labels-reviewed`.
+- A label written with `_` in a file name is found.
+- New `contacts.py write`: every mode writes through it, under the same lock as `erase --apply`, so a
+  contact or an opt-out added during an erase is not lost. Erase also stops when a file changed
+  outside the lock.
+- `contacts.py erase` finds a contact named by the first word of a UTF-16 or UTF-32 file, and labels with
+  letters outside Latin-1 there.
+- The report masks a number at the start of an outbox file name unless it looks like a timestamp
+  (a landline may look like one), and a refusal names the file
+  that is not UTF-8 or has a NUL byte.
+
+### Added — `owner-style-drafter` `0.3.0`: contact identity and tested per-contact erase
+
+- New `skills/owner-style-drafter/scripts/contacts.py` (stdlib). `hmac` defines `contact_hmac`
+  over the opaque contact id; `resolve` tells `learn` whether every recipient of a message is a
+  known contact (unattributable messages are dropped); `erase --contact-id ID|all` prints a plan
+  by default and, with `--apply`, removes the contact and re-reads the files. A contact who
+  opted out keeps their `contacts.yaml` entry so the opt-out still matches. `kill --erase` was
+  documented before but had no code.
+
+## [1.26.0] - 2026-12-31
+
+### Changed — `agentic-mind-seed` `0.1.1`: seed v6.0.1
+
+- The mother rule now names pre-authorized actions up front: act without asking when the user already
+  authorized exactly this action and the agent checked at the source that the situation is still the one
+  they authorized. The seed already said this further down; authorization never replaces that check. English and pt-BR changed together; the behavior scenarios were not run again.
+
+### Added — `analise-estrategica-caso` and `alavanca-institucional` skills `1.1.0` (#689)
+
+- `analise-estrategica-caso`: strategic analysis of a long-running dispute or claim. Separates facts from
+  hypotheses, scores risks, compares at least three options and ends in one revisable decision memo.
+- `alavanca-institucional`: runs the chosen strategy as a sequence of legitimate channels, each step with
+  a request, a deadline, evidence and a trigger to escalate or de-escalate.
+
+### Added — `cartoes-visuais-acessiveis` skill `1.0.0` (#691)
+
+- Visual task cards for elderly and deaf people: one task per card, very large type, high contrast and at
+  most three cards per block. Includes a Pillow template that renders 1080x1350 PNG files.
+
+### Added — CI check for executable-bit regressions
+
+- `mode-guard` fails pull requests that change a file from `100755` to `100644` unless the change is declared, with a reason, in `.github/mode-regressions-allowed.txt`.
+
+### Fixed — `synopsis-panel` HTML was hard to read in the light theme
+
+- Severity, item ID, code and badge text now reaches WCAG AA contrast (4.5:1) in the light and dark themes. Before,
+  urgent rows measured 3.35:1 and high rows 2.52:1 on the light background.
+- Each HITL row names its severity in a word next to the emoji. New test:
+  `skills/synopsis-panel/tests/test_html_legibility.py`.
+
+### Fixed — PII linter: `--paths` reads hidden folders and refuses patterns outside `--root`
+
+- `skills/pii-masking/linter_pii.py`: `.github/*.yml` and `./.github/*.yml` now find their files. Before,
+  the leading dot was removed, so they matched nothing and the check exited 0 without reading any file.
+  A pattern such as `.*` now matches only names that start with a dot; before, it matched every name.
+- A pattern that is empty, absolute or has a `..` segment now ends with exit 2 and a message. Before, a
+  leading `/` or `../` was dropped, and `sub/../../x` read files outside `--root`.
+- A pattern that leaves no file to scan prints a warning on stderr. The exit code does not change. The
+  scope check of `transcript-corrector` prints it for its patterns that match no file (#698).
+
+### Fixed — `openbot-concierge` `0.1.1`
+
+- `scripts/check_sources.py`: a download cut before its announced size, and a broken HTTP answer, now
+  end with exit 1 and a clear message. Before, the first was reported as a change (exit 10) and the
+  second ended in a traceback. The docstring now lists exit 2 for wrong arguments.
+- Topics: the transfer-file warning names the shared folder, and the Permissions page cites the
+  changelog entry that renamed it from "Roles".
+
+### Added — every `bin/tests` file is listed and runs in CI
+
+- `bin/run-tests.sh` runs the tests listed in `bin/tests.manifest`, and the new `bin tests` workflow
+  calls it. A file in `bin/tests` that is not listed fails the job, so a new test cannot stay out of
+  CI unnoticed.
+- The five tests that CI already ran, and the runner's own test, are blocking. The 14 that never ran
+  in CI start as `observe`: a failure is a warning. The runner names them, so no other test can be
+  `observe`.
+- `tests/validate-plugin.sh` still makes its own calls to the five tests.
+
+### Changed — review bots are advisory and never awaited; `quiesce` `0.3.1`
+
+- Waiting for review bots stops before 5 minutes, counted once for all bots. With no bot review on
+  the current head, a DIY review (reviewer is not the author, fresh context) takes its place, runs
+  before the push and is recorded on the PR. It never replaces an approval or a required check.
+- An active `CHANGES_REQUESTED` blocks the merge on any commit. An agent never dismisses a review.
+- `skills/quiesce`: agentic convergence follows the same gate instead of "all bots GREEN".
+- `skills/sync-to-git`: the review wait drops from 30 minutes to the same ceiling, followed by a
+  recorded DIY review. The merge gate itself is unchanged: without a GitHub review it still blocks.
+
+### Fixed — `session-end.sh` printed invalid JSON when no entry failed
+
+- The `Stop` hook printed the error count twice (`0` and `0`) when the session log existed without a
+  failed entry, so its output was not valid JSON. It now prints one count. New test:
+  `tests/governance/test-session-end.sh` (#412).
+
+### Fixed — a count of zero was read as two lines in three places
+
+- `agentic-decide`: with an empty staging file, the first decision was saved without an `id`. It now
+  gets `DEC-1`.
+- `bin/dogfood-tally`: an empty ledger no longer prints an error on stderr.
+- `skills/sync-to-git`: the status lines print one number each in a clean repository. New test:
+  `tests/governance/test-zero-counts.sh` (#702).
+
+### Added — `openbot-concierge` skill `0.1.0`
+
+- New skill `skills/openbot-concierge/`: front desk for OpenBot (openbot.run). It answers how-to, limits,
+  errors and release news from the running installation, the repository at the installed tag and the official
+  site, cites the source with its version, and says NOT VERIFIED when there is no proof. It only guides.
+- One reference for each of 13 topics, `CANON.md` with the decisions and their sunset, and 12 acceptance
+  questions plus 4 boundary checks.
+- `scripts/check_sources.py` (standard library, read-only by default) compares the official sources with the
+  version and sha256 in `references/state.json`, and names the topics to check again.
+
+### Added — `bin/find-old-names.py`
+
+- Reports retired names left in a text file or folder, with file, line, old name and new name. The
+  list is a local CSV (`old_name,new_name`) that stays out of the repository. Standard library only.
+- Exit 0 means clean, 1 means old names found, 2 means the check failed or was incomplete.
+- `scripts/check-name-hygiene.py` is still the check for identifiers that must not enter this tree.
+
+### Fixed — PII linter: `--exclude "**/..."` now also matches at the repository root
+
+- `skills/pii-masking/linter_pii.py`: a leading `**/` in an exclude pattern also means "zero folders",
+  so `**/tests/**` skips `tests/` at the root and `**/README.md` skips the root `README.md`. An
+  existing `**/` exclude can therefore skip more files than before (#384).
+
+## [1.25.0] - 2026-12-24
+
+### Added — `agentic-mind-seed` skill `0.1.0`
+
+- New skill `skills/agentic-mind-seed/`: a paste-ready operating instruction (seed v6.0.0) in
+  English and pt-BR for agents that start without context. It covers when to act without asking,
+  who gives orders, re-anchoring at the sources, an OODA x PDCA cycle with bounded look-ahead,
+  honest reporting, and passing the seed and its limits on when delegating.
+- Three modes: adopt, embed, hand on. Content only: no script, hook or command. The seed never
+  grants authority; host, organization, project and user rules win over it.
+- `SKILL.md` states that tests showed no behavior gain over the previous version of the seed.
+
+### Added — `saas-brand-naming-strategist` (Mara Marca) agent + skill `0.1.0`
+
+- New professional commercial-naming agent for SaaS (multi-tenant) products:
+  `agents/saas-brand-naming-strategist.md` + `skills/saas-brand-naming-strategist/`
+  (SKILL.md + `references/screening-gates.md`). Soul-name Mara Marca, descriptor
+  *estrategista de nome comercial SaaS multi-tenant* — named by Anima
+  (confidence 0.82; runner-up Namesmith rejected on external collision), forged
+  by Forge after recon showed no equivalent: Anima's `kb/brand-product.md` is a
+  generic pre-screen and `naming-organizer` is internal taxonomy.
+- Workflow: strategy-first (must-NOT-imply kills), generation composed with
+  Anima, then 8 evidence-graded gates (VERIFIED/INDICATED/UNVERIFIED) — INPI/Nice
+  classes, phonetic/SEO collision, domains (RDAP only), app stores/handles,
+  oral-spelling test, comprehension test, linguistic screen, multi-tenant
+  architecture fit. Recommends ONE name + runner-up, flags
+  `[HUMAN_DOMAIN: ratify]`; never registers, buys, files or contacts. Pre-screen,
+  not legal clearance.
+- `skills/anima/kb/brand-product.md`: pointer to Mara Marca for deep commercial
+  screening (Anima baptizes; Mara decides if it can be sold).
+
+### Added — `owner-style-drafter` `0.2.0`: `learn` drops agent-written sent mail
+
+- New `skills/owner-style-drafter/scripts/authorship.py` (stdlib): classifies one fetched
+  message (quotes stripped, before redaction) by built-in agent markers (agent signatures,
+  alert prefixes, status glyph + caps, the built-in AI disclosures, agent names/URIs, code
+  fences) plus the owner's `style.agent_markers` (adds only). Exit 2 drop, 0 keep, 1 bad
+  input; stdout is a verdict only. `learn` step 4 runs it before `redact.py`. Found on the
+  first real run, where most sent Gmail was agent-written.
+
+### Added — `owner-style-drafter` skill and `/owner-style-drafter` command
+
+- New skill `skills/owner-style-drafter/` (`0.1.0`) and command `commands/owner-style-drafter.md`:
+  learns the owner's writing style per relationship (global → category → contact, contact
+  profile only with ≥3 messages or ≥500 words) from the owner's own sent messages, and drafts
+  replies in that voice for e-mail, WhatsApp, Discord, Slack and Telegram. Modes `setup`,
+  `learn`, `draft`, `feedback` (edits ledger), `policy`, `status`, `kill`.
+- `scripts/disclosure_policy.py` (stdlib): deterministic send-mode and AI-disclosure verdict per
+  category × channel × jurisdiction × topics, with opt-out and kill switch; draft-only when no
+  owner config exists; unknown jurisdiction uses the strictest of BR and EU. Exit 0 allowed,
+  2 downgraded/blocked, 1 bad input. `scripts/redact.py` strips quotes/forwards and redacts
+  e-mail, URL, CPF, CNPJ and phone before style learning.
+- Owner config and state live outside the repo (`$OWNER_STYLE_DRAFTER_HOME` or
+  `$XDG_CONFIG_HOME/owner-style-drafter`, `$XDG_STATE_HOME/owner-style-drafter`); the skill ships
+  only templates with placeholders. 95 tests, run in CI by
+  `.github/workflows/owner-style-drafter-tests.yml`. Not legal advice.
+
+## [1.24.0] - 2026-12-17
 
 ### Added — `worktree-gate` per-repository RF03 opt-out (`maos.allowDirectMain`)
 

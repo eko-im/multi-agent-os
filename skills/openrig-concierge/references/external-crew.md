@@ -13,7 +13,7 @@ Legend: **[T0]** read-only · **[T1]** reversible · **[T2]** disruptive · **[T
 
 **Do not launch an OpenRig crew on a target repository with this skill**: any seat, any role (writing,
 reviewing or research), attended or unattended. This stays in force until the isolation design in
-[#453](https://github.com/ekson73/multi-agent-os/issues/453) is validated.
+[#453](https://github.com/eko-im/multi-agent-os/issues/453) is validated.
 
 **Already-running external-target crews are T0 / diagnosis-only.** Do not send to them, mutate their queue,
 heal, fresh-launch or relaunch their seats. The only permitted action is containment teardown, and only where

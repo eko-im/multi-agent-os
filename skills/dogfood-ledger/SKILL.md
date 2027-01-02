@@ -33,7 +33,7 @@ bin/dogfood-mark debate-converge 001 --status in-progress --evidence session:<si
 
 # close it (COMPLETE requires --ratified AND >=1 --evidence — anti-theater)
 bin/dogfood-mark debate-converge 001 --status complete --ratified \
-  --evidence github:ekson73/multi-agent-os/pull/97 --evidence session:<sid>
+  --evidence github:eko-im/multi-agent-os/pull/97 --evidence session:<sid>
 ```
 
 **Backfill real historical cycles** (cycles that already happened, never counted) — **Phase 2, planned (not yet implemented)**:

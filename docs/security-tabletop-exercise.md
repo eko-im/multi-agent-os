@@ -7,7 +7,7 @@
 
 ## 1. Purpose
 
-A tabletop exercise is a structured walk-through of attack scenarios where the team simulates response without touching production. It surfaces gaps in detection, escalation, and recovery — before a real incident exposes them. This document is the canonical scenario log for `ekson73/multi-agent-os`.
+A tabletop exercise is a structured walk-through of attack scenarios where the team simulates response without touching production. It surfaces gaps in detection, escalation, and recovery — before a real incident exposes them. This document is the canonical scenario log for `eko-im/multi-agent-os`.
 
 ## 2. Threat Model Summary
 
@@ -94,7 +94,7 @@ Each scenario describes an attacker action, the expected detection signal, the r
 
 ### Scenario E — Cross-org reciprocity abuse (Acme → maintainer)
 
-**Attack**: A token issued in Acme org for cross-org coordination leaks into `ekson73/multi-agent-os` CI via a forked PR.
+**Attack**: A token issued in Acme org for cross-org coordination leaks into `eko-im/multi-agent-os` CI via a forked PR.
 
 **Detection signals**:
 - gitleaks job flags employer-shaped tokens.
