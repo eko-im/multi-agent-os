@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Agentic organization: six levels, role contracts and RACI
+
+- `docs/org/agentic-org-raci.md` v0.1.0: level map (political, strategic, orchestrator, managerial, tactical,
+  operational), roles bound to existing agents, gap analysis and a RACI by decision and task type.
+- `roles/` (10 contracts, all `latent` per ADR-019): `governance-officer`, `ceo`, `cto`, `orchestrator`,
+  `chief-of-staff`, `product-lead`, `release-manager`, `architect`, `verifier`, `executor` (specialty attribute).
+  Each carries agentic `requirements` (min model class, harness, memory, autonomy, proactivity, DoR, DoD).
+- 2 agents where existing coverage was under 50% (v0.1.0 drafts, cowork autonomy policy):
+  `site-reliability-engineer`, `technical-writer`. Security, platform and architecture lanes bind to the
+  `devsecops-engineer`, `devops-engineer` and `solution-architect` agents from #504 instead of new drafts.
+- Agents that landed while this was open are bound too: `release-engineer` to `release-manager`; `secops-engineer`,
+  `security-incident-responder` and `cloud-iac-engineer` to `executor`.
+- Dogfood: first use of the Forge step [2b] and the Anima `org-roles` adapter from PR #476 on a real org model;
+  `tests/governance/test-roles-latent-only.sh` passes on the new `roles/` tree. No promotion claimed (0/2 cycles).
+
 ## [1.27.0] - 2026-12-31
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
