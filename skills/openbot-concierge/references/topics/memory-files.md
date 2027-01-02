@@ -18,7 +18,7 @@
 - Clearing the memories also deletes the archive (same section).
 - Attachments: 100 MB for each file, 250 MB for each message, 50 files for each message, 10 on an older server (`README.md`).
 - Chats, files and workspaces stay on the computer that runs OpenBot; the phone also keeps an encrypted copy of recent chats. The provider still receives messages and the context that it needs (`guides/openbot-101`).
-- Exception: when an agent runs on another of the owner's computers (experimental), its workspace, the shared folder and prompt attachments are copied there, and stay until the user deletes them (`PRIVACY.md`). See `servers.md`.
+- Exception: when an agent runs on another of the owner's computers (experimental), its workspace, the shared folder and prompt attachments are copied there, and stay until the user deletes them. It also keeps messages and output for a while (deleted a few minutes after the process ends, or after 24 hours when the home computer did not read them), plus Claude's own history of those chats (`PRIVACY.md`). See `servers.md`.
 
 ## Traps
 - **Local-first is not offline.**

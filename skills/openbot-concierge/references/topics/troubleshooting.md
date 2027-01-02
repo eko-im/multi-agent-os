@@ -18,6 +18,7 @@
 - `Response still truncated after two output token limit continuations`: choose a lower effort or another model, or a larger Max output for a custom endpoint (`guides/fix-agent-errors`).
 
 - After two minutes of provider silence the chat offers Retry and Stop under "No answer yet"; there is no Retry if the agent might have acted already (`CHANGELOG.md`, 0.97.0).
+- Exception: while a Grok chat shows "Compacting context", the notice comes after five minutes, with Stop; Retry shows too when the agent did no work yet (`CHANGELOG.md`, 0.98.0).
 
 ## Traps
 - Never suggest `--no-sandbox`. The project says that it is not a supported workaround.
