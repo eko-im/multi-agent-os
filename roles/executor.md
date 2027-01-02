@@ -42,7 +42,7 @@ requirements:
   min_model_class: mid (frontier for cross-cutting work)
   harness: read/write tools, shell, git worktree, PR create
   memory: brief + repository CLAUDE.md/AGENTS.md
-  autonomy: supervised; NO-HITL only at autonomy_score >= 0.90 per COWORK-AUTONOMY-POLICY
+  autonomy: supervised; none for a latent agent at any score, per COWORK-AUTONOMY-POLICY
   proactivity: medium
   dor: a brief with scope, DoD and constraints
   dod: draft PR with checks run and summary pasted; reviewed by the verifier
@@ -53,5 +53,7 @@ requirements:
 Operational level, one role with a specialty attribute (dev, ops, sre, security, ai-ops, data, docs, knowledge) instead of one role per profession.
 
 This contract is latent (ADR-019) - it documents scope and binds existing agents; it grants no authority. Every decision of the role goes to the board (the human operator).
+
+The binding neither grants nor removes autonomy. A bound agent that already left latent keeps, in its own domain, what agents/COWORK-AUTONOMY-POLICY.md gives it; a latent agent has no NO-HITL at any score.
 
 See docs/org/agentic-org-raci.md for the level map and the RACI.

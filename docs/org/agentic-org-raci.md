@@ -53,7 +53,7 @@ originating goal and its own secondary goals, plus DoR/DoD, stop conditions and 
 Executor specialties (attribute, not separate roles): `dev` (stack engineers, debugger) · `ops`
 (devops-engineer, gitops-engineer, cloud-iac-engineer) · `sre` (site-reliability-engineer) · `security` (devsecops-engineer, secops-engineer,
 security-incident-responder, with data-privacy-officer for personal data) · `ai-ops` (prompt-context-engineer, openrig-fleet-engineer,
-sentinel-monitor, slm-routing, agentic-tool-evaluator) · `data` (data-analyst) · `docs` (technical-writer) ·
+slm-routing, agentic-tool-evaluator; `sentinel-monitor` observes across levels and is outside this contract) · `data` (data-analyst) · `docs` (technical-writer) ·
 `knowledge` (memory-curator, naming-organizer).
 
 ### Gaps found and filled (new agents, all draft, `version: 0.1.0`)
@@ -111,8 +111,9 @@ Each contract in `roles/` carries `requirements`: minimum model class (vendor-ne
 `mid-or-frontier`, `mid`, or `equal-or-stronger-than-the-generator` for verifiers), harness (tools it needs),
 memory (what it must load), autonomy, proactivity, DoR and DoD. Authentication and authenticity: an agent
 holding a human-sounding title is disclosed as an AI (`holder: agent`); credentials are never part of a role.
-Autonomy for executors follows `agents/COWORK-AUTONOMY-POLICY.md` (NO-HITL only at `autonomy_score ≥ 0.90`,
-carve-outs always hold).
+Autonomy for executors follows `agents/COWORK-AUTONOMY-POLICY.md`: a latent agent has no NO-HITL at any score; one
+that already left latent keeps NO-HITL in its own domain only at `autonomy_score ≥ 0.90`. Carve-outs always hold, and the
+binding neither grants nor removes autonomy.
 
 ## 5. How to use it
 
