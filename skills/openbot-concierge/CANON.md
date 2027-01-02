@@ -1,6 +1,6 @@
 # openbot-concierge — CANON
 
-The decisions this skill enforces. Each one names what would reverse it. Checked on OpenBot 0.96.9.
+The decisions this skill enforces. Each one names what would reverse it. Checked on OpenBot 0.99.0 (2027-01-01).
 
 | # | Decision | Why | Reverse when |
 |---|---|---|---|

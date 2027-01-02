@@ -1,6 +1,6 @@
 # Topic: troubleshooting
 
-> Facts checked on **0.96.9** (2026-12-28). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.99.0** (2027-01-01). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** the exact error text, the installed version of the app **and** of the server, and the provider.
 **Docs:** `docs/TROUBLESHOOTING.md`, `guides/fix-agent-errors`, `docs/messaging.md` (Troubleshooting), `CHANGELOG.md`, `SUPPORT.md`.
@@ -12,10 +12,13 @@
 4. No match: say NOT VERIFIED and offer a bug report.
 
 ## Facts
-- Logs are in the `logs` folder of the application data: `~/.config/OpenBot/logs` on Linux, `~/Library/Application Support/OpenBot/logs` on macOS, `%APPDATA%\OpenBot\logs` on Windows. A server also has `openbot logs`.
+- Logs are in the `logs` folder of the application data: `~/.config/OpenBot/logs` on Linux, `~/Library/Application Support/OpenBot/logs` on macOS, `%APPDATA%\OpenBot\logs` on Windows. A server also has `openbot logs`. The app's own log is in Settings → Support → Support log (`docs/TROUBLESHOOTING.md`).
 - A chat is missing: quit and start OpenBot again first. Do not reset, and do not move the data folder (`docs/TROUBLESHOOTING.md`).
 - "A newer version saved your data": install the latest version. The data is intact (`docs/TROUBLESHOOTING.md`).
 - `Response still truncated after two output token limit continuations`: choose a lower effort or another model, or a larger Max output for a custom endpoint (`guides/fix-agent-errors`).
+
+- After two minutes of provider silence the chat offers Retry and Stop under "No answer yet"; there is no Retry if the agent might have acted already (`CHANGELOG.md`, 0.97.0).
+- Exception: while a Grok chat shows "Compacting context", the notice comes after five minutes, with Stop; Retry shows too when the agent did no work yet (`CHANGELOG.md`, 0.98.0).
 
 ## Traps
 - Never suggest `--no-sandbox`. The project says that it is not a supported workaround.

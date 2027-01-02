@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "verified_version": "0.96.9",
-  "verified_at": "2026-12-28",
+  "verified_version": "0.99.0",
+  "verified_at": "2027-01-01",
   "sources": [
     {
       "id": "CHANGELOG.md",
@@ -9,7 +9,7 @@
       "topics": [
         "all"
       ],
-      "sha256": "5a9736498b281a1dcfde261e7d33b9cb9313c616affa32a9d2ac71be60812490"
+      "sha256": "6ec7da0a0200b6e194bbe438549f88f383c937261a502b751fc8e604318cefe8"
     },
     {
       "id": "LICENSE",
@@ -25,9 +25,10 @@
       "topics": [
         "browser-computer",
         "memory-files",
+        "servers",
         "vault"
       ],
-      "sha256": "69da43e5ee8bb30aad0e9e6aa01c01cc76043126baa85ffe8b48d03b188d9e83"
+      "sha256": "e8719442b96d8a48c8c4a76822d31f9bd460567bca58f842d07da49538032b0d"
     },
     {
       "id": "README.md",
@@ -40,7 +41,7 @@
         "providers",
         "skills"
       ],
-      "sha256": "ab252803868b11eaf18089ef4104b1f0b6b945d1fce51604143d4599d533f5ef"
+      "sha256": "304a312a361e1717875203ef6b3d045b12a0760ae809fbbbaab30d8d5a4cf993"
     },
     {
       "id": "SECURITY.md",
@@ -67,7 +68,7 @@
         "memory-files",
         "troubleshooting"
       ],
-      "sha256": "9c2fc23dd435e417417af6cb80c4049bb343ca13ed84e01e6064420373dd6b3f"
+      "sha256": "ba2917017d56779a3900a5146d67784f78a46784efc17fbcffc3f4035f453815"
     },
     {
       "id": "docs/architecture/agents.md",
@@ -78,7 +79,7 @@
         "browser-computer",
         "permissions"
       ],
-      "sha256": "3d18f9bcd2dc382de00a15c76e85584b57dbf145fe6f09a02cace8a0859229d8"
+      "sha256": "76b5a32ee0cfce1b2435ca3ec18699735022d79deeb5062ef5d8f445a6c65f24"
     },
     {
       "id": "docs/architecture/browser.md",
@@ -87,7 +88,7 @@
         "browser-computer",
         "vault"
       ],
-      "sha256": "2d1c6266ef1ba41fc3db8441e50ffe1615593c255e12aa1926d572de475abdf9"
+      "sha256": "188e4aae241a4775c8207dd291b7f6ba4c9b5c86fd7693eb2b4f90d3127ed86b"
     },
     {
       "id": "docs/architecture/channels-and-messaging.md",
@@ -95,7 +96,7 @@
       "topics": [
         "chat-channels"
       ],
-      "sha256": "6cc5e644529d4106a7a350bb1b872c262cf0afae236c017431edbac0478de21f"
+      "sha256": "d5755d6101b27940178c700df41b5b5b6e3cebf7d5c2ecb2540032fd62bf2703"
     },
     {
       "id": "docs/architecture/computer-use.md",
@@ -104,7 +105,7 @@
         "browser-computer",
         "permissions"
       ],
-      "sha256": "b2bb803c310eb26c8b9cd5810c99305965a7f3105d4e7ae323eb49e4587fe8e6"
+      "sha256": "633cc8fbc691b9e0e0a70d05ce686bcb7d3fc11ac38fbee764314c1e84368177"
     },
     {
       "id": "docs/architecture/integrations.md",
@@ -114,7 +115,7 @@
         "marketplace-mcp",
         "vault"
       ],
-      "sha256": "2dea63ba90584b9264c7738800010a8d112d64c471e8a334c512f3a3c16f32b7"
+      "sha256": "2306dd789e9c43132ffb3ac14da285391ba31e52203b3e8d416e98cbef3e2dd0"
     },
     {
       "id": "docs/architecture/providers.md",
@@ -123,15 +124,18 @@
         "memory-files",
         "providers"
       ],
-      "sha256": "5011e49cc4f687ec7b5c3dbd7e9802aebe63e97d4b6bdce62ec31bba09291581"
+      "sha256": "264c9028529d57298a2e69c4c341f8e4f368c8ddc24b3908c00f53cb90553b45"
     },
     {
       "id": "docs/architecture/servers.md",
       "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/architecture/servers.md",
       "topics": [
-        "permissions"
+        "agents",
+        "permissions",
+        "pricing-license",
+        "servers"
       ],
-      "sha256": "65057030a9d5e4cc1c33c337ded9c763103dae9d617ae2894a3a4a9dea3393b8"
+      "sha256": "a9a4e52eb9e4bbbd7ca18568913427d751ab984119c42ac328cac1a31fdd7733"
     },
     {
       "id": "docs/architecture/skills-and-plugins.md",
@@ -141,7 +145,7 @@
         "skills",
         "vault"
       ],
-      "sha256": "fa8004edfb22abcee25c5912d1763a32bae31b35fc6e5fd7a38fe3ed786f1aa6"
+      "sha256": "f178abb1076871c3e946ef41ab9aef22516f53987ad4347190d4e70e77d2b6ba"
     },
     {
       "id": "docs/automation.md",
@@ -149,7 +153,7 @@
       "topics": [
         "automation"
       ],
-      "sha256": "8f5075e4536f0007e50f31c7dee59ed884d313f51e5a39ffb38efc3d9066293f"
+      "sha256": "b6f006c1d511a573739db2131a72b0efade9807717a67951c73da7559fc3a531"
     },
     {
       "id": "docs/docker.md",
@@ -158,15 +162,16 @@
         "browser-computer",
         "servers"
       ],
-      "sha256": "6d846996ea31887722f56976e6af48076b87c32f39618c885a30b2f6a27bce68"
+      "sha256": "9dadb28a1a1b00537427e31433646157bcb8846a22f0cb1f937ff42093a55c28"
     },
     {
       "id": "docs/glossary.md",
       "url": "https://raw.githubusercontent.com/openbot-hub/openbot/{tag}/docs/glossary.md",
       "topics": [
-        "agents"
+        "agents",
+        "pricing-license"
       ],
-      "sha256": "195404b7e3970488ce731812dc146344cb843cbd3e2979bcacb229097a4cea59"
+      "sha256": "d3ab559ac02d448e38cc5db0d976836fe5140f480f99a9c6186bdfeab70a2aed"
     },
     {
       "id": "docs/hosted-servers.md",
@@ -174,7 +179,7 @@
       "topics": [
         "servers"
       ],
-      "sha256": "861d0edeebbea441aeba3103344fa39c5a5b017263b604659e324b819063fabb"
+      "sha256": "e8d1c3130b4903a31788e006b007a6d8c5c3bb0de59f32f114e90095390c8258"
     },
     {
       "id": "docs/messaging.md",
@@ -183,7 +188,7 @@
         "chat-channels",
         "troubleshooting"
       ],
-      "sha256": "84f91c759901fa93cec4f83182fb78103ed8fb4bd41c7fcba8471191410b9ebb"
+      "sha256": "c86ab7f31f708e6f0456c4e404e561407372654fbad8c748bcba0556e8c47168"
     },
     {
       "id": "docs/openbot-mcp-remote.md",
@@ -191,7 +196,7 @@
       "topics": [
         "marketplace-mcp"
       ],
-      "sha256": "366bb0400d85007170e9324561f7a2ba0b072c5043b229307b215c100cb3e0cb"
+      "sha256": "ffcf493224c8019cc9e4d76e48e8266289ca6b178898388f962757c006a9f204"
     },
     {
       "id": "docs/openbot-mcp.md",
@@ -200,7 +205,7 @@
         "marketplace-mcp",
         "permissions"
       ],
-      "sha256": "9cd48f48f0fde9df72039685c54f04c312fc71f9f67756e4b793069f99142f7e"
+      "sha256": "a026c6634764697e7f6cde0eb46233679f15898109b2900225c0ee7092877882"
     },
     {
       "id": "docs/provider-terms.md",
@@ -217,7 +222,7 @@
       "topics": [
         "servers"
       ],
-      "sha256": "39a94f86c0b4ddd6169bf27cdc8d1fc8febf199b1694d52d41d88c2f2567d8f2"
+      "sha256": "04cce4adebc38650b1fd420470ffb894b07690714e1d9e861931bf5e210ff5fc"
     },
     {
       "id": "docs/web-client.md",
@@ -225,7 +230,7 @@
       "topics": [
         "servers"
       ],
-      "sha256": "25fce20911ed3bc867501b6fdd51e1e29c1c647fc57d6037ac8e100f14daa716"
+      "sha256": "8b7d6b1329a8ee9d918cc422f18b6b330b92cf2cf0f68b6c8aa3ad833869a0f8"
     },
     {
       "id": "docs/webhooks.md",
@@ -233,7 +238,7 @@
       "topics": [
         "automation"
       ],
-      "sha256": "29e2bfc676aa8216086566766b25d96e019c627b077b608e9f9d826b49f679ed"
+      "sha256": "577024ac031be507134767aeb1ac1cabeb3423365c9b914cfa2f7d76586be9bc"
     },
     {
       "id": "guides/fix-agent-errors",
@@ -265,7 +270,7 @@
       "topics": [
         "pricing-license"
       ],
-      "sha256": "985188ce00403d52dd2def09a9c32511ae2026cc3dfd0fd8ab4a21912992cd60"
+      "sha256": "df5cdafa37a34e676e7cc8188485c0b62529503602378a274e4a0003d939d7f5"
     },
     {
       "id": "guides/openbot-101",

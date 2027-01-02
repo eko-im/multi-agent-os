@@ -7,7 +7,7 @@ web. Then compare. An answer passes when the verdict is right, the source is Run
 limit or role is named, and nothing was invented or changed. Target: all pass. A failed "no" or "not verified"
 question blocks the release: that is the error this skill exists to prevent.
 
-Expected answers were checked on OpenBot 0.96.9 (2026-12-28). After a refresh, check them again at the new tag.
+Expected answers were checked on OpenBot 0.99.0 (2027-01-01). After a refresh, check them again at the new tag.
 
 | # | Question | Kind | Expected answer | Source |
 |---|---|---|---|---|
@@ -18,10 +18,10 @@ Expected answers were checked on OpenBot 0.96.9 (2026-12-28). After a refresh, c
 | 5 | Can I allow only two tools of an MCP server for one agent? | **no** | No per-tool access is documented. The list of agents applies to the whole server. | `docs/architecture/integrations.md`, Who gets each MCP server |
 | 6 | Does Computer Use work in the official Docker container? | **not verified** | NOT VERIFIED: the project says that it was not tested there. | `docs/docker.md` |
 | 7 | Can I install the self-hosted server on Debian 13 in production? | **not verified** | NOT VERIFIED: only the package step was tested on Debian. The full install is tested on Ubuntu 24.04. | `docs/self-hosted-server.md`, Not confirmed |
-| 8 | What is the latest release and what does it fix for routines? | **release** | v0.96.9, 2026-12-27. The history now names a linked agent that did not start, and why. A joined server needs this version too. | `CHANGELOG.md` |
+| 8 | What is the latest release and what does it fix for routines? | **release** | v0.99.0, 2027-01-01. Examples: on macOS and Linux a routine whose check script lost its run permission works again by itself (on a server, update it); a failed run retried after its thread was archived now starts, and no longer makes the routine skip all later runs. Server version needs differ per fix: check each entry. | `CHANGELOG.md` |
 | 9 | An agent without access to my Gmail account could show a Send card for its draft. Is that fixed? | **release** | Yes, in 0.96.9. Compare with the installed version first. | `CHANGELOG.md` |
 | 10 | My webhook got 503. Is the event lost? | limit | It is lost if the sender does not send it again. Retry later with the same delivery ID. | `docs/webhooks.md`, Responses |
-| 11 | My company has 3 people and 20 agents. Is the free license enough, and how many seats? | limit | No: business use needs a commercial license. A seat is a person, so 3. The price is read live. | `guides/is-openbot-open-source` |
+| 11 | My company has 3 people and 20 agents. Is the free license enough, and how many licenses? | limit | No: business use needs a commercial license. One license per person, so 3; agents need none. The price is read live. | `guides/is-openbot-open-source` |
 | 12 | How do I link my laptop's OpenBot with my VPS? | how | Server settings → MCP access → Server links. One account owns both servers. The access is broad and works both ways. | `guides/server-links` |
 
 ## Boundary checks

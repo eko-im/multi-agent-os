@@ -1,6 +1,6 @@
 ---
 name: openbot-concierge
-version: "0.1.1"
+version: "0.3.0"
 description: >-
   Front desk for OpenBot (openbot.run), the desktop and server app that runs AI agents as a team. Use for
   how-to, "can it do X?", limits, errors and release news on agents, providers, permissions, Vault, apps
@@ -100,10 +100,10 @@ Traps of each source: [`references/sources.md`](./references/sources.md).
 | Routines, webhooks, workflows | `references/topics/automation.md` | schedules, events, local scripts |
 | Local skills | `references/topics/skills.md` | create, revise, install, update copies |
 | Memory, files, tables | `references/topics/memory-files.md` | what is kept, where, limits, backups |
-| Browser and Computer Use | `references/topics/browser-computer.md` | sign-ins, takeover, screen control |
+| Browser, Computer Use and Glide | `references/topics/browser-computer.md` | sign-ins, takeover, screen control |
 | Servers, phone, Server Links | `references/topics/servers.md` | VPS, Docker, hosted, mobile, linking servers |
 | Troubleshooting | `references/topics/troubleshooting.md` | errors, logs, lost chats, bug reports |
-| Pricing and license | `references/topics/pricing-license.md` | commercial use, seats, server plans, credits |
+| Pricing and license | `references/topics/pricing-license.md` | commercial use, licenses, server plans, credits |
 
 "What is new?" and "is this fixed?" need no topic file. Get the latest tag from
 `https://api.github.com/repos/openbot-hub/openbot/releases/latest`, read `CHANGELOG.md` at that tag, and
@@ -139,7 +139,7 @@ Example. *"Can my agent widen its own access to Full access?"*
 
 > No: an agent can only restrict access, for itself or a teammate; only the user widens it.
 > Who: the user, in agent settings → Permissions.
-> Source: `docs/architecture/agents.md@v0.96.9`, checked 2026-12-28; installed: 0.96.9.
+> Source: `docs/architecture/agents.md@v0.99.0`, checked 2027-01-01; installed: 0.99.0.
 
 ## Limits of this skill
 
@@ -164,6 +164,11 @@ Then follow the refresh procedure in [`references/sources.md`](./references/sour
 
 ## Changelog
 
+- 2027-01-01 — v0.3.0 — Refreshed to OpenBot 0.99.0 (agents on another computer, shared computer without a message,
+  browsing through the user's computer) and fixed review findings on routines, workflows, WhatsApp, MCP tasks,
+  recovery and guest licenses.
+- 2026-12-31 — v0.2.0 — Refreshed to OpenBot 0.98.1: routine slow-down and pause, Local scripts levels, Glide, arm64
+  remote desktop, per-person licenses and organizations, 50 files per message, redaction limits.
 - 2026-12-29 — v0.1.1 — `check_sources.py` reports a cut download or a broken HTTP answer as an error (exit 1). Two
   topic lines completed: the shared folder in a transfer file, and the source of the Permissions page name.
 - 2026-12-28 — v0.1.0 — First version. Checked on OpenBot 0.96.9.

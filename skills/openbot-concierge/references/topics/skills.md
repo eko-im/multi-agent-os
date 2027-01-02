@@ -1,6 +1,6 @@
 # Topic: local skills
 
-> Facts checked on **0.96.9** (2026-12-28). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
+> Facts checked on **0.99.0** (2027-01-01). `docs/…`, `README.md`, `PRIVACY.md` and `SECURITY.md` are files of `openbot-hub/openbot` at the installed tag; `guides/…` is `https://openbot.run/guides/….md`. Confirm before you answer.
 
 **Look first:** `openbot.list_local_skills`, `openbot.read_local_skill`; the built-in `openbot-skill-creator` skill has the current format and size limits.
 **Docs:** `README.md` (Local skills), `docs/architecture/skills-and-plugins.md`, `guides/openbot-marketplace`.
@@ -9,7 +9,8 @@
 - `create_skill` saves a workspace folder with a `SKILL.md` in a library that all agents of the computer share, and installs it for the agent that made it (`README.md`).
 - `revise_skill` needs the version that was read. It updates the copy of the agent that revises, when that agent has the skill, **not** the copies of other agents. Those use the Update chip or `install_local_skill` with an exact revision (`README.md`).
 - Earlier revisions are kept (`README.md`).
-- Registration does not run scripts.
+- Registration does not run scripts (`README.md`).
+- To use a skill in a message: `$`, or "Use a skill" in the + menu; on a computer, `@` plus part of its name also lists up to 3 (`CHANGELOG.md`, 0.98.0; `docs/architecture/skills-and-plugins.md`).
 - A local skill is not on the Marketplace. Publishing is a separate submission.
 
 ## Traps

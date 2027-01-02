@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — `openbot-concierge` `0.3.0`: facts refreshed to OpenBot 0.99.0
+
+- Topic notes and acceptance questions re-checked against the official sources at `v0.99.0`, from 0.96.9:
+  routine slow-down and pause, Local scripts levels, Glide, per-person licenses and organizations, 50 files
+  per message, password redaction limits, agents on another computer (experimental), VPS install over SSH.
+- Source-to-topic mappings completed in `state.json`, so a later refresh does not miss topics.
+
 ## [1.27.0] - 2026-12-31
 
 ### Fixed — `owner-style-drafter`: a repair of `contacts.yaml` cannot lose a contact
