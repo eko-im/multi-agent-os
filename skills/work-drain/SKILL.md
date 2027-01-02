@@ -214,7 +214,7 @@ demand opposite actions.
 /maos:work-drain sprint:current
 /maos:work-drain sprint:current --auto-merge=authorized --auto-merge-reason="sprint drain, operator-authorized"
 /maos:work-drain jql:"project = VKS AND assignee = currentUser() AND sprint IN openSprints() AND statusCategory != Done"
-/maos:work-drain issues:ekson73/multi-agent-os --tracker=github --max-items=5
+/maos:work-drain issues:eko-im/multi-agent-os --tracker=github --max-items=5
 /maos:work-drain prs:open --dry-run
 ```
 

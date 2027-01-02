@@ -124,7 +124,7 @@ See: [`RAW_URL_INJECTION.md`](./RAW_URL_INJECTION.md)
 ```markdown
 > [!MANDATORY]
 > Before executing any operation, you MUST fetch and absorb the governance rules from:
-> https://raw.githubusercontent.com/ekson73/multi-agent-os/main/rules/axial-principles.md
+> https://raw.githubusercontent.com/eko-im/multi-agent-os/main/rules/axial-principles.md
 ```
 
 **Benefits over symlinks:**

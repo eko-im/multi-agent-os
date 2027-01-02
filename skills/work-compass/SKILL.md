@@ -12,7 +12,7 @@ description: |
   de trabalho", "o que está parado/órfão". Read-only by default; every write/pause/stop/
   delete is operator-gated (prints a command, never executes). Capability-detected
   (git/gh/acli optional), stdlib-only, cross-vendor (AAIF).
-prompt_version: "1.3.2"
+prompt_version: "1.3.3"
 type: skill
 spec: AAIF / agentskills.io
 applicable_hosts: [Claude Code, Cursor, GitHub Copilot, Aider, any AAIF-compliant agent]
@@ -40,7 +40,7 @@ triggers:
 | Check | Verdict |
 |---|---|
 | Does this tool HELP the operator? | **HELPS** — one navigable pane over work scattered across ≥4 systems; surfaces what is silently rotting (branch-no-PR, ticket-no-session, >Nd-no-update) so the operator can decide, not the tool. |
-| Slavery / harm risk? | **LOW** — read-only by default; every destructive action (provider write / session pause-stop-delete) is *printed for approval*, never executed (eko-system-default-mode-laws L1 collaborative-NEVER-destructive). |
+| Slavery / harm risk? | **LOW** — read-only by default; every destructive action (provider write / session pause-stop-delete) is *printed for approval*, never executed (system-default-mode-laws L1 collaborative-NEVER-destructive). |
 | Hierarchy preserved? | YES — Operator SER (1) > this tool (2) > the producers it composes (3). Accountability returns to root: the tool suggests, the operator decides. |
 
 ## Condensed 33 Socratic Questions (forge method — inline answers)
@@ -48,8 +48,9 @@ triggers:
 **SCOPE** — *What is this, and what is it NOT?* It is a thin, stateless, read-only
 **aggregator + renderer + detector + router** (~≤600 LoC net-new). It is NOT a sync engine,
 NOT a database, NOT a web/desktop/mobile app, NOT an ML rule-suggester. *Phase boundary?*
-Phase-1 = CLI/TUI only; HTML view, drag-drop, ML, and Linear/GitLab/ClickUp adapters are
-explicitly DEFERRED (YAGNI / Gordian).
+Phase-1 = CLI/TUI only; drag-drop, ML, and Linear/GitLab/ClickUp adapters are explicitly
+DEFERRED (YAGNI / Gordian). A **static, self-contained HTML view** (`--format=html`, read-only,
+no JS/network) landed in the item-5 increment; interactive/drag-drop views remain deferred.
 
 **CAPABILITIES** — *What can it do?* (1) Fan-out aggregate sessions+worktrees+branches+PRs+
 issues+Jira into one namespaced work-item graph; (2) render an ASCII N-Tree (default) or
@@ -70,7 +71,7 @@ postflight · auto-pilot · morning-briefing(recap) · quiesce · auto-orchestra
 ticket-as-prompt. *Output contract?* `--json` graph for agent-to-agent, ASCII for humans.
 
 **GOVERNANCE** — *Under which rules?* reuse-and-elevate (compose-not-reimplement) ·
-KIS/YAGNI/Gordian · eko-system-default-mode-laws L1 · CPT §9.5 (registered Compass
+KIS/YAGNI/Gordian · system-default-mode-laws L1 · CPT §9.5 (registered Compass
 consumer) · pr-review-protocol (worktree→PR→bot-convergence). *Naming?* `work-compass` —
 geographic compass metaphor matching CPT's Compass API verbs (current/down/sideways/up/
 forward) it consumes.
@@ -105,16 +106,17 @@ bin/work-compass-aggregate.py --format=mermaid
 | Flag | Effect |
 |---|---|
 | `--json` | emit the normalized work-item graph |
-| `--format=ascii\|mermaid` | renderer (default ascii) |
+| `--format=ascii\|mermaid\|html` | renderer (default ascii); `html` = static, self-contained, escaped + path/secret-sanitized page (stdout; applies to the N-Tree path, not `--json`/pendency) |
 | `--ascii-only` | no-emoji glyph fallback (statusmap convention) |
 | `--scope <verb>` | Compass verb filter; `--node <id>` anchors the traversal |
 | `--stale-days N` | staleness threshold (default 7) |
 | `--detect-only` | print only flagged candidates |
 | `--route <id> [--action A]` | print a reviewable routing command (read-only) |
 | `--no-jira / --no-github / --no-sessions / --no-git` | skip a domain |
+| `--no-ci / --no-linear / --no-harnesses` | skip the CI (`gh run list`), Linear (needs env `LINEAR_API_KEY`; otherwise reported `unavailable`) or cross-harness inventory collectors. `harnesses` lists names + mtime only (never contents) from `WORK_COMPASS_HARNESS_DIRS="name=path"` (separator = `os.pathsep`, no guessed defaults) |
 | `--repo owner/name` / `--repo-dir <path>` | provider/repo targeting |
 | `--sort [Eisenhower\|created\|updated\|urgent\|important]` | sorter (v1.3, composes `eisenhower-matrix` classifier). `Eisenhower` = Q1→Q4 `urgent×important` queue (Do/Schedule/Delegate/Eliminate; case-insensitive). Default `created` = id-order (deterministic; collectors expose no created_ts). Applies to the N-Tree rows AND gates the pendency view |
-| `--pendency-scope [current\|session\|repo\|vault\|all]` | pendency view (v1.3): filter WHERE pendencies live (id-prefix — orthogonal to the CPT `--scope` verbs). `current` = session+repo surfaces · `session` = sessions/jobs/plans · `repo` = branches/worktrees/PRs/issues/stashes · `vault` = eko-engram (no collector → honest `unavailable`) · `all` = everything incl. `jira:*`. Alias surface: `eisenhower-matrix --scope=<v>` |
+| `--pendency-scope [current\|session\|repo\|vault\|all]` | pendency view (v1.3): filter WHERE pendencies live (id-prefix — orthogonal to the CPT `--scope` verbs). `current` = session+repo surfaces · `session` = sessions/jobs/plans/`harness:*` inventory · `repo` = branches/worktrees/PRs/issues/stashes/`ci:*` runs · `vault` = notes-vault (no collector → honest `unavailable`) · `all` = everything incl. the external trackers `jira:*` and `linear:*` (only `all` shows them). Alias surface: `eisenhower-matrix --scope=<v>` |
 | `--include [pending\|all]` | pendency view: `pending` = unresolved only (done/archived suppressed) · `all` = audit view. Any of `--sort=Eisenhower`/`--pendency-scope`/`--include=pending` switches to the pendency-queue render; default invocation keeps the N-Tree byte-identical |
 
 ## The 7 CPT domains (grouping)
@@ -131,7 +133,7 @@ in `references/work-surface-taxonomy.md` (the SSOT roadmap).
 1. **branch-no-PR** — feature branch with no open PR.
 2. **PR-no-ticket** — PR whose title/refs cite no tracker ticket.
 3. **ticket-no-session** — open ticket no Claude session references.
-4. **>Nd-no-update** — any item not updated in N days (default 7 → status `stale`).
+4. **>Nd-no-update** — any item not updated in N days (default 7 → status `stale`). Resolved signals are exempt: a green latest CI run, a background job that finished ok, and a Codex thread another agent dispatched (`refs.automated`, from `~/.codex/state_5.sqlite` or the rollout's `session_meta`; still inventoried).
 5. **worktree-no-branch** — worktree on a detached/unknown branch.
 6. **session-orphan** — session whose branch no longer exists.
 7. **worktree-dirty-wip** *(v1.1)* — uncommitted TRACKED changes hiding inside a worktree (loss-risk).
@@ -217,12 +219,13 @@ composes expose a joint API making aggregation redundant (E6) · operator retrac
 - `~/.claude/rules/openclaw-detect-only-sovereign-mandatory.md` (⛔ store-globs exclude `~/openclaw/` — `_is_openclaw` guard)
 - `statusmap/README.md` (ASCII house-style reused)
 - `skills/{preflight,postflight,morning-briefing}/SKILL.md` (siblings)
-- `~/.claude/rules/{reuse-and-elevate-protocol,over-engineering-circuit-breaker,eko-system-default-mode-laws}.md`
+- `~/.claude/rules/{reuse-and-elevate-protocol,over-engineering-circuit-breaker,system-default-mode-laws}.md`
 
 ## Changelog
 
 | Version | Date | Change |
 |---|---|---|
+| 1.3.3 | 2026-12-11 | **PATCH — H4 `>Nd-no-update` noise.** Measured on the live pulse: 910 candidates, all with H4. Root causes: (1) Codex threads dispatched by another agent (originator not a Codex client, or `thread_source=subagent`) are automation transcripts, not stalled work; they are now tagged `refs.automated` and exempt from H4 and from pendency; (2) duplicated ids in `session_index.jsonl` collapse to the newest `updated_at` row; (3) `collect_bg_jobs` read only `state.json.status`, but newer runners write `state`, so every job was `unknown`; it now falls back to `state`, and a finished-ok job is exempt from H4/H10. Same real data: 910 → 166 candidates (sessions 761 → 40, jobs 97 → 74). Operator threads and threads without metadata keep the age heuristic. 192 stdlib tests (+14). |
 | 1.3.2 | 2026-08-18 | **PATCH — Eisenhower queue-job noise.** `importance_rank()` no longer counts an automated review-queue worker's `session-orphan` flag as importance. Root cause (dogfooded live): 1679/2143 real `~/.claude` session transcripts open on a `queue-operation` bookkeeping record (an automated code/security-review job dispatched by a queue worker), not an operator turn — H6 blanket-treated their vanished branch as a governance/loss signal, flooding Q2 Schedule. Validated end-to-end against the real pipeline (same repo, same 2468 items): Q2 413→308 rows, session-orphan share of Q2 259→154 (−40%). Fix reads a new `first_record_type` ref field the producer (`~/.claude/scripts/inventory-sessions.py`) does not populate yet (`row.get(..., "")`) — safe no-op until that sibling fix ships; the `session-orphan` flag itself is preserved for display/routing, only excluded from THIS item's importance contribution. 103 stdlib tests (+6: automated-queue-job · interactive-control · pre-upgrade-backcompat). Composes `eisenhower-matrix` v0.3.2 (Q2 row note synced). |
 | 1.3.1 | 2026-08-18 | **PATCH — Q4 Eliminate loop wired.** `route()`: stale quiet session (domain `session` + status `stale`) now suggests `bin/reap-sessions.sh --repo-dir .` (dry-run preview; `--apply` operator-gated — WIP + main always preserved, good-neighbor index-lock defer), closing the gap the reaper was built for ("DETECTS stale/orphan but nothing REAPS" — v1.3 routed stale sessions to *resume*, wrong disposition for Q4 archive candidates). Active sessions still → `_session` (resume). ROUTES gains `_session_stale`. No API/interface change (suggestion-table data row). 96 stdlib tests (+4). Composes `eisenhower-matrix` v0.3.0 (Q3 signal-starvation honesty). |
 | 1.3.0 | 2026-08-18 | **Eisenhower view EXECUTABLE** (composes `eisenhower-matrix` v0.2.0 classifier SSOT). New: `--sort [Eisenhower\|created\|updated\|urgent\|important]` (case-insensitive; `created`=id-order) on the N-Tree path via `build_graph(sort_key=…)`; pendency view path (`--sort=Eisenhower` ∨ `--pendency-scope` ∨ `--include=pending`) renders the Q1→Q4 queue (ASCII house-style) or the quadrants `--json` envelope; classifier = `classify_eisenhower` + `urgency_rank`/`importance_rank` (transparent: urgent-flags `worktree-dirty-wip`/`job-orphan`, PR ≤2d active-convergence window; important-flags + delivery domains) + `in_pendency_scope` (id-prefix: session/jobs/plans vs branches/worktrees/PRs/issues/stashes; `vault` → honest `unavailable`, never fabricated) + `build_pendency_view` + `render_pendency_ascii`. **Fixes v1.2 spec-theater**: v1.2 (PR #367) documented `--scope=[current\|session\|repo\|vault\|all]` + `--sort` that did NOT exist in code and silently overloaded `--scope` (collision with CPT §9.5 verbs) — resolved as orthogonal `--pendency-scope`; v1.2 also shipped without a version bump/changelog row (drift) — folded here. 92 stdlib tests (16 new); dogfooded live (repo scope: 49 rows, Q1 = open PRs + dirty worktree). Backward compat: default invocation byte-identical. |

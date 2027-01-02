@@ -131,7 +131,7 @@ a hora local só aparece no parêntese do cabeçalho. Testes: [`tests/test_hitl_
 (`python3 -m unittest test_hitl_scorecard`, a partir de `tests/`).
 
 **Ativação depois do merge.** OMP e Claude Code rodam o plugin `maos@vek-claude-plugins`
-(marketplace `vek-im/vek-claude-plugins` → `ekson73/multi-agent-os` ref `main`). O cache é
+(marketplace `vek-im/vek-claude-plugins` → `eko-im/multi-agent-os` ref `main`). O cache é
 indexado pela `version` de `.claude-plugin/plugin.json` (hoje 1.22.1): sem bump, o merge
 não chega ao live. Passos: (1) PR separado `chore(release): maos 1.23.0` que muda só a
 `version` do `plugin.json` e acrescenta `## [1.23.0]` ao `CHANGELOG.md`
@@ -161,7 +161,7 @@ bin/synopsis-fuse.py --scope all --include pending --format tree
 
 # caminho barato: passe payloads já capturados (sem re-rodar coletores)
 work-compass-aggregate.py --json --sort eisenhower --pendency-scope repo --include pending > /tmp/wc.json
-bin/synopsis-fuse.py --compass-json /tmp/wc.json --hitl-md ~/Projects/eko-engram/hitl/punch-list.md --format html > painel.html
+bin/synopsis-fuse.py --compass-json /tmp/wc.json --hitl-md ~/Projects/notes-vault/hitl/punch-list.md --format html > painel.html
 
 # só o painel HITL (os gates humanos), em árvore.
 # O `--compass-json -` com `{}` no stdin NÃO é opcional aqui: sem ele o script invoca o
@@ -309,7 +309,7 @@ fusões falso-positivas (E5). Dormente-por-design caso contrário.
 
 ## §Refs
 - Motores SSOT (compostos, não reimplementados): `../../bin/work-compass-aggregate.py`
-  (`[[work-compass]]`) · `hitl-punch-list.py` + `hitl/punch-list.md` (eko-engram SSOT) ·
+  (`[[work-compass]]`) · `hitl-punch-list.py` + `hitl/punch-list.md` (notes-vault SSOT) ·
   `eisenhower` (via work-compass `--sort eisenhower`).
 - House-style: `hitl-digest` spec (painel 52-col, severidade, ⏫/👤).
 - Naming: `[[anima]]` (nomeou esta skill; soul↔body com `agentic-tool-forge`).
