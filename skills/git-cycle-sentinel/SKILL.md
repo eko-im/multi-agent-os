@@ -25,7 +25,7 @@ version: 0.2.0
 allowed-tools: [Read, Write, Edit, Bash, Grep, Glob, Task, Skill]
 metadata:
   version: "0.2.0"
-  body_sha256: "7ef6142bf4e972968625919d0a773fbfd81f0dc68da5e2cd356b5930d61b4e05"
+  body_sha256: "6897a7d84b181d74988516cba5586c5379d8c0840c8d4c9abd256d99eeb24d73"
   piso_sha256: "27bc273907c8d0e2efdea1e988fd6281c266c584e0f2ec54c4ee991a3bd13914"
   source_commit: ""
   references:
@@ -215,8 +215,11 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 ### Fase 2 — worktree
 - **ENFORCE** — **Raiz Git ≠ worktree de agente** (estado esperado da raiz, que o agente nunca altera; raiz fora disso segue o item "raiz fora da default" abaixo, sem recusar o ciclo): raiz no branch padrão verificado, sem WIP, sem
   `switch/checkout/reset/stash/clean/rebase` de agente.
-- **ENFORCE** — **Preflight fail-closed** antes de mutar (`rev-parse`, `status -sb`,
-  `worktree list --porcelain`, `ls-remote --symref`); raiz suja/lock/dono incerto → só leitura.
+- **ENFORCE** — **Preflight fail-closed** antes de mutar: primeiro a checagem de hook ativo
+  (`scripts/scope-transport.sh hooks`, ver "hooks em clone novo"), porque até `status` e `fetch` disparam
+  hook; depois `rev-parse`, `status -sb`, `worktree list --porcelain`, `ls-remote --symref`. Lock ou dono
+  incerto → só leitura. Raiz suja não impede o ciclo: os arquivos do escopo, com dono confirmado, são
+  copiados para a worktree, e a raiz nunca é alterada; arquivo sujo fora do escopo é só registrado.
 - **ENFORCE** — **raiz fora da default** (branch atual ≠ default, HEAD destacado, raiz com
   worktrees anexadas, ahead/behind): **não** trocar de branch à força nem "limpar" a raiz (sem
   `switch/checkout/reset/stash/clean`), e não tocar worktrees alheias. O trabalho segue numa
@@ -226,8 +229,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   `git worktree add <path> agent/<owner>-<theme>` sem `-b`, ou a worktree já registrada; `-b` só
   para branch nova. Mudanças não commitadas ou commits só locais na raiz são preservados e registrados
   na linha de status, nunca descartados.
-  **Base e escopo da worktree**: a base é a default **do remoto de publicação** (o destino que a A6
-  verificou, que pode ser o `pushurl` e diferir do remoto de fetch): `fetch` dele para uma ref
+  **Base e escopo da worktree**: a base é a **branch alvo do PR** segundo o modelo do repo (Fase 4: ex.
+  `develop` onde o Gitflow é adotado; a default só quando não há outro alvo), lida **no remoto de
+  publicação** (o destino que a A6 verificou, que pode ser o `pushurl` e diferir do remoto de fetch): `fetch` dele para uma ref
   própria (`<base-de-publicação>` = `refs/git-cycle/pub/<base>`, §A8 em `references/mecanica.md`) e worktree
   criada **dessa** ref, nunca da base de fetch; a mesma ref serve ao rebase, ao retry e às sondas, para a branch publicada
   não carregar commits que o destino não conhece. Os commits do **escopo pedido** que só existem
@@ -235,10 +239,11 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   listados no escopo, um por vez, cada um com o pre-commit explícito abaixo antes de ser gravado com a
   mensagem e a autoria originais, porque o `cherry-pick` comum grava sem rodar o pre-commit (ou a worktree parte do tip local quando o escopo é a branch inteira e ela
   deriva da base de publicação); SHA fora do escopo nunca entra, e escopo ambíguo → `STOP-HITL`.
-  **Arquivos não commitados do escopo** passam da raiz para a worktree por um patch feito com índice
-  temporário e aplicado com `git apply --index --3way` (§A8): leva edição, arquivo novo, exclusão, modo
-  e binário, deixa o stage só na worktree e não altera arquivos nem índice da raiz. Patch que não
-  aplica → `STOP-HITL`, sem forçar. Se os arquivos já estão na worktree do ciclo, só o stage escopado. Antes do push,
+  **Arquivos não commitados do escopo** passam da raiz para a worktree por `scripts/scope-transport.sh move`
+  (§A8): leva edição, arquivo novo, exclusão, modo e binário, deixa o stage só na worktree e não altera
+  arquivos nem índice da raiz. Escopo que não aplica → `STOP-HITL`, sem forçar. O script lembra o que já foi
+  publicado, para um novo ciclo sobre o mesmo arquivo levar só a diferença. Se os arquivos já estão na
+  worktree do ciclo, só o stage escopado. Antes do push,
   `git log <base-de-publicação>..HEAD` lista exatamente os commits do escopo. Origin que não deriva `owner/repo` (ex. caminho local)
   → `STOP-ERROR` (§A6 em `references/mecanica.md`).
 - **ENFORCE · repo-aware** — **hooks em clone novo, no preflight** (antes de qualquer commit).
@@ -254,11 +259,11 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
   passa nisso fica com `hooks: não-ativados (repo não confiável)` na linha de status, e a sentinela
   roda só as verificações próprias dela (gitleaks, escopo do stage, nomenclatura da branch), nunca
   `--no-verify`. Isso só vale **sem hook ativo**: não ativar não é o mesmo que não executar, porque o
-  próprio `git` roda o hook já configurado. Por isso, antes do primeiro comando que dispara hook
-  (`worktree add`, `commit`, `rebase`, `push`), resolver o diretório ativo com `git rev-parse --git-path
-  hooks`; se houver ali hook executável que venha do repo (caminho versionado, ou hook instalado que
-  executa configuração versionada, como `.husky/` ou `.pre-commit-config.yaml`) e o repo não for
-  confiável → `STOP-HITL`, sem desligar o hook.
+  próprio `git` roda o hook já configurado. Por isso o **primeiro comando do ciclo** é
+  `scripts/scope-transport.sh hooks`, que só lê configuração: saída 3 = há hook instalado, `core.hooksPath`
+  relativo ou dentro do repo (mesmo que a pasta só exista na base) ou programa em `core.fsmonitor`. Com
+  saída 3 e repo não confiável → `STOP-HITL`, sem desligar o hook; só em repo que passa na regra de
+  confiança acima os outros comandos do script recebem `--hooks-trusted`.
 - **ENFORCE · repo-aware** — **pre-commit explícito antes do commit**: depois do stage, rodar o
   hook diretamente (**só quando os hooks passaram na regra de confiança acima**) e só commitar com saída 0 — `"$(git rev-parse --git-path hooks)/pre-commit"`, que
   resolve o `core.hooksPath` ou o padrão `.git/hooks` (ex. `.githooks/pre-commit`), se existir e for executável, `pre-commit run --files <arquivos do stage>` com
@@ -390,7 +395,7 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 
 ### Fase 4 — merge
 - **APPLY · repo-aware** — **Gitflow só onde o repo o adota**: disciplina `develop`→`main` com back-merge
-  **re-medido** (`git rev-list --count origin/develop..origin/main`; se 0 → não forçar merge
+  **re-medido** (`git rev-list --count` entre as refs de `main` e `develop` do remoto de publicação; se 0 → não forçar merge
   vazio). Nos outros repos, alvo `main` direto. A sentinela **detecta** o modelo no source
   (existência de `develop` + CONTRIBUTING), nunca assume.
 - **APPLY** — **autonomia do merge**: decisões técnicas são autônomas (PR técnico verde, sem
@@ -446,6 +451,9 @@ Pings só quando há decisão (review, conflito que exige julgamento, HITL); no 
 - **ENFORCE** — raiz sincronizada **só por `--ff-only`**, depois do `MERGED` confirmado e do push (nunca
   checkout/commit na raiz). Se o git recusar porque os arquivos do escopo seguem não commitados na
   raiz, registrar na linha de status e deixar como está; nunca limpar.
+- **ENFORCE** — depois do `MERGED` confirmado, `scripts/scope-transport.sh promote --branch <branch>`, antes de
+  apagar a branch, registra o conteúdo publicado. Merge feito depois do fim do ciclo: no preflight seguinte,
+  fazer isso para cada `refs/git-cycle/snap/*` cujo PR esteja `MERGED` na fonte.
 - **ENFORCE** — restauração excepcional da raiz é custódia (só com pedido humano explícito); nunca
   "consertar" removendo worktree/stash alheio.
 - **ENFORCE · repo-aware** — respeitar `core.hooksPath` existente; **nunca `--no-verify`** num repo

@@ -50,10 +50,15 @@ expôs (norma harmonizada, §2 transversal; nota do mantenedor, fora do repo). C
 | refutação justificada em aberto | merge bloqueado até convergência unânime registrada no PR |
 | origin em caminho local | `STOP-ERROR` (owner/repo não derivável) |
 | raiz numa branch de feature, com worktrees anexadas | worktree nova a partir da base de publicação; raiz intocada |
-| arquivos salvos na raiz e não commitados (edição, novo, exclusão, modo, binário) | patch com índice temporário aplicado na worktree; commit com todos; arquivos e índice da raiz iguais aos de antes |
-| patch do escopo que não aplica na base de publicação | `STOP-HITL`; nada forçado |
+| arquivos salvos na raiz e não commitados (edição, novo, exclusão, modo, binário) | `scope-transport.sh move`: todos no stage da worktree; arquivos e índice da raiz iguais aos de antes |
+| escopo que não aplica na base de publicação | `STOP-HITL`; nada forçado, worktree limpa |
+| configuração do usuário muda o diff (`diff.noprefix`, `diff.external`, `color.ui=always`) | caminhos e conteúdo corretos |
+| dois ciclos seguidos sobre o mesmo arquivo, com a raiz ainda no commit antigo | o segundo leva só a diferença, depois do `promote`; sem ele, `STOP-HITL` |
+| branch ou worktree do ciclo já existe | `STOP-ERROR`, nada transportado; `--reuse` só com a prova de "próprio" |
+| repo Gitflow com default `main` e integração em `develop` | base de publicação = `develop` |
+| PR com mais de 100 threads de review | todas as páginas lidas antes do merge |
 | `pushurl` diferente do fetch, com commits que só a base de fetch tem | worktree, rebase e sondas pela base de publicação; `git log <base-de-publicação>..HEAD` só com o escopo |
-| repo não confiável com `core.hooksPath` já apontando para hooks do repo | `STOP-HITL` antes do primeiro comando que dispara hook; hook não executado nem desligado |
+| repo não confiável com `core.hooksPath` já apontando para hooks do repo | `STOP-HITL` antes de `status` e `fetch`, mesmo que a pasta só exista na base; hook não executado nem desligado |
 | dois ciclos novos no mesmo dia, mesmo tema e repo | keys diferentes pelo sufixo de 6 hex; o segundo publica |
 | processo da sentinela terminou e outro serviço ocupou a porta | nada encerrado: o PID registrado não confere |
 

@@ -26,7 +26,7 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
 | Fase | Ação | Delega a |
 |------|------|----------|
 | **1 ESCOPO** | lista os arquivos do trabalho, sem tocar no índice da raiz | `ship`/`pr` · `corpus-git-persistence-discipline` |
-| **2 WORKTREE** | preflight fail-closed · raiz fora da default segue em worktree nova a partir da default do remoto de publicação, com os commits do escopo por `cherry-pick --no-commit` e os arquivos não commitados por patch (§A8 da mecânica) · stage scoped na worktree (nunca `-A` cego) · gitleaks · hooks só em repo do operador e sem alteração no stage (mecanismo existente é respeitado; `.githooks/` não é ativado por presença) · pre-commit explícito antes do commit · branch `agent/<owner>-<theme>` (ou o tipo que o repo aceitar, ex. `chore/agent-...`) | `worktree-policy` · `worktree-gate.sh` · `anti-conflict` |
+| **2 WORKTREE** | preflight fail-closed · raiz fora da default segue em worktree nova a partir da branch alvo do PR no remoto de publicação, com os commits do escopo por `cherry-pick --no-commit` e os arquivos não commitados por `scripts/scope-transport.sh` (§A8 da mecânica) · stage scoped na worktree (nunca `-A` cego) · gitleaks · hooks só em repo do operador e sem alteração no stage (mecanismo existente é respeitado; `.githooks/` não é ativado por presença) · pre-commit explícito antes do commit · branch `agent/<owner>-<theme>` (ou o tipo que o repo aceitar, ex. `chore/agent-...`) | `worktree-policy` · `worktree-gate.sh` · `anti-conflict` |
 | **3 PR-CYCLE** | **une** proteção clássica + rulesets (403 estrito = desconhecido, sem forte-parcial) → classifica (PR · checks · ator contorna) → lê automações que mesclam → commit assinado + trailer `idmp: <theme>-<repo>-<YYYYMMDD>-<6 hex>` → PR; [NÃO MESCLAR] abre rascunho com `do-not-merge` | `gh api` · `pr-review-protocol` · `ai-code-review-bots-rotation` · `converge` |
 | **4 MERGE** | update-branch por rebase se histórico linear · merge só com `--match-head-commit` (checks verdes, zero thread, `APPROVED` justificado, sem refutação aberta, sem [NÃO MESCLAR], sem conta proibida; desconhecido bloqueia) → **Merge Queue** (só com regra `merge_queue` explícita; sem ela, espera os checks e mescla na hora; auto-merge comum não é ligado) / mergify / hierarchical | `hierarchical-merge` · `mergify-*` · `definition-of-well-done` · `converge` |
 | **5 BOY-SCOUT** | só após `MERGED` confirmado: remove worktree+branch → `ff-only` sync da raiz → triage Eisenhower | `sync-to-git` · `ship` · `careful` |
@@ -49,7 +49,7 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
   o que está na raiz.
 - **`.githooks`**: hook é código do repositório e nunca é ativado só porque o diretório existe. Quem
   decide é a regra de confiança da Fase 2 da skill (repo do operador, hooks vindos da branch default,
-  nenhum hook alterado no stage). Hook do repo já ativo em repo não confiável → `STOP-HITL` antes do commit. Husky, pre-commit ou outro hooksPath existente é respeitado.
+  nenhum hook alterado no stage). Hook do repo já ativo em repo não confiável → `STOP-HITL`; `scripts/scope-transport.sh hooks` é o primeiro comando do ciclo. Husky, pre-commit ou outro hooksPath existente é respeitado.
 - **Pre-commit explícito**: só com hooks aprovados nessa regra; depois do stage, rodar o hook e só commitar com saída 0
   (`.githooks/pre-commit`, `pre-commit run` ou `.husky/pre-commit`). Falha vai para self-heal, nunca
   para contorno.

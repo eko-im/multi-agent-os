@@ -107,26 +107,30 @@ roda **antes** da mutação; sem ela a mutação é
 produz nenhum objeto novo (prova: contagem de PR/commit/comentário idêntica ao 1º run).
 
 ## §A8 — base de publicação e transporte do escopo
-`$url` é o destino de push já verificado pela §A6; `$wt` é a worktree do ciclo; `escopo` é a lista da Fase 1.
+O transporte é feito por `scripts/scope-transport.sh`, com testes em `tests/run-tests.sh`. Ele roda na raiz;
+`$url` é o destino de push já verificado pela §A6 e `$base` é a branch alvo do PR.
 
 ```
-pub=refs/git-cycle/pub/$base            # <base-de-publicação>; nunca origin/<base>
-git fetch -q "$url" "+refs/heads/$base:$pub" || die "base de publicação ilegível"
-git worktree add -b "$branch" "$wt" "$pub"
-
-# na raiz: patch do escopo com índice temporário (arquivos e índice da raiz ficam como estão)
-idx=$(mktemp -u); patch=$(mktemp)
-GIT_INDEX_FILE=$idx git read-tree HEAD &&
-GIT_INDEX_FILE=$idx git add -- "${escopo[@]}" &&
-GIT_INDEX_FILE=$idx git diff --cached --binary HEAD -- "${escopo[@]}" > "$patch" || die "escopo ilegível"
-rm -f "$idx"
-if [ -s "$patch" ]; then
-  git -C "$wt" apply --index --3way "$patch" || stop_hitl "escopo não aplica na base"
-fi
+scope-transport.sh hooks                                   # primeiro comando do ciclo; 3 = hook ativo
+scope-transport.sh move --url "$url" --base "$base" --branch "$branch" --worktree "$wt" -- <escopo>
+scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebase ou retry
+scope-transport.sh promote --branch "$branch"              # só depois do MERGED confirmado
 ```
 
-Patch vazio significa que não há mudança não commitada no escopo. O `fetch` se repete antes de cada rebase
-e retry, e a ref resultante é a usada no `rebase`, em `git log $pub..HEAD` e nas sondas da §A7.
+- **Saídas**: 0 ok · 1 `STOP-ERROR` · 2 `STOP-HITL` (o escopo não aplica) · 3 hook ativo. Com hook ativo, `move`
+  e `fetch` recusam antes de gravar qualquer coisa; `--hooks-trusted` só depois da regra de confiança da Fase 2.
+- **Base de publicação**: `<base-de-publicação>` = `refs/git-cycle/pub/<base>`, nunca `origin/<base>`. É a ref
+  usada na worktree, no `rebase`, em `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
+- **Raiz intocada**: o escopo é lido com um índice temporário; arquivos e índice da raiz não mudam.
+- **Merge por conteúdo**: a passagem é um merge de três vias do próprio git, não um patch em texto. Por isso
+  `diff.noprefix`, `diff.external`, `color.ui` e semelhantes não desviam caminho nem conteúdo.
+- **Mesmo arquivo em ciclos seguidos**: a raiz continua no commit antigo, com o arquivo já publicado ainda não
+  commitado. O `move` grava o que levou em `refs/git-cycle/snap/<branch>`, e o `promote` passa isso para
+  `refs/git-cycle/published`; o ciclo seguinte parte daí e leva só a diferença. Sem o `promote`, o pior caso
+  é parar em `STOP-HITL`. Se o `HEAD` da raiz muda, o registro deixa de valer.
+- **Branch que já existe**: recusada, salvo com `--reuse`, que só se usa com a prova de "próprio" da §A7.
+- **Limite**: hook em caminho absoluto fora do repo é tratado como do operador, mesmo que chame arquivos do
+  repo. As refs `refs/git-cycle/*` são locais e nunca são empurradas.
 
 > **Assinatura opcional (A4, decisão D2 do dono, 2026-11-21, #602)**: commit assinado **não** é
 > obrigatório. A sentinela **tenta** assinar onde `commit.gpgsign=true` (lido **ao vivo**); se o
@@ -140,8 +144,8 @@ linha ainda existe, e o filtro por head passa a mostrar como novos achados que j
 
 - **Fonte primária (GraphQL)**: `reviewThreads` do PR, com `isResolved` e `isOutdated` de cada
   thread; achado aberto = thread com `isResolved=false`. Exemplo:
-  `gh api graphql --hostname "$apihost" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved isOutdated path comments(first:1){nodes{databaseId author{login}}}}}}}}' -F o=<owner> -F r=<repo> -F n=<n>`
-  (paginar com `pageInfo` quando houver mais de 100). **`--hostname "$apihost"` é o host de API que
+  `gh api graphql --paginate --hostname "$apihost" -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path comments(first:1){nodes{databaseId author{login}}}}}}}}' -F o=<owner> -F r=<repo> -F n=<n>`
+  (o `--paginate` percorre todas as páginas; falha em qualquer uma delas → threads **desconhecidas**). **`--hostname "$apihost"` é o host de API que
   a A6 verificou para o destino** (a mesma variável da sonda `gh api --hostname`): sem ele, com
   `--repo` apontando para GitHub Enterprise, a consulta iria ao `github.com` e leria as threads de um
   repo homônimo (ou nenhuma). Host não verificado → threads **desconhecidas**, sem merge autônomo.

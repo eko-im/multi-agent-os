@@ -1,0 +1,31 @@
+name: git-cycle-sentinel tests
+
+on:
+  pull_request:
+    paths:
+      - "skills/git-cycle-sentinel/**"
+      - "tests/lib/fixture-guard.sh"
+      - ".github/workflows/git-cycle-sentinel-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "skills/git-cycle-sentinel/**"
+      - "tests/lib/fixture-guard.sh"
+      - ".github/workflows/git-cycle-sentinel-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  scope-transport:
+    name: Run scope transport scenarios
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Run acceptance scenarios (throwaway repositories, no network)
+        run: bash skills/git-cycle-sentinel/tests/run-tests.sh
