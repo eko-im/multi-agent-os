@@ -1,7 +1,7 @@
 <!-- ═══════════════════════════════════════════════════════════════════════
      CANONICAL SOURCE
      ═══════════════════════════════════════════════════════════════════════
-     Repository: https://github.com/ekson73/multi-agent-os
+     Repository: https://github.com/eko-im/multi-agent-os
      Path: protocols/os3pd-manifesto.md
      Version: v4.13.0
 

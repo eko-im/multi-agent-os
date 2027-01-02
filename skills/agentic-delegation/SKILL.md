@@ -46,6 +46,8 @@ Every spawn MUST include all 11. Skipping any item is the under-briefing anti-pa
 | 10 | **Constraints** | Time-box + risk tolerance + escalation triggers |
 | 11 | **Channel fallback-chain** | Alternative channels/carriers declared BEFORE the first spawn (e.g. `primary CLI → alternate CLI → lead-executes`) — quota/outage mid-loop is a when, not an if; a delegation without one is fragile by construction (observed live 2026-08-15: two CLI channels hit weekly/quota limits mid-chain; rubric anchor C2) |
 
+Before the first spawn, probe the executor's capabilities and verify the base with [`ground-truth-check`](../ground-truth-check/SKILL.md) (steps 2–3); the parent re-proves git/SHA state for executors without a shell.
+
 ## 3. Accompaniment — HOW to supervise (5 disciplines)
 
 1. **Check-in cadence** defined upfront (sync streaming OR async polling)

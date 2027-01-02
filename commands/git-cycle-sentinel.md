@@ -55,7 +55,7 @@ sobre a [`git-cycle-sentinel` skill](../skills/git-cycle-sentinel/SKILL.md).
 ```
 🛡️  git-cycle-sentinel
 ─────────────────────────────────────────────────
-repo      ekson73/multi-agent-os   gate  weak(local-GaaS)   model  trunk
+repo      eko-im/multi-agent-os   gate  weak(local-GaaS)   model  trunk
 signed    false(gpgsign=false — não forçado)   worktree  agent/owner-theme
 push      refspec-literal OK       merge  merge-queue → enfileirado
 pr        #123                     status CYCLED

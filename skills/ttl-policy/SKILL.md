@@ -44,18 +44,18 @@ Add provenance tracking to consumed content:
 
 ### Compact (1-line)
 ```html
-<!-- PROV: https://github.com/ekson73/multi-agent-os/blob/main/protocols/hmp.md | v1.0 | sync:2026-01-07 | TTL:90d | exp:2026-04-07 -->
+<!-- PROV: https://github.com/eko-im/multi-agent-os/blob/main/protocols/hmp.md | v1.0 | sync:2026-01-07 | TTL:90d | exp:2026-04-07 -->
 ```
 
 ### Inline (Markdown-safe)
 ```markdown
-[//]: # (PROV: https://github.com/ekson73/multi-agent-os/blob/main/protocols/hmp.md|v1.0|2026-01-07|TTL90|exp:2026-04-07)
+[//]: # (PROV: https://github.com/eko-im/multi-agent-os/blob/main/protocols/hmp.md|v1.0|2026-01-07|TTL90|exp:2026-04-07)
 ```
 
 ### JSON
 ```json
 {
-  "_prov": "https://github.com/ekson73/multi-agent-os/blob/main/protocols/hmp.md|v1.0|2026-01-07|TTL90|exp:2026-04-07"
+  "_prov": "https://github.com/eko-im/multi-agent-os/blob/main/protocols/hmp.md|v1.0|2026-01-07|TTL90|exp:2026-04-07"
 }
 ```
 

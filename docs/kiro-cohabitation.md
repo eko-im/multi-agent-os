@@ -6,7 +6,7 @@
 
 ## TL;DR
 
-- MAOS's skills install on Kiro with **`npx skills add ekson73/multi-agent-os -g -a kiro-cli`**, plus **one** extra config line for Kiro Crew (which the skills CLI cannot reach). See [Installation → Kiro](../README.md#kiro-cli--kiro-ide--kiro-crew).
+- MAOS's skills install on Kiro with **`npx skills add eko-im/multi-agent-os -g -a kiro-cli`**, plus **one** extra config line for Kiro Crew (which the skills CLI cannot reach). See [Installation → Kiro](../README.md#kiro-cli--kiro-ide--kiro-crew).
 - Every change for Kiro is **ADDITIVE**. Nothing under `~/.claude/**` or any other harness path is removed, renamed, reordered or degraded. You can run Kiro and Claude Code simultaneously on the same host.
 - **Skills** install and carry the capability; **commands** and **agents** do not port as files. Skills are the Agent Skills open standard and Kiro reads them — and Kiro exposes each installed skill as its own `/slash` command, so MAOS's `commands/*.md` need no porting step (**invocation changes, capability does not**). MAOS's `agents/*.md` are **repository source only**: the skills CLI installs skills, not agents, so nothing installs them and a first-class Kiro agent requires a deliberate conversion to Kiro's own agent JSON (§3.3).
 - Governance hooks: **6 of the 8 MAOS hook classes port** to Kiro's hook system. The **only** genuine loss is context-compaction governance (`PreCompact`/`PostCompact`) — Kiro 2.22.0 has no compaction hook event. Kiro's `permissions.yaml` is a **stronger** deterministic deny layer than Claude Code's and covers a different axis.
@@ -95,7 +95,7 @@ Skill loaders resolve roots in order and **mask duplicate skill names first-writ
 
 ## 7. What we did NOT verify (report honestly)
 
-- **Kiro Powers as a Vek distribution surface.** `~/.kiro/powers/registry.json` supports a `repoSources` slot (a Power = git repo + path), but it is currently empty on the reference host and the exact user-facing action that ADDS a `repoSources` entry (dashboard vs CLI vs hand-edit) was **not verified**. `registry.json`/`installed.json` are machine-owned and must never be hand-edited. Treat a Vek Powers repo as a **target** capability, not a shipped one. Agent Skills (§1–2) is the verified install path.
+- **Kiro Powers as a Acme distribution surface.** `~/.kiro/powers/registry.json` supports a `repoSources` slot (a Power = git repo + path), but it is currently empty on the reference host and the exact user-facing action that ADDS a `repoSources` entry (dashboard vs CLI vs hand-edit) was **not verified**. `registry.json`/`installed.json` are machine-owned and must never be hand-edited. Treat an Acme Powers repo as a **target** capability, not a shipped one. Agent Skills (§1–2) is the verified install path.
 - A pre-built, ready-to-load Kiro `hooks` JSON for MAOS is **not shipped** here; §4 is the porting guide, not a drop-in artifact.
 
 ## References

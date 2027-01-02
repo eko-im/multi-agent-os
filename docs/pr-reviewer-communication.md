@@ -93,10 +93,12 @@ Could you please re-review the changes?
 
 | Situação | Timeout | Ação |
 |----------|---------|------|
-| Aguardando re-review de bot | 15 min | Verificar novos comentários |
+| Aguardando re-review de bot | < 5 min, uma vez para todos os bots | Sem revisão no head atual: revisão própria (DIY) |
 | Aguardando review humano | 4 horas | Lembrete amigável no PR |
-| Sem resposta (bot) | 30 min | Considerar merge se críticos resolvidos |
+| Sem resposta ou sem cota (bot) | Não esperar mais | DIY registrada no PR; silêncio não é aprovação |
 | Sem resposta (humano) | 1 dia útil | Escalar para líder da equipe |
+
+Regra completa, incluindo `CHANGES_REQUESTED`: `rules/pr-governance-unified.md` § Step 7.
 
 ## Integração com C07
 

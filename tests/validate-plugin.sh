@@ -763,6 +763,18 @@ else
     fail "bin/tests/context-budget.test.sh missing"
 fi
 
+# find-old-names: retired-name report; an incomplete check must never pass as clean.
+FN_TESTS="$PLUGIN_ROOT/bin/tests/test_find_old_names.py"
+if [ -x "$PLUGIN_ROOT/bin/find-old-names.py" ] && [ -f "$FN_TESTS" ]; then
+    if python3 "$FN_TESTS" >/dev/null 2>&1; then
+        pass "bin/tests/test_find_old_names.py passes"
+    else
+        fail "bin/tests/test_find_old_names.py FAILED (run 'python3 bin/tests/test_find_old_names.py')"
+    fi
+else
+    fail "bin/find-old-names.py or its test suite missing"
+fi
+
 # signoff skill + command frontmatter
 if [ -f "$PLUGIN_ROOT/skills/signoff/SKILL.md" ] && grep -q "^name: signoff$" "$PLUGIN_ROOT/skills/signoff/SKILL.md"; then
     pass "skills/signoff/SKILL.md has correct frontmatter"

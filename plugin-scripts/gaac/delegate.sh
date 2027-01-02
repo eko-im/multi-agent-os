@@ -5,7 +5,7 @@
 #  * @reason Stop agents re-deciding "gh vs acli vs maos-mcp-hub" per call
 #  * @impact Delegator/delegated agents consume a single invokable surface
 #  *
-#  * PROV: https://github.com/ekson73/multi-agent-os/blob/main/plugin-scripts/gaac/delegate.sh
+#  * PROV: https://github.com/eko-im/multi-agent-os/blob/main/plugin-scripts/gaac/delegate.sh
 #  * Version: 1.0.1 | Created: 2026-04-18
 #  * Protocol: protocols/delegation/{provider-matrix,delegation-*-prompt}.md
 #  */

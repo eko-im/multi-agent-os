@@ -1,0 +1,40 @@
+remove the deprecated flag from the CLI parser
+delete the unused helper function in utils.py
+drop the unused column reference in the ORM model
+remove stale TODO comments
+remove the duplicated paragraph in README
+delete obsolete test fixtures in tests/data
+fix the off-by-one in the pagination of the users endpoint
+handle the timeout when the database is unavailable
+add retry when the push notification service fails
+add a unit test for the merge sort helper
+fix the merge function in the config loader
+document how to deploy to production in the runbook
+update the deploy docs for the new environment variables
+fix typo in the payment form label
+add type hints to the account model
+refactor the users table migration script tests
+rename the send_email helper to send_message
+fix the email template rendering bug
+add validation to the password strength checker
+improve error message when the token is expired
+fix the token refresh race condition
+add tests for the secret scanner regex
+update the admin page layout
+fix the branch name validation in the CLI
+add a test for the release notes generator
+lint the publish script
+fix the invoice PDF layout
+add logging to the subscription webhook handler
+fix crash when the user cancels the dialog
+clean up the logging config
+prune unused dependencies from requirements.txt
+remove the dead branch in the if statement
+harmonize headings across the docs
+dedup the two copies of the date parser
+improve the README quickstart
+fix flaky test_send_report
+add docstring to sign_payload helper
+fix the post-processing step in the pipeline
+update CHANGELOG for the issue tracker fix
+fix the channel name parser

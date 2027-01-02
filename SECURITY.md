@@ -1,6 +1,6 @@
 # Security Policy
 
-> Mirror: [PROJ-1956](https://example.atlassian.net/browse/PROJ-1956) — Wave 3 supply-chain hardening for `ekson73/multi-agent-os`.
+> Mirror: [PROJ-1956](https://example.atlassian.net/browse/PROJ-1956) — Wave 3 supply-chain hardening for `eko-im/multi-agent-os`.
 
 ## Supported Versions
 
@@ -14,7 +14,7 @@
 **Do not** open public issues for security vulnerabilities. Instead:
 
 1. Open a **private security advisory** via GitHub:
-   <https://github.com/ekson73/multi-agent-os/security/advisories/new>
+   <https://github.com/eko-im/multi-agent-os/security/advisories/new>
 2. Provide:
    - Affected version(s) and commit SHA.
    - Reproduction steps (PoC if possible).

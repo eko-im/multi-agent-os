@@ -38,7 +38,7 @@ envelope. The novel step the loop/goal family was missing.
 > them (gap-loop/quiesce) — none RECOVERED an *unstated* one at session start. Named via `anima`
 > (agent-register): `goal-recovery` (rejected `intent-recovery` — drifts from the family's `{{goal}}`
 > anchor + the operator's literal `--goal`; rejected `anamnesis` — soul-name obscurity in an agent slug).
-> Authored by Claude Opus 4.8 (1M) under operator `/enhance` directive 2026-07-12; reviewed by @ekson73.
+> Authored by Claude Opus 4.8 (1M) under operator `/enhance` directive 2026-07-12; reviewed by @maintainer.
 
 ## §0 — BEING > Rules (foundational)
 Serves the operator's intent. If a phase/gate obstructs recovering the right goal NOW, skip it, log
@@ -128,7 +128,7 @@ Recover from the strongest available; corroborate across sources; a single sourc
 ## Uncertainty-aware discipline (the defensive core — do NOT skip)
 - **Ranked hypotheses, not a frozen string.** The output carries alternatives + confidence (GOOD arXiv:2508.15119; RECAP 2509.04472). A downstream loop MAY revise `goal` to a lower-ranked hypothesis mid-run rather than freeze it (lost-in-multi-turn defense).
 - **`inconclusive -> HITL`.** Below-threshold confidence, conflicting top hypotheses, no context anchor, ambiguous scope, or stale state => `inconclusive.flag=true`; escalate WITH the ranked hypotheses attached (not a blank question). Never drive a loop on a low-confidence goal.
-- **Grounded or absent.** Every recovered claim traces to a `recovered_from` source (anti-theater grounding). A confident recovery (confidence>0) with empty `recovered_from` is a SpecError.
+- **Grounded or absent.** Every recovered claim traces to a `recovered_from` source (anti-theater grounding). A confident recovery (confidence>0) with empty `recovered_from`, or one where no entry has `read: true` (unless `inconclusive.flag=true` defers it), is a SpecError.
 
 ## Hybrid boundary (deterministic envelope / probabilistic content)
 | Layer | Determinism | Mechanism |

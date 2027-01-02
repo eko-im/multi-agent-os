@@ -75,9 +75,9 @@ observed. **Only verified harnesses are in the default chain**; the rest run onl
 
 | Harness | Verified | Prompt via | Notes |
 |---|---|---|---|
-| `kiro-cli` | ✅ default #1 | stdin | `chat --no-interactive --trust-tools=fs_read` |
-| `claude` | ✅ default #2 | stdin | `-p --allowedTools=Read,Grep,Glob` — use the `=` form: the flag is variadic and swallows a following positional |
-| `codex` | ✅ default #3 | stdin | `exec --skip-git-repo-check --sandbox read-only -` |
+| `kiro-cli` | seed/relay only; **not launched by `worktree-gate.sh`** | stdin | `chat --no-interactive --trust-tools=fs_read` reads any path; the gate launches only a harness with a verified path-scoped read |
+| `claude` | ✅ default #2 | stdin | `-p --allowedTools=Read,Grep,Glob` — use the `=` form: the flag is variadic and swallows a following positional. `worktree-gate.sh` narrows it to `--allowedTools=Read(//<repo root>/**),Grep,Glob`, run with that repo root as cwd, so a hostile run log cannot steer reads outside the repository of the script under repair |
+| `codex` | seed/relay only; **not launched by `worktree-gate.sh`** | stdin | `exec --skip-git-repo-check --sandbox read-only -` (the read-only sandbox can still read any path) |
 | `gemini` | opt-in | stdin | in an untrusted folder it overrides `--approval-mode`, so read-only is not guaranteed |
 | `opencode` · `amp` | opt-in | file **path** in argv | no scoped-tool flag verified |
 | `crush` | opt-in | stdin | no scoped-tool flag verified |
@@ -102,7 +102,7 @@ observed. **Only verified harnesses are in the default chain**; the rest run onl
 
 | Variable | Effect |
 |---|---|
-| `MAOS_SELFHEAL=0` | disable entirely (default `1`) |
+| `MAOS_SELFHEAL=0` | disable entirely (default `1`; `worktree-gate.sh` defaults to `0`: its relay is opt-in with `MAOS_SELFHEAL=1`) |
 | `MAOS_SELFHEAL_MODE` | `relay` (default) · `seed` |
 | `MAOS_SELFHEAL_TIER` | `propose` (default) · `apply` (ignored under `SHR_TIER_LOCK`) |
 | `MAOS_AI_HARNESS="claude codex"` | explicit chain — the only way to use an unverified harness |
@@ -158,7 +158,7 @@ observed. **Only verified harnesses are in the default chain**; the rest run onl
 | Script | Language | Block | Never relays |
 |---|---|---|---|
 | [`bin/kirocrew-extras`](../bin/kirocrew-extras) | bash | v1 (reference impl) | — |
-| [`plugin-scripts/governance/worktree-gate.sh`](../plugin-scripts/governance/worktree-gate.sh) | bash | v1 | `exit 2` (BLOCK), `exit 0` |
+| [`plugin-scripts/governance/worktree-gate.sh`](../plugin-scripts/governance/worktree-gate.sh) | bash | v1, relay **opt-in only** (`MAOS_SELFHEAL=1`); a fault on a git command exits `2` (fail closed) | `exit 2` (BLOCK), `exit 0` |
 | [`bin/work-compass-aggregate.py`](../bin/work-compass-aggregate.py) | python | v1 | any `SystemExit` |
 | [`bin/research-dossier-render.mjs`](../bin/research-dossier-render.mjs) | node | v1 | `exit 1` (GATE FAILURE) |
 
