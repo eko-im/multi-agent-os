@@ -137,6 +137,19 @@ check "occupied folder is kept and no branch is left" "1 mine no" "$? $(cat "$D/
 new; echo n > "$R/src/n.txt"; (cd "$R" && bash "$ST" move --url "$P" --base main --branch one --worktree "$R/wt" -- . && echo m >> src/n.txt && git -C wt commit -qm x && bash "$ST" move --url "$P" --base main --branch one --worktree "$R/wt" --reuse -- .) >/dev/null 2>&1
 check "worktree inside the root is not carried" "0 M src/n.txt;" "$? $(git -C "$R/wt" diff --cached --name-status | tr '\t\n' ' ;')"
 
+new; rm -r "$R/src"; git init -q "$R/src"; echo o > "$R/src/o"; echo o > "$R/src/a.txt"; rm "$R/gone"; git init -q "$R/gone"; echo g > "$R/gone/g"
+for d in src gone; do git -C "$R/$d" add .; git -C "$R/$d" commit -qm o; done; echo e >> "$R/other"
+move one -- .; check "another repository in place of a tracked folder or file stays" "0 M other; 3" "$? $(staged one) $(grep -c 'left out.*another repository' "$D/out")"
+new; git -C "$R" worktree add -q -b w "$R/w"; echo n > "$R/src/n.txt"; mkdir "$R/src/.git"; move one -- src
+check "a folder merely named .git is not a repository" "0 A src/n.txt;" "$? $(staged one)"
+new; mkdir "$R"/$'n\tx'; echo q > "$R"/$'n\tx/q'; echo e >> "$R/src/a.txt"; move one -- .; merge one; echo z > "$R/src/z"
+git init -q "$R"/$'n\tx'; git -C "$R"/$'n\tx' add .; git -C "$R"/$'n\tx' commit -qm n; rm -r "$R/src"/*; git init -q "$R/src"; echo o > "$R/src/o"; git -C "$R/src" add .; git -C "$R/src" commit -qm o; echo e >> "$R/other"
+move two -- .; check "published folders that became repositories do not stop the cycle" "0 M other;" "$? $(staged two)"
+for f in skip-worktree assume-unchanged; do new; echo e >> "$R/src/a.txt"; move one -- src; merge one; git -C "$R" update-index --$f src/a.txt; echo z > "$R/src/z"
+  move two -- src; check "published, then hidden ($f): the other files go" "0 A src/z; 1" "$? $(staged two) $(grep -c 'left out (hidden' "$D/out")"; done
+new; echo l > "$R/src/x.log"; move one -- src; merge one; echo '*.log' > "$R/.git/info/exclude"; echo z > "$R/src/z"
+move two -- src; check "published, then ignored: the other files go" "0 A src/z; 1" "$? $(staged two) $(grep -c 'left out (now ignored' "$D/out")"
+
 echo "retry on the cycle's own branch"
 new; echo v1 > "$R/src/n.txt"; move one -- src; move one -- src; check "existing branch needs --reuse" 1 $?
 move one --reuse -- src; check "same content is a no-op" "0 A src/n.txt;" "$? $(staged one)"

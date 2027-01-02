@@ -191,17 +191,33 @@ git ls-files -v -s -z | while IFS= read -r -d '' line; do   # skip-worktree (S) 
   case "$line" in S*|[a-z]*) printf '%s\0' "${line#* }" ;; esac
 done > "$tmp/hidden"
 with hid update-index -z --index-info < "$tmp/hidden"   # an index, so that any file name is looked up exactly
+# "out": what stays in the root. Never carried, and never read below as something the root dropped.
+# One quoted name per line, without the quotes; a final "/" stands for everything under that folder.
+with hid -c core.quotePath=false ls-files | LC_ALL=C sed 's/^"\(.*\)"$/\1/' > "$tmp/out"
+nested() { # is path $1, quoted as $2, inside another repository or worktree that sits in this checkout?
+  local d="$1" q="$2"
+  while [[ "$d" == */* ]]; do
+    d="${d%/*}" q="${q%/*}"
+    if [ -f "$d/.git" ] || [ -e "$d/.git/HEAD" ]; then printf '%s/\n' "$q" >> "$tmp/out"; return 0; fi
+  done
+  return 1
+}
 with now diff-index --cached -r -z --raw --no-abbrev --no-renames "$head" -- > "$tmp/changed"
-while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+with now -c core.quotePath=false diff-index --cached -r --raw --no-abbrev --no-renames "$head" -- > "$tmp/changed-quoted"
+while IFS= read -r -d '' meta && IFS= read -r -d '' path && IFS= read -r name <&4; do # same order in both lists
   read -r oldmode newmode oldid _ <<< "${meta#:}"
-  if [ "$newmode" = 160000 ] && [ "$oldmode" = 000000 ]; then
+  name="${name#*$'\t'}"; case "$name" in \"*) name="${name#?}"; name="${name%?}" ;; esac
+  if [ "$newmode" = 160000 ] && [ "$oldmode" != 160000 ]; then
+    printf '%s\n%s/\n' "$name" "$name" >> "$tmp/out"
     echo "left out (another repository or worktree): $path" >&2
+  elif nested "$path" "$name"; then
+    echo "left out (inside another repository or worktree): $path" >&2
   elif [ -s "$tmp/hidden" ] && with hid rev-parse -q --verify ":0:$path" >/dev/null; then
     # Absent from disk is the normal state of a sparse checkout: nothing worth a notice.
     if [ -e "$path" ] || [ -L "$path" ]; then echo "left out (hidden from git status in the root): $path" >&2; fi
   else continue; fi
   printf '%s %s\t%s\0' "$oldmode" "$oldid" "$path"
-done < "$tmp/changed" > "$tmp/restore"
+done < "$tmp/changed" 4< "$tmp/changed-quoted" > "$tmp/restore"
 with now update-index -z --index-info < "$tmp/restore"
 now="$(with now write-tree)"
 with now -c core.quotePath=false ls-files -- "$@" > "$tmp/inscope"
@@ -221,10 +237,18 @@ done
 : > "$tmp/published"
 if [ -s "$tmp/carried" ]; then
   git rev-list "$head..$target" | raw --stdin -m --root > "$tmp/history"
-  raw "$head" "$target" > "$tmp/target"; raw "$head" "$now" > "$tmp/now"
+  raw "$head" "$target" > "$tmp/target"; raw "$head" "$now" > "$tmp/now-table"
   # One line per path whose carried version is in the target's history:
   # HEAD entry, published entry, target entry, root entry, in scope?, path.
   LC_ALL=C awk '
+    function left_out(p,  n,i,d,part) {
+      if (p ~ /^"/) p=substr(p,2,length(p)-2)
+      if (p in out) return 1
+      n=split(p,part,"/")
+      for (i=1; i<n; i++) { d=d part[i] "/"; if (d in out) return 1 }
+      return 0
+    }
+    F=="out" {out[$0]; next}
     F=="scope" {scope[$0]; next}
     {t=index($0,"\t"); path=substr($0,t+1); split(substr($0,2,t-2),m," "); old=m[1] " " m[3]; new=m[2] " " m[4]}
     F=="history" {seen[new "\t" path]; next}
@@ -232,8 +256,9 @@ if [ -s "$tmp/carried" ]; then
     F=="now" {now[path]=new; next}
     !(path in done) && ((new "\t" path) in seen) {
       done[path]
+      if (left_out(path)) next
       print old "\t" new "\t" ((path in target)?target[path]:old) "\t" ((path in now)?now[path]:old) "\t" ((path in scope)?1:0) "\t" path
-    }' F=scope "$tmp/inscope" F=history "$tmp/history" F=target "$tmp/target" F=now "$tmp/now" F=carried "$tmp/carried" > "$tmp/published"
+    }' F=out "$tmp/out" F=scope "$tmp/inscope" F=history "$tmp/history" F=target "$tmp/target" F=now "$tmp/now-table" F=carried "$tmp/carried" > "$tmp/published"
 fi
 # Does root entry $4 drop something published ($2, over HEAD $1) that the target still has ($3)?
 # 0 yes | 1 no | 2 cannot tell
@@ -260,6 +285,9 @@ while IFS=$'\t' read -r h p t w inscope path; do
     [ "$inscope" = 1 ] && [ "$w" != "$t" ] || continue
     rc=0; undoes "$h" "$p" "$t" "$w" || rc=$?
     [ "$rc" -ne 1 ] || continue          # the target dropped it too
+    if [ "$w" = "$none" ] && [ -n "$(printf '%s\n' "$path" | with now check-ignore --stdin 2>/dev/null)" ]; then
+      echo "left out (now ignored by git): $path" >&2; continue
+    fi
     hitl "the root is back to its old commit in $path, already published: cleanup or reversal?"
   fi
   if [ "$w" != "$p" ] && undoes "$h" "$p" "$t" "$w"; then

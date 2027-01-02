@@ -144,7 +144,9 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
 - **Raiz intocada**: o escopo é lido com um índice temporário; arquivos e índice da raiz não mudam.
 - **Escopo exato**: todos os pathspecs são lidos juntos, então exclusões (`':!src/x'`) valem. Ficam de fora, com
   uma linha `left out`: arquivo escondido do `status` (`skip-worktree`, `assume-unchanged`), outro repo ou
-  worktree dentro da raiz e arquivo ignorado posto no stage à mão.
+  worktree dentro da raiz, com tudo o que estiver na pasta dele, mesmo arquivo que a raiz rastreava ali, e arquivo
+  ignorado posto no stage à mão ou já publicado. O que fica de fora não conta como perda da raiz. Repo interno
+  ainda sem commit → `STOP-ERROR` do próprio git: excluir a pasta do escopo.
 - **Merge por conteúdo**: a passagem é um merge de três vias do próprio git, não um patch em texto. Por isso
   `diff.noprefix`, `diff.external`, `color.ui` e semelhantes não desviam caminho nem conteúdo.
 - **Mesmo arquivo em ciclos seguidos**: a raiz continua no commit antigo, com o arquivo já publicado ainda não
@@ -156,7 +158,8 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   reversão desejada; o script para em `STOP-HITL` antes de criar a worktree, mesmo que outra parte do arquivo
   tenha edição nova. Reversão feita no destino é respeitada e não conta como perda da raiz. Limites, que seguem como edição e
   aparecem no diff do PR: edição nova no mesmo trecho publicado, volta de só uma parte
-  de um trecho publicado de uma vez, arquivo binário e arquivo que volta a uma
+  de um trecho publicado de uma vez, arquivo novo já publicado que perde linhas ou é esvaziado (sem versão no
+  `HEAD`, não há como distinguir), arquivo binário e arquivo que volta a uma
   versão intermediária já levada.
 - **Publicado diferente do levado**: se o destino já tinha outra mudança no arquivo, ou o review o corrigiu na
   worktree, a versão publicada não é a da raiz. O ciclo seguinte parte então do `HEAD`: nada se perde, mas uma
