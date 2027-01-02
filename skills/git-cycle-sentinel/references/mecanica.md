@@ -111,26 +111,39 @@ O transporte é feito por `scripts/scope-transport.sh`, com testes em `tests/run
 `$url` é o destino de push já verificado pela §A6 e `$base` é a branch alvo do PR.
 
 ```
-scope-transport.sh hooks                                   # primeiro comando do ciclo; 3 = hook ativo
+scope-transport.sh hooks                                   # primeiro comando do ciclo; 3 = programa do repo ativo
 scope-transport.sh move --url "$url" --base "$base" --branch "$branch" --worktree "$wt" -- <escopo>
 scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebase ou retry
-scope-transport.sh promote --branch "$branch"              # só depois do MERGED confirmado
 ```
 
-- **Saídas**: 0 ok · 1 `STOP-ERROR` · 2 `STOP-HITL` (o escopo não aplica) · 3 hook ativo. Com hook ativo, `move`
-  e `fetch` recusam antes de gravar qualquer coisa; `--hooks-trusted` só depois da regra de confiança da Fase 2.
+- **Saídas**: 0 ok · 1 `STOP-ERROR` · 2 `STOP-HITL` · 3 programa do repo ativo. Com saída 3, `move` e `fetch`
+  recusam antes de gravar qualquer coisa; `--hooks-trusted` só depois da regra de confiança da Fase 2.
+- **Falha não deixa resto**: o escopo é lido antes de criar a worktree, e uma falha posterior remove a branch
+  e a worktree que esta execução criou, então repetir o comando funciona. A remoção nunca é forçada: worktree com
+  algo inesperado fica, com a branch e um aviso.
 - **Base de publicação**: `<base-de-publicação>` = `refs/git-cycle/pub/<base>`, nunca `origin/<base>`. É a ref
   usada na worktree, no `rebase`, em `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
 - **Raiz intocada**: o escopo é lido com um índice temporário; arquivos e índice da raiz não mudam.
+- **Escopo exato**: todos os pathspecs são lidos juntos, então exclusões (`':!src/x'`) valem. Ficam de fora, com
+  uma linha `left out`: arquivo escondido do `status` (`skip-worktree`, `assume-unchanged`), outro repo ou
+  worktree dentro da raiz e arquivo ignorado posto no stage à mão.
 - **Merge por conteúdo**: a passagem é um merge de três vias do próprio git, não um patch em texto. Por isso
   `diff.noprefix`, `diff.external`, `color.ui` e semelhantes não desviam caminho nem conteúdo.
 - **Mesmo arquivo em ciclos seguidos**: a raiz continua no commit antigo, com o arquivo já publicado ainda não
-  commitado. O `move` grava o que levou em `refs/git-cycle/snap/<branch>`, e o `promote` passa isso para
-  `refs/git-cycle/published`; o ciclo seguinte parte daí e leva só a diferença. Sem o `promote`, o pior caso
-  é parar em `STOP-HITL`. Se o `HEAD` da raiz muda, o registro deixa de valer.
+  commitado. O `move` guarda o que a raiz tinha em `refs/worktree/git-cycle/carried`, mas **levado não é
+  publicado**: uma versão só vira ponto de partida se estiver no histórico da branch de destino daquele
+  arquivo. Não há comando a rodar depois do merge. Se o `HEAD` da raiz muda, o registro deixa de valer.
+- **Raiz que voltou atrás**: conteúdo publicado que sumiu da raiz pode ser limpeza ou reversão desejada; o
+  script para em `STOP-HITL` antes de criar a worktree. Limite: se a edição nova cai sobre as mesmas linhas
+  publicadas, ou se o arquivo é binário, isso não se distingue de uma reescrita e segue como edição; o diff
+  do PR mostra.
 - **Branch que já existe**: recusada, salvo com `--reuse`, que só se usa com a prova de "próprio" da §A7.
-- **Limite**: hook em caminho absoluto fora do repo é tratado como do operador, mesmo que chame arquivos do
-  repo. As refs `refs/git-cycle/*` são locais e nunca são empurradas.
+  Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`.
+- **Limites do `hooks`**: cobre hooks instalados, `core.hooksPath`, `core.fsmonitor`, `filter.*`, `merge.*.driver`
+  e `hook.*.command`. Configuração global ou de sistema é tratada como do operador, salvo programa em caminho
+  relativo; hook em caminho absoluto fora do repo também, mesmo que chame arquivos do repo. Outros programas
+  da configuração (ssh, credencial, assinatura) não são examinados.
+- As refs `refs/git-cycle/*` e `refs/worktree/git-cycle/*` são locais e nunca são empurradas.
 
 > **Assinatura opcional (A4, decisão D2 do dono, 2026-11-21, #602)**: commit assinado **não** é
 > obrigatório. A sentinela **tenta** assinar onde `commit.gpgsign=true` (lido **ao vivo**); se o

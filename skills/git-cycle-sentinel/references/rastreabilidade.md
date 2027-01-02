@@ -53,7 +53,11 @@ expôs (norma harmonizada, §2 transversal; nota do mantenedor, fora do repo). C
 | arquivos salvos na raiz e não commitados (edição, novo, exclusão, modo, binário) | `scope-transport.sh move`: todos no stage da worktree; arquivos e índice da raiz iguais aos de antes |
 | escopo que não aplica na base de publicação | `STOP-HITL`; nada forçado, worktree limpa |
 | configuração do usuário muda o diff (`diff.noprefix`, `diff.external`, `color.ui=always`) | caminhos e conteúdo corretos |
-| dois ciclos seguidos sobre o mesmo arquivo, com a raiz ainda no commit antigo | o segundo leva só a diferença, depois do `promote`; sem ele, `STOP-HITL` |
+| dois ciclos seguidos sobre o mesmo arquivo, com a raiz ainda no commit antigo | o segundo leva só a diferença para o que já está no histórico do destino |
+| arquivo levado mas não publicado (tirado do stage, worktree perdida, publicado só em outra base) | levado de novo; levado nunca conta como publicado |
+| conteúdo já publicado descartado na raiz, com o `HEAD` no mesmo commit | `STOP-HITL`; nenhuma reversão vai para o stage |
+| escopo com exclusão, arquivo `skip-worktree`/`assume-unchanged`, worktree dentro da raiz | só o pedido é levado; cada arquivo deixado de fora tem uma linha |
+| caminho inexistente, pasta ocupada ou conflito | nenhuma branch ou worktree nova fica para trás |
 | branch ou worktree do ciclo já existe | `STOP-ERROR`, nada transportado; `--reuse` só com a prova de "próprio" |
 | repo Gitflow com default `main` e integração em `develop` | base de publicação = `develop` |
 | PR com mais de 100 threads de review | todas as páginas lidas antes do merge |

@@ -25,7 +25,8 @@ merge() { # publish branch $1 as a squash on main, as a provider would
   git -C "$D/$1" commit -qm "$1" && (cd "$R" && git push -q "$P" "$1:refs/heads/$1") \
   && git -C "$P" checkout -q main && git -C "$P" merge -q --squash "$1" >/dev/null 2>&1 \
   && git -C "$P" commit -qm "squash $1" && git -C "$P" checkout -q --detach; }
-promote() { (cd "$R" && bash "$ST" promote --branch "$1") >/dev/null 2>&1; }
+sedi() { sed -i.bak "$1" "$2" && rm "$2.bak"; }
+linked() { [ -e "$D/$1" ] && echo worktree; git -C "$R" show-ref -q "refs/heads/$1" && echo branch; true; }
 staged() { git -C "$D/$1" diff --cached --no-renames --name-status | tr '\t\n' ' ;'; }
 
 echo "transport"
@@ -46,32 +47,78 @@ for c in diff.noprefix=true diff.mnemonicPrefix=true diff.external=/bin/false co
 
 echo "second cycle on the same file"
 new; echo v1 > "$R/src/n.txt"; sed -i.bak 's/^c$/C1/' "$R/src/a.txt"; rm "$R/src/a.txt.bak" "$R/gone"
-move one -- src gone; merge one; promote one
+move one -- src gone; merge one
 printf 'v1\nv2\n' > "$R/src/n.txt"; sed -i.bak 's/^d$/D2/' "$R/src/a.txt"; rm "$R/src/a.txt.bak"; b="$(snapshot)"
 move two -- src gone; check "applies" 0 $?
 check "only the new edits" "M src/a.txt;M src/n.txt;" "$(staged two)"
 check "one line each" "2 1" "$(git -C "$D/two" diff --cached --numstat | awk '{a+=$1;d+=$2} END{print a, d}')"
 check "root untouched" "$b" "$(snapshot)"
-merge two; promote two; echo z > "$R/src/z.txt"
+merge two; echo z > "$R/src/z.txt"
 move three -- src; check "third cycle" "0 A src/z.txt;" "$? $(staged three)"
-new; echo v1 > "$R/src/n.txt"; move one -- src; merge one; printf 'v1\nv2\n' > "$R/src/n.txt"
-move two -- src; check "without promote it stops, never forces" "2 " "$? $(staged two)"
+
+echo "carried is not published"
+new; echo ok > "$R/src/ok.txt"; echo late > "$R/src/late.txt"; move one -- src
+git -C "$D/one" rm -q --cached src/late.txt; rm "$D/one/src/late.txt"; merge one; move two -- src
+check "file unstaged before the merge is carried again" "0 A src/late.txt;" "$? $(staged two)"
+new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" reset -q --hard; git -C "$R" worktree remove "$D/one"
+move one --reuse -- src; check "worktree lost before the commit" "0 A src/n.txt;" "$? $(staged one)"
+new; git -C "$P" branch develop; echo n > "$R/src/n.txt"
+(cd "$R" && bash "$ST" move --url "$P" --base develop --branch dev --worktree "$D/dev" -- src) >/dev/null 2>&1
+git -C "$D/dev" commit -qm dev; git -C "$R" push -q "$P" dev:refs/heads/develop
+move one -- src; check "published to develop is still new to main" "0 A src/n.txt;" "$? $(staged one)"
+new; echo v1 > "$R/src/n.txt"; move one -- src; merge one
+(cd "$P" && git checkout -q main && git rm -q src/n.txt && git commit -qm revert && git checkout -q --detach)
+move two -- src; check "a reversal on the destination is respected" "0 " "$? $(staged two)"
+
+echo "root cleaned after publishing"
+new; echo n > "$R/src/n.txt"; sedi 's/^c$/C/' "$R/src/a.txt"; move one -- src; merge one
+rm "$R/src/n.txt"; git -C "$R" checkout -q -- src; echo z > "$R/src/z.txt"
+move two -- src; check "whole files back to HEAD stop" "2 " "$? $(linked two)"
+move two -- src/z.txt; check "other files still go" "0 A src/z.txt;" "$? $(staged two)"
+new; printf '%s\n' $(seq 1 40) > "$P/src/l"; (cd "$P" && git checkout -q main && git add . && git commit -qm l && git checkout -q --detach); git -C "$R" pull -q
+sedi 's/^5$/FIVE/' "$R/src/l"; move one -- src; merge one; git -C "$R" checkout -q -- src; sedi 's/^30$/THIRTY/' "$R/src/l"
+move two -- src; check "published lines gone, new ones added: stops" "2 " "$? $(linked two)"
+new; echo n > "$R/src/n.txt"; move one -- src; merge one; rm "$R/src/n.txt"; git -C "$R" commit -q --allow-empty -m local; echo z > "$R/src/z.txt"
+move two -- src; check "a record from another root commit is ignored" "0 A src/z.txt;" "$? $(staged two)"
+
+echo "scope is exactly what was asked"
+new; mkdir "$R/src/s"; echo k > "$R/src/s/k"; echo n > "$R/src/n.txt"; echo wip >> "$R/other"
+move one -- src ':!src/s'; check "exclusion" "0 A src/n.txt;" "$? $(staged one)"
+new; echo local >> "$R/src/a.txt"; echo local >> "$R/a.txt"; echo n > "$R/src/n.txt"
+git -C "$R" update-index --skip-worktree src/a.txt; git -C "$R" update-index --assume-unchanged a.txt
+move one -- .; check "files hidden from git status stay" "0 A src/n.txt;" "$? $(staged one)"
+check "and are named" 2 "$(grep -c 'left out (hidden' "$D/out")"
+new; (cd "$P" && git checkout -q main && mkdir src/many && for i in $(seq 1 3000); do echo "$i" > "src/many/a-rather-long-name-for-one-file-$i"; done && git add . && git commit -qm many && git checkout -q --detach); git -C "$R" pull -q
+git -C "$R" ls-files src | git -C "$R" update-index --skip-worktree --stdin; echo local >> "$R/src/a.txt"; echo n > "$R/src/n.txt"
+move one -- src; check "a long list of hidden files is still honoured" "0 A src/n.txt;" "$? $(staged one)"
+new; echo 'src/*.log' > "$R/.git/info/exclude"; echo l > "$R/src/x.log"; git -C "$R" add -f src/x.log; echo n > "$R/src/n.txt"
+move one -- src; check "ignored file staged by hand is named" "0 A src/n.txt; 1" "$? $(staged one) $(grep -c 'left out (ignored' "$D/out")"
+new; rm "$R/src/a.txt"; mkdir "$R/src/a.txt"; echo d > "$R/src/a.txt/d"; move one -- src; merge one; echo z > "$R/src/z"
+move two -- src; check "file that became a folder" "0 A src/z;" "$? $(staged two)"
+new; echo n > "$R/src/n.txt"; mkdir "$D/one"; echo mine > "$D/one/f"; move one -- src
+check "occupied folder is kept and no branch is left" "1 mine no" "$? $(cat "$D/one/f") $(git -C "$R" show-ref -q refs/heads/one && echo yes || echo no)"
+new; echo n > "$R/src/n.txt"; (cd "$R" && bash "$ST" move --url "$P" --base main --branch one --worktree "$R/wt" -- . && echo m >> src/n.txt && git -C wt commit -qm x && bash "$ST" move --url "$P" --base main --branch one --worktree "$R/wt" --reuse -- .) >/dev/null 2>&1
+check "worktree inside the root is not carried" "0 M src/n.txt;" "$? $(git -C "$R/wt" diff --cached --name-status | tr '\t\n' ' ;')"
 
 echo "retry on the cycle's own branch"
 new; echo v1 > "$R/src/n.txt"; move one -- src; move one -- src; check "existing branch needs --reuse" 1 $?
 move one --reuse -- src; check "same content is a no-op" "0 A src/n.txt;" "$? $(staged one)"
+echo extra > "$D/one/x"; move one --reuse -- src; check "foreign change in the worktree stops" 2 $?; rm "$D/one/x"
 git -C "$D/one" commit -qm one; printf 'v1\nv2\n' > "$R/src/n.txt"
 move one --reuse -- src; check "only the difference" "0 M src/n.txt;" "$? $(staged one)"
-git -C "$D/one" commit -qm two; merge_base="$(git -C "$D/one" rev-parse HEAD)"; git -C "$R" push -q "$P" "$merge_base:refs/heads/main"; promote one
-echo q > "$R/src/q.txt"; move two -- src; check "promote covers every transport" "0 A src/q.txt;" "$? $(staged two)"
+git -C "$D/one" commit -qm two; merge_base="$(git -C "$D/one" rev-parse HEAD)"; git -C "$R" push -q "$P" "$merge_base:refs/heads/main"
+echo q > "$R/src/q.txt"; move two -- src; check "every published move counts" "0 A src/q.txt;" "$? $(staged two)"
 new; echo mine > "$R/src/n.txt"; mkdir "$D/one"; echo keep > "$D/one/f"; move one -- src
 check "occupied path stops, nothing carried" "1 f" "$? $(ls "$D/one")"
 
 echo "stops"
 new; sed -i.bak 's/^c$/C/' "$R/src/a.txt"; rm "$R/src/a.txt.bak"
 (cd "$P" && git checkout -q main && sed -i.bak 's/^c$/OTHER/' src/a.txt && rm src/a.txt.bak && git commit -qam o && git checkout -q --detach)
-b="$(snapshot)"; move one -- src; check "conflict" "2 " "$? $(git -C "$D/one" status --porcelain)"; check "root untouched" "$b" "$(snapshot)"
-new; move one -- nope; check "missing path" 1 $?
+b="$(snapshot)"; move one -- src; check "conflict leaves nothing behind" "2 " "$? $(linked one)"; check "root untouched" "$b" "$(snapshot)"
+new; move one -- nope; check "missing path leaves nothing behind" "1 " "$? $(linked one)"
+echo n > "$R/src/n.txt"; move one -- src; check "and can be retried" 0 $?
+new; echo n > "$R/src/n.txt"; move a -- src; git -C "$D/a" commit -qm a; git -C "$R" worktree remove "$D/a"; git -C "$R" branch -q -D a
+move a/b -- src; check "old branch name does not block a nested one" "0 A src/n.txt;" "$? $(staged a/b)"
 new; echo ign > "$R/.git/info/exclude"; echo s > "$R/ign"; move one -- ign; check "ignored file" 1 $?
 new; move one -- src; check "no change" "0 " "$? $(staged one)"
 new; git -C "$R" sparse-checkout set --no-cone '/src/' 2>/dev/null; echo n > "$R/src/n.txt"; move one -- .
@@ -87,6 +134,9 @@ new; git -C "$R" config core.hooksPath "$R/h"; hooks; check "absolute path insid
 new; mkdir "$D/op"; git -C "$R" config core.hooksPath "$D/op"; hooks; check "operator path outside" 0 $?
 new; git -C "$R" config core.fsmonitor ./m; hooks; check "fsmonitor program" 3 $?
 new; git -C "$R" config core.fsmonitor true; hooks; check "built-in fsmonitor" 0 $?
+for k in filter.x.clean filter.x.process merge.x.driver hook.x.command; do new; git -C "$R" config $k ./tool; hooks; check "$k" 3 $?; done
+new; git config --file "$HOME/.gitconfig" filter.lfs.clean 'git-lfs clean -- %f'; hooks; check "operator filter" 0 $?
+git config --file "$HOME/.gitconfig" filter.y.clean 'tools/y %f'; hooks; check "global filter with a relative program" 3 $?; rm "$HOME/.gitconfig"
 new; for h in post-index-change reference-transaction post-checkout; do printf '#!/bin/sh\necho ran >> "%s/ran"\n' "$D" > "$R/.git/hooks/$h"; chmod +x "$R/.git/hooks/$h"; done
 echo n > "$R/src/n.txt"; move one -- src; check "move refuses before any hook runs" "3 no" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
 move one --hooks-trusted -- src; check "trusted repository runs them" "0 ran" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
