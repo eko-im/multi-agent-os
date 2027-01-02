@@ -165,6 +165,21 @@ for how in "an empty .git" "a link to the root"; do sub; rm -rf "$R/lib"; case "
 new; git init -q "$D/else"; ln -s "$R/src" "$D/else/in"; echo n > "$R/src/n.txt"; echo o > "$D/else/n.txt"
 (cd "$D/else/in" && bash "$ST" move --url "$P" --base main --branch one --worktree "$D/one" -- .) >/dev/null 2>&1; check "called through a link in another repository" "0 A src/n.txt; " "$? $(staged one) $(git -C "$D/else" for-each-ref)"
 new; git -C "$R" rm -q --cached other; echo other > "$R/.gitignore"; move one -- .; check "removed only from the index: named" "0 A .gitignore; 1" "$? $(staged one) $(grep -c 'left out (removed only.*: other$' "$D/out")"
+# Unversioned in the root and then edited: the edit must not reach the worktree, nor any object of the repository.
+secret() { new; (cd "$P" && git checkout -q main && mkdir keys && echo old > .env && echo old > keys/k && git add . && git commit -qm env && git checkout -q --detach); git -C "$R" pull -q "$P" main 2>/dev/null; echo n > "$R/src/n.txt"; }
+out() { echo "$rc $(staged one) $(grep -c "left out (removed only.*: $1\$" "$D/out") $(git -C "$R" cat-file -e "$(echo SECRET | git hash-object --stdin)" 2>/dev/null && echo stored)"; }
+for s in . .env src; do secret; git -C "$R" rm -q --cached .env; echo .env > "$R/.git/info/exclude"; echo SECRET > "$R/.env"; b="$(snapshot)"; move one -- "$s"; rc=$?
+  case $s in .) w="0 A src/n.txt; 1 " ;; .env) w="0  1 " ;; *) w="0 A src/n.txt; 0 " ;; esac; check "an unversioned secret stays: scope $s" "$w" "$(out .env)"; untouched; done
+secret; git -C "$R" rm -q --cached .env; echo SECRET > "$R/.env"; move one -- .; rc=$?; check "also when it is not ignored" "0 A src/n.txt; 1 " "$(out .env)"
+secret; git -C "$R" rm -q -r --cached keys; echo keys/ > "$R/.git/info/exclude"; echo SECRET > "$R/keys/k"; move one -- .; rc=$?; check "also a whole folder" "0 A src/n.txt; 1 " "$(out keys/k)"
+secret; git -C "$R" mv .env env.sample; echo SECRET > "$R/.env"; move one -- .; rc=$?; check "also a file moved and created again" "0 A env.sample;A src/n.txt; 1 " "$(out .env)"
+secret; git -C "$R" rm -q --cached .env; rm "$R/.env"; ln -s SECRET "$R/.env"; move one -- .; rc=$?; check "also when it became a link" "0 A src/n.txt; 1 " "$(out .env)"
+secret; echo v1 > "$R/.env"; move one -- .env; merge one; git -C "$R" rm -q --cached .env; echo SECRET > "$R/.env"; move two -- .; check "also after a cycle that published it" "0 A src/n.txt; v1" "$? $(staged two) $(cat "$D/two/.env")"
+secret; git -C "$R" rm -q --cached .env; git -C "$R" add -N .env; echo v2 > "$R/.env"; move one -- .env; check "versioned again with 'add -N', it goes" "0 M .env; v2" "$? $(staged one) $(cat "$D/one/.env")"
+secret; git -C "$R" rm -q -r keys; mkdir "$D/k"; echo SECRET > "$D/k/k"; ln -s "$D/k" "$R/keys"; move one -- keys; rc=$?; check "a folder replaced by a link is not taken for one" "0 A keys;D keys/k; 0 " "$(out keys/k)"
+secret; git -C "$R" rm -q .env; move one -- .env; check "a real removal still goes" "0 D .env;" "$? $(staged one)"
+secret; if [ -e "$R/.ENV" ]; then git -C "$R" mv .env .ENV; echo v2 > "$R/.ENV"; move one -- .; check "a name that only changed case is not a removal" "0 v2 0" "$? $(cat "$D/one/.env") $(grep -c 'left out' "$D/out")"; fi
+sub; git -C "$R" rm -q --cached lib; git -C "$R/lib" commit -q --allow-empty -m l2; echo n > "$R/src/n.txt"; move one -- src lib; rc=$?; check "a submodule removed only from the index stays" "0 A src/n.txt; 1 " "$(out lib)"
 if [ "$(id -u)" -ne 0 ]; then new; mkdir "$R/src/p"; echo p > "$R/src/p/p"; echo n > "$R/src/n.txt"; chmod 000 "$R/src/p"; move one -- src; rc=$?; chmod 700 "$R/src/p"; check "a folder that cannot be read stops" "1 " "$rc $(linked one)"; fi
 
 echo "retry on the cycle's own branch"

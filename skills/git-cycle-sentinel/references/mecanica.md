@@ -150,8 +150,9 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
 - **Raiz intocada**: o escopo é lido com um índice temporário, dentro da pasta do git; arquivos, índice e
   `FETCH_HEAD` da raiz não mudam. Só vale o que está no disco: o que existe apenas no stage da raiz não vai, e
-  arquivo removido só do stage sai com `left out`. Conflito de merge não resolvido no escopo → `STOP-HITL`; pasta
-  que não pode ser lida → `STOP-ERROR`.
+  arquivo removido só do stage (`git rm --cached`, comum com segredo) sai com `left out`: nem a edição nem a
+  remoção vão, e o conteúdo dele não é lido. Conflito de merge não resolvido no escopo → `STOP-HITL`; pasta que não
+  pode ser lida → `STOP-ERROR`.
 - **Escopo exato**: todos os pathspecs são lidos juntos, então exclusões (`':!src/x'`) valem. Ficam de fora, com
   uma linha `left out`: arquivo escondido do `status` (`skip-worktree`, `assume-unchanged`), outro repo ou
   worktree dentro da raiz, com tudo o que estiver na pasta dele, mesmo arquivo que a raiz rastreava ali, e arquivo

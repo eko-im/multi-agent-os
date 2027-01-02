@@ -309,10 +309,41 @@ case "$(LC_ALL=C git ls-files -o --exclude-standard -- "$@" 2>&1 >/dev/null)" in
   *"could not open directory"*) die "a folder in the scope cannot be read" ;;
 esac
 with now read-tree "$head"
+# Removed from the index but still on disk ("git rm --cached"): the root stopped versioning it, often because
+# it holds a secret. It stays at HEAD and out of the move, marked so that "add" never even reads its content.
+staged_as() { # is file $1 in the index under another case? Only on a disk that ignores case
+  local other
+  for other in ${added[@]+"${added[@]}"}; do
+    if [ "${#other}" -eq "${#1}" ] && [ "$other" -ef "$1" ]; then return 0; fi
+  done
+  return 1
+}
+behind_link() { # what lies behind a link is not in this checkout
+  local d="$1"
+  while [[ "$d" == */* ]]; do d="${d%/*}"; [ ! -L "$d" ] || return 0; done
+  return 1
+}
+added=()
+if [ "$(git config --type=bool core.ignorecase || true)" = true ]; then
+  git diff-index --cached -r -z --name-only --no-renames --diff-filter=A "$head" -- > "$tmp/added"
+  while IFS= read -r -d '' path; do added+=("$path"); done < "$tmp/added"
+fi
+git diff-index --cached -r -z --raw --no-abbrev --no-renames --ignore-submodules=none --ita-visible-in-index --diff-filter=D "$head" -- "$@" > "$tmp/dropped"
+while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+  read -r oldmode _ oldid _ <<< "${meta#:}"
+  if [ "$oldmode" = 160000 ]; then [ -e "$path/.git" ] || continue
+  else [ -f "$path" ] || [ -L "$path" ] || continue; fi
+  if behind_link "$path" || staged_as "$path"; then continue; fi
+  echo "left out (removed only from the index in the root): $path" >&2
+  printf '%s\0' "$path" >&3
+  printf '%s %s\t%s\0' "$oldmode" "$oldid" "$path"
+done < "$tmp/dropped" 3> "$tmp/unversioned" > "$tmp/unversioned-entries"
+with now update-index --assume-unchanged -z --stdin < "$tmp/unversioned"
 with now add -A -- "$@" 2>"$tmp/err" || { cat "$tmp/err" >&2; die "cannot read the scope"; }
 git ls-files -v -s -z | while IFS= read -r -d '' line; do   # skip-worktree (S) and assume-unchanged (lowercase)
   case "$line" in S*|[[:lower:]]*) printf '%s\0' "${line#* }" ;; esac
 done > "$tmp/hidden"
+cat "$tmp/unversioned-entries" >> "$tmp/hidden"
 with hid update-index -z --index-info < "$tmp/hidden"   # an index, so that any file name is looked up exactly
 # "out": what stays in the root. Never carried, and never read below as something the root dropped.
 # One quoted name per line, without the quotes; a final "/" stands for everything under that folder.
@@ -344,9 +375,6 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path && IFS= read -r name <&
   printf '%s %s\t%s\0' "$oldmode" "$oldid" "$path"
 done < "$tmp/changed" 4< "$tmp/changed-quoted" > "$tmp/restore"
 with now update-index -z --index-info < "$tmp/restore"
-git diff-index --cached -r -z --name-only --no-renames --diff-filter=D "$head" -- "$@" | while IFS= read -r -d '' path; do
-  if [ -f "$path" ] || [ -L "$path" ]; then echo "left out (removed only from the index in the root): $path" >&2; fi
-done
 with now ls-files -s -z -- "$@" | while IFS= read -r -d '' line; do
   path="${line#*$'\t'}"; case "$line" in "160000 "*) ;; *) continue ;; esac
   if submodule "$path" && [ -n "$(git -C "./$path" status --porcelain 2>/dev/null)" ]; then
