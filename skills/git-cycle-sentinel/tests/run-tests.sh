@@ -253,6 +253,16 @@ new; echo n > "$R/src/n.txt"; half 1 "worktree add" 2; PATH="$D/bin:$PATH" move 
 new; echo n > "$R/src/n.txt"; half 1 "worktree add" 99; PATH="$D/bin:$PATH" move one -- src; check "and if it never ends, nothing is left" "1 " "$? $(linked one)"
 for i in 1 2 3 4; do keep; echo mine > "$D/one/l.cfg"; echo z > "$R/src/z"; half $i "worktree list" $i; PATH="$D/bin:$PATH" move one --reuse -- src; check "listing $i fails once: the reused worktree stays" "0 A src/z; mine" "$? $(staged one) $(cat "$D/one/l.cfg")"
   keep; echo mine > "$D/one/l.cfg"; echo z > "$R/src/z"; half $i "worktree list" 99; PATH="$D/bin:$PATH" move one --reuse -- src; rc=$?; check "listings fail from $i on: it stays too" "yes mine" "$([ $i -gt 3 ] || [ $rc = 1 ] && echo yes) $(cat "$D/one/l.cfg")"; done
+sub; echo n > "$R/src/n.txt"; move one -- src; echo theirs > "$D/one/src/m"; git -C "$D/one" add .; git -C "$D/one" commit -qm one; echo m > "$R/src/m"; echo z > "$R/src/z"; mkdir "$D/bin"; G="$(command -v git)"
+printf '#!/bin/sh\ncase "$*" in *cherry-pick*) "%s" "$@"; rc=$?; echo mine >> "%s/one/other"; exit $rc;; esac\nexec "%s" "$@"\n' "$G" "$D" "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
+PATH="$D/bin:$PATH" move one --reuse -- src; check "undoing a failed merge keeps an edit made meanwhile" "2 mine  M other;" "$? $(tail -n 1 "$D/one/other") $(git -C "$D/one" status --porcelain | tr '\n' ';')"
+# Another process checks out the same branch right before this run creates its worktree.
+rival() { mkdir "$D/bin"; G="$(command -v git)"; printf '#!/bin/sh\ncase "$*" in "worktree add"*) "%s" worktree add -q "%s" one;; esac\nexec "%s" "$@"\n' "$G" "$D/$1" "$G" > "$D/bin/git"; chmod +x "$D/bin/git"; }
+for p in other one; do for how in new reused; do keep; git -C "$R" worktree remove "$D/one"; [ $how = reused ] || git -C "$R" branch -q -D one; echo z > "$R/src/z"; rival $p
+  PATH="$D/bin:$PATH" move one --reuse -- src; check "the worktree of another process stays, with its branch: $how, in $p" "1 one" "$? $(git -C "$D/$p" symbolic-ref --short HEAD 2>/dev/null)"; done; done
+new; echo n > "$R/src/n.txt"; mkdir "$D/op"; printf '#!/bin/sh\nexit 1\n' > "$D/op/post-checkout"; chmod +x "$D/op/post-checkout"; git -C "$R" config core.hooksPath "$D/op"
+move one -- src; check "a hook that refuses the new worktree leaves nothing behind" "1 0" "$? $(linked one)$(locks)"
+new; echo n > "$R/src/n.txt"; move one -- src; check "the new worktree is not left locked" "0 0" "$? $(git -C "$R" worktree list --porcelain | grep -c ^locked)"
 new; git -C "$R" worktree add -q -b w "$D/w"; git -C "$R" config core.hooksPath "$D/w/h"; half 2 "worktree list" 99; (cd "$R" && PATH="$D/bin:$PATH" bash "$ST" hooks) >/dev/null 2>&1; check "hooks never answers 'none' without the list" 1 $?
 new; git init -q -b main "$D/evil"; git -C "$D/evil" commit -q --allow-empty -m evil; git -C "$R" config "remote.$P.url" "$D/evil"; echo n > "$R/src/n.txt"
 move one -- src; check "a remote named like the URL does not replace it" "1 " "$? $(linked one)"

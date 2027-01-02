@@ -182,7 +182,8 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   `skip-worktree` que esteja no disco (ausente é o normal do checkout esparso) e, quando há algo a levar, arquivo
   ignorado no caminho do escopo. A configuração própria dela passa pela mesma checagem de `hooks` antes de
   qualquer gravação. Se o git não consegue ler o estado dela ou a lista de worktrees → `STOP-ERROR`, sem mexer nela:
-  leitura que falhou nunca conta como worktree limpa ou inexistente.
+  leitura que falhou nunca conta como worktree limpa ou inexistente. A limpeza só remove a worktree que esta
+  execução criou, reconhecida por uma marca própria, nunca a de outro processo na mesma branch.
 - **Limites do `hooks`**: cobre hooks instalados, `core.hooksPath`, `core.fsmonitor`, `filter.*`, `merge.*.driver`
   e `hook.*.command`, na raiz e em cada submódulo baixado. `includeIf` na configuração do repo também para, porque
   pode valer só na branch ou pasta nova. Submódulo com `core.worktree` desviado para outra pasta não é examinado

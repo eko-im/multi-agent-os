@@ -28,15 +28,21 @@ CARRIED=refs/worktree/git-cycle/carried
 STAGED=refs/worktree/git-cycle/staged
 tmp=""
 adding=""    # branch whose worktree this run is creating
+made=""      # path of that worktree, once it exists
 created=""   # branch this run is creating
 lock="" token=""
 cleanup() { # a failed or interrupted move leaves no temporary file and nothing half-made behind
   local at="" unknown=""
   trap '' HUP INT TERM; trap - EXIT
-  [ -z "$adding" ] || worktree_of "$adding" || unknown=1
+  # Only the worktree this run made, known by the token it was created with: another process may have
+  # checked out the same branch meanwhile.
+  if [ -n "$made" ]; then at="$made"; elif [ -n "$adding" ]; then worktree_with "locked $token" || unknown=1; fi
+  [ -z "$at" ] || again worktree unlock "$at" || true
   # Never forced: a worktree holding anything unexpected stays, with its branch.
-  if [ -n "$unknown" ] || { [ -n "$at" ] && ! remove_worktree "$at"; }; then
+  if [ -n "$unknown" ] || { [ -n "$at" ] && ! again worktree remove "$at"; }; then
     echo "kept, could not be removed cleanly: branch $adding, worktree ${at:-$wt}" >&2
+  elif [ -n "$created" ] && { ! worktree_with "branch refs/heads/$created" || [ -n "$at" ]; }; then
+    echo "kept, in use by another worktree: branch $created${at:+, worktree $at}" >&2
   elif [ -n "$created" ]; then
     git update-ref -d "refs/heads/$created" "$target" >/dev/null 2>&1 \
       || ! git show-ref -q --verify "refs/heads/$created" || echo "kept, could not be removed: branch $created" >&2
@@ -91,18 +97,18 @@ worktrees() { # lists them with -z, closed by "end" when the list is complete
   done
   return 1
 }
-remove_worktree() {
+again() { # git "$@", up to three times
   local _
   for _ in 1 2 3; do
-    if git worktree remove "$1" >/dev/null 2>&1; then return 0; fi
+    if git "$@" >/dev/null 2>&1; then return 0; fi
     sleep 0.1
   done
   return 1
 }
-add_worktree() {
+add_worktree() { # of branch $1, locked with this run's token, which git writes before anything else
   local _
   for _ in 1 2 3 4 5 6 7 8; do
-    if git worktree add -q "$wt" "$1" > "$tmp/err" 2>&1; then cat "$tmp/err" >&2; return 0; fi
+    if git worktree add -q --lock --reason "$token" "$wt" "$1" > "$tmp/err" 2>&1; then cat "$tmp/err" >&2; return 0; fi
     grep -q '/commondir' "$tmp/err" || break
     sleep 0.1
   done
@@ -123,11 +129,11 @@ inside_repo() { # true when absolute path $1 lies in a worktree of this reposito
   return 1
 }
 
-worktree_of() { # sets "at" to the path of the worktree that has branch $1 checked out; fails when it cannot tell
+worktree_with() { # sets "at" to the path of the worktree whose record has line $1; fails when it cannot tell
   local line w="" end=""
   at=""
   while IFS= read -r -d '' line; do
-    case "$line" in end) end=1 ;; "worktree "*) w="${line#worktree }" ;; "branch refs/heads/$1") at="$w" ;; esac
+    case "$line" in end) end=1 ;; "worktree "*) w="${line#worktree }" ;; "$1") at="$w" ;; esac
   done < <(worktrees)
   [ -n "$end" ]
 }
@@ -240,7 +246,7 @@ case "$cmd" in
       blocked() { echo "repository program active: apply the trust rule first" >&2; exit 3; }
       hooks_report >&2 || blocked
       if [ "$cmd" = move ] && [ "$reuse" -eq 1 ] && [ -n "$branch" ]; then   # it may have its own configuration
-        worktree_of "$branch" || die "cannot list the worktrees"
+        worktree_with "branch refs/heads/$branch" || die "cannot list the worktrees"
         if [ -d "$at" ]; then
           (cd "$at" && hooks_report) >&2 || blocked
           (root="$hooks_path"; cd "$at" && configured_hooks && [ "$hooks_path" = "$root" ]) \
@@ -289,7 +295,7 @@ reused=0 at="" stale="" target="$(git rev-parse "$pub")"
 if git show-ref -q --verify "refs/heads/$branch"; then
   [ "$reuse" -eq 1 ] || die "branch $branch already exists; --reuse only if it belongs to this cycle"
   reused=1 target="$(git rev-parse "refs/heads/$branch")"
-  worktree_of "$branch" || die "cannot list the worktrees"
+  worktree_with "branch refs/heads/$branch" || die "cannot list the worktrees"
   if [ -n "$at" ]; then
     physical "$at"; p="$real"; physical "$wt"
     [ "$at" -ef "$wt" ] || [ "$p" = "$real" ] || die "branch $branch is checked out in another worktree"
@@ -433,10 +439,12 @@ if [ "$reused" -eq 0 ]; then
   created="$branch"
   git update-ref "refs/heads/$branch" "$target" "${none#* }" >&2 || { created=""; die "cannot create branch $branch"; }
 fi
-if [ -n "$stale" ]; then remove_worktree "$stale" || die "cannot drop the registration of $stale"; fi
+if [ -n "$stale" ]; then again worktree remove "$stale" || die "cannot drop the registration of $stale"; fi
 if [ -z "$at" ]; then
   adding="$branch"
   add_worktree "$branch" || die "cannot create the worktree"
+  worktree_with "locked $token" && [ -n "$at" ] || die "cannot list the worktrees"
+  made="$at"; again worktree unlock "$made" || die "cannot unlock the new worktree"
 fi
 
 record() { # add this move on top of the newest record, even if another move in this root wrote one meanwhile
@@ -488,7 +496,8 @@ else
   base_commit="$(internal commit-tree "$start" -p "$head" -m start)"
   pick="$(internal commit-tree "$now" -p "$base_commit" -m scope)"
   if ! internal -C "$wt" -c rerere.enabled=false cherry-pick --no-commit -X no-renames "$pick" >&2; then
-    git -C "$wt" reset -q --hard HEAD   # the worktree was clean: this only undoes the failed merge
+    # Undoes the failed merge as "cherry-pick --abort" does: an edit made meanwhile in another file stays.
+    git -C "$wt" reset -q --merge HEAD >&2 || hitl "the scope does not apply on the target, and the failed merge is still in $wt"
     hitl "the scope does not apply on the target"
   fi
   rm -f "$(git -C "$wt" rev-parse --path-format=absolute --git-path MERGE_MSG)"
@@ -497,5 +506,5 @@ else
   # Without the record the next cycle on the same file may stop, but never drops or reverts anything.
   record || echo "warning: this move was not recorded" >&2
 fi
-adding="" created=""
+adding="" made="" created=""
 echo "$pub"
