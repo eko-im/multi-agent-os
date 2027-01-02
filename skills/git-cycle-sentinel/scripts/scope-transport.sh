@@ -2,12 +2,13 @@
 # scope-transport.sh - move uncommitted scope files from the root checkout to the cycle worktree.
 # The files and the index of the root checkout are never changed. Mechanics: references/mecanica.md §A8.
 #
-#   hooks                                    may git run a program the repository controls?
+#   hooks [--worktree W]                     may git run a program the repository controls?
 #   fetch --url U --base B                   refresh the publication base; prints its ref
 #   move  --url U --base B --branch N --worktree W [--reuse] -- <pathspec>...
 #
 # fetch and move refuse to run while `hooks` reports something, unless --hooks-trusted is given.
-# Run from the root checkout; pathspecs are relative to its top directory.
+# Without that option they also run with git hooks and fsmonitor switched off.
+# Run from the root checkout; pathspecs are relative to its top directory. Needs git 2.36.
 # Exit: 0 ok | 1 STOP-ERROR | 2 STOP-HITL (needs a person) | 3 repository program active
 #
 # Local refs (never pushed):
@@ -19,6 +20,7 @@
 # is the one it was recorded on.
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX CDPATH
+unset GIT_CONFIG GIT_NAMESPACE GIT_ATTR_SOURCE GIT_SHALLOW_FILE
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 
 CARRIED=refs/worktree/git-cycle/carried
@@ -29,8 +31,8 @@ created=""   # branch this run is creating
 lock="" token=""
 cleanup() { # a failed or interrupted move leaves no temporary file and nothing half-made behind
   local at=""
-  trap '' HUP INT TERM
-  [ -z "$adding" ] || at="$(worktree_of "$adding")"
+  trap '' HUP INT TERM; trap - EXIT
+  [ -z "$adding" ] || worktree_of "$adding"
   # Never forced: a worktree holding anything unexpected stays, with its branch.
   if [ -n "$at" ] && ! git worktree remove "$at" >/dev/null 2>&1; then
     echo "kept, could not be removed cleanly: branch $adding, worktree $at" >&2
@@ -42,7 +44,8 @@ cleanup() { # a failed or interrupted move leaves no temporary file and nothing 
   if [ -n "$lock" ] && [ "$(cat "$lock" 2>/dev/null)" = "$token" ]; then rm -f "$lock"; fi
 }
 trap cleanup EXIT
-trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+# Cleaned up inside the signal's own trap: bash may drop an EXIT trap that starts because of Ctrl-C.
+trap 'cleanup; exit 129' HUP; trap 'cleanup; exit 130' INT; trap 'cleanup; exit 143' TERM
 die()  { echo "STOP-ERROR: $*" >&2; exit 1; }
 hitl() { echo "STOP-HITL: $*" >&2; exit 2; }
 
@@ -52,29 +55,54 @@ internal() {
   GIT_COMMITTER_NAME=git-cycle GIT_COMMITTER_EMAIL=git-cycle@invalid git "$@"
 }
 
-inside_repo() { # $1 = absolute path; true when it lies in any worktree of this repository
-  local p="$1" w wp
-  [ -d "$p" ] && p="$(cd "$p" && pwd -P)"
-  while IFS= read -r w; do
-    w="${w#worktree }"; wp="$w"
-    [ -d "$w" ] && wp="$(cd "$w" && pwd -P)"
-    case "$p/" in "$w"/*|"$wp"/*) return 0 ;; esac
-  done < <(git worktree list --porcelain | grep '^worktree ')
+physical() { # sets "real" to absolute path $1 without links or "..", even when it does not exist yet
+  local rest="$1/" part link links=0
+  real=""
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"; rest="${rest#*/}"
+    case "$part" in ""|.) continue ;; ..) real="${real%/*}"; continue ;; esac
+    if [ -L "$real/$part" ] && [ "$links" -lt 40 ]; then
+      links=$((links+1)); link="$(readlink "$real/$part"; echo /)"   # the "/" keeps a final line break
+      link="${link%??}"; case "$link" in /*) real="" ;; esac
+      rest="$link/$rest"
+    else real="$real/$part"; fi
+  done
+}
+
+within() { # is $1 folder $2, or below it? Also compares the folders themselves, for disks that ignore case
+  local p="$1"
+  case "$p/" in "$2"/*) return 0 ;; esac
+  while [ -n "$p" ]; do
+    [ ! "$p" -ef "$2" ] || return 0
+    p="${p%/*}"
+  done
   return 1
 }
 
-worktree_of() { # path of the worktree that has branch $1 checked out
-  git worktree list --porcelain | awk -v b="branch refs/heads/$1" '/^worktree /{w=substr($0,10)} $0==b{print w}'
+inside_repo() { # true when absolute path $1 lies in a worktree of this repository, or in the one to create
+  local p w real
+  physical "$1"; p="$real"
+  physical "$PWD"; if within "$p" "$real"; then return 0; fi   # the list below misses it in a submodule
+  if [ -n "$wt" ]; then physical "$wt"; if within "$p" "$real"; then return 0; fi; fi
+  while IFS= read -r -d '' w; do
+    case "$w" in "worktree "*) ;; *) continue ;; esac
+    physical "${w#worktree }"
+    if within "$p" "$real"; then return 0; fi
+  done < <(git worktree list --porcelain -z)
+  return 1
+}
+
+worktree_of() { # sets "at" to the path of the worktree that has branch $1 checked out
+  local line w=""
+  at=""
+  while IFS= read -r -d '' line; do
+    case "$line" in "worktree "*) w="${line#worktree }" ;; "branch refs/heads/$1") at="$w" ;; esac
+  done < <(git worktree list --porcelain -z)
 }
 
 # Reads configuration only: no command here writes a ref or an index, so none of them runs a hook.
 hooks_report() {
-  local hp fsm dir f scope item key value found=0
-  fsm="$(git config --get core.fsmonitor || true)"
-  case "$(printf '%s' "$fsm" | tr '[:upper:]' '[:lower:]')" in
-    ""|true|false|yes|no|on|off|0|1) ;;
-    *) echo "core.fsmonitor runs a program: $fsm"; found=1 ;;
-  esac
+  local hp dir f scope item key value first found=0
   if hp="$(git config --type=path --get core.hooksPath)" && [ -n "$hp" ]; then
     case "$hp" in
       /*) if inside_repo "$hp"; then echo "core.hooksPath inside the repository: $hp"; found=1; fi ;;
@@ -88,19 +116,49 @@ hooks_report() {
       if [ -f "$f" ] && [ -x "$f" ]; then echo "installed hook: $f"; found=1; fi
     done
   fi
-  # Filters, merge drivers and configured hooks are programs too. Global ones belong to the operator,
-  # unless the program is a relative path, which resolves inside the checkout.
+  # Filters, merge drivers, configured hooks and fsmonitor are programs too. Global ones belong to the
+  # operator, unless the program is a relative path, which resolves inside the checkout.
   while IFS= read -r -d '' scope && IFS= read -r -d '' item; do
-    key="${item%%$'\n'*}"; value="${item#*$'\n'}"
-    case "$scope" in local|worktree) ;; *) case "${value%% *}" in /*|"~"*) continue ;; */*) ;; *) continue ;; esac ;; esac
-    [ -z "$value" ] || { echo "$key runs a program: $value"; found=1; }
-  done < <(git config --show-scope -z --get-regexp '^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|hook\..*\.command)$' || true)
+    case "$item" in *$'\n'?*) key="${item%%$'\n'*}"; value="${item#*$'\n'}" ;; *) continue ;; esac
+    case "$key" in
+      includeif.*) case "$scope" in local|worktree) echo "$key depends on the branch or folder, so it cannot be checked"; found=1 ;; esac; continue ;;
+      core.fsmonitor) case "$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')" in true|false|yes|no|on|off|0|1) continue ;; esac ;;
+    esac
+    read -r first _ <<< "$value" || true; first="${first#[\"\']}"
+    case "$scope" in local|worktree) ;; *) case "$first" in /*|"~"*) continue ;; */*) ;; *) continue ;; esac ;; esac
+    echo "$key runs a program: $value"; found=1
+  done < <(git config --show-scope -z --get-regexp '^(core\.fsmonitor|filter\..*\.(clean|smudge|process)|merge\..*\.driver|hook\..*\.command|includeif\..*\.path)$' || true)
+  # Reading the scope makes git run "status" inside each submodule, with the submodule's own configuration.
+  while IFS= read -r -d '' item; do
+    f="${item#*$'\t'}"
+    case "$item" in "160000 "*) ;; *) continue ;; esac
+    if [ -e "$f/.git" ] && ! (cd "./$f" && hooks_report); then echo "in submodule: $f"; found=1; fi
+  done < <(git -c core.fsmonitor=false ls-files -s -z)
   [ "$found" -eq 0 ]
 }
 
 fetch_base() {
-  git fetch -q --no-tags "$url" "+refs/heads/$base:$pub" 2>/dev/null \
-    || die "cannot read base '$base' from the publication remote"
+  local key err old
+  for key in url uploadpack vcs; do   # git would take the URL for the name of that remote
+    if git config --get-all "remote.$url.$key" >/dev/null; then die "the configuration has a remote named like --url"; fi
+  done
+  # Only the base: no submodule (it has hooks of its own), no housekeeping, and the root's FETCH_HEAD stays.
+  for _ in 1 2 3 4 5 6 7 8; do
+    err="$(LC_ALL=C git -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
+      --no-write-fetch-head "$url" "+refs/heads/$base:$pub" 2>&1)" && return 0
+    case "$err" in
+      *"conflicting branches"*|*"cannot create"*)   # "release" kept from before, now "release/1": both are only copies
+        while IFS= read -r old; do
+          [ "$old" != "$pub" ] || continue
+          case "$old/" in "$pub"/*) git update-ref -d "$old" 2>/dev/null || true ;; esac
+          case "$pub/" in "$old"/*) git update-ref -d "$old" 2>/dev/null || true ;; esac
+        done < <(git for-each-ref --format='%(refname)' refs/git-cycle/pub) ;;
+      *"cannot lock ref"*|*"incorrect old value"*) ;;   # another move is refreshing the same base
+      *) break ;;
+    esac
+    sleep 0.2
+  done
+  die "cannot read base '$base' from the publication remote"
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
@@ -120,10 +178,12 @@ done
 case "$url" in -*) die "invalid --url" ;; esac
 [ -z "$base" ]   || git check-ref-format "refs/heads/$base"   || die "invalid --base"
 [ -z "$branch" ] || git check-ref-format "refs/heads/$branch" || die "invalid --branch"
+case "$branch" in -*|@|HEAD) die "invalid --branch" ;; esac   # git would read these as something else
 case "$wt" in ""|/*) ;; *) wt="$PWD/$wt" ;; esac
 
-top="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git checkout"
-cd "$top"
+[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || die "not inside a git checkout"
+up="$(git rev-parse --show-cdup)"; cd "./$up"
+git worktree list --porcelain -z >/dev/null 2>&1 || die "git 2.36 or newer is needed"
 pub="refs/git-cycle/pub/$base"
 
 case "$cmd" in
@@ -134,9 +194,13 @@ case "$cmd" in
       blocked() { echo "repository program active: apply the trust rule first" >&2; exit 3; }
       hooks_report >&2 || blocked
       if [ "$cmd" = move ] && [ "$reuse" -eq 1 ] && [ -n "$branch" ]; then   # it may have its own configuration
-        at="$(worktree_of "$branch")"
+        worktree_of "$branch"
         if [ -d "$at" ]; then (cd "$at" && hooks_report) >&2 || blocked; fi
       fi
+      # Second barrier, in case the report missed something: no hook and no fsmonitor in any command below.
+      n="${GIT_CONFIG_COUNT:-0}"
+      export "GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=/dev/null"
+      export "GIT_CONFIG_KEY_$((n+1))=core.fsmonitor" "GIT_CONFIG_VALUE_$((n+1))=false" GIT_CONFIG_COUNT=$((n+2))
     fi ;;
   *) die "usage: scope-transport.sh hooks|fetch|move" ;;
 esac
@@ -149,18 +213,20 @@ if [ "$cmd" = fetch ]; then fetch_base; echo "$pub"; exit 0; fi
 [ $# -gt 0 ] || die "move needs at least one pathspec after --"
 head="$(git rev-parse -q --verify 'HEAD^{commit}')" || die "the root checkout has no commit"
 none="000000 $(printf '%s' "$head" | tr '0-9a-f' '0')"
-tmp="$(mktemp -d)"
+# Inside the git folder, never in TMPDIR: that one may lie in the scope and be carried along.
+own="$(git rev-parse --path-format=absolute --git-common-dir)/git-cycle"; mkdir -p "$own"
+tmp="$own/tmp.$$.$RANDOM$RANDOM"   # named before it exists, so that an interruption always finds it
+(umask 077; mkdir "$tmp") || { tmp=""; die "cannot create a temporary folder in $own"; }
 with() { local i="$1"; shift; GIT_INDEX_FILE="$tmp/$i" git "$@"; }
 # The tables below hold one path per line, as git itself writes it: a name with a line break, a control
 # character, a quote or a backslash comes quoted, so no two names look alike and git reads it back.
 quoted() { git -c core.quotePath=false "$@"; }
-raw() { quoted diff-tree -r --raw --no-abbrev --no-renames --no-commit-id "$@"; } # ":meta<TAB>path"
+raw() { quoted diff-tree -r --raw --no-abbrev --no-renames --ignore-submodules=none --no-commit-id "$@"; } # ":meta<TAB>path"
 
 # One move at a time per branch: between the clean-worktree check and the reset after a failed merge,
 # another move would lose what it had staged. Created only if absent (set -C), so two runs cannot both get it.
 token="$$ ${tmp##*/}"
-lock="$(git rev-parse --path-format=absolute --git-common-dir)/git-cycle/$(printf '%s' "$branch" | git hash-object --stdin).lock"
-mkdir -p "${lock%/*}"
+lock="$own/$(printf '%s' "$branch" | git hash-object --stdin).lock"
 if ! (trap '' HUP INT TERM; set -C; exec 3> "$lock" || exit 1   # from here on the file is this run's
       echo "$token" >&3; [ "$(cat "$lock")" = "$token" ] || { rm -f "$lock"; exit 1; }) 2>/dev/null; then
   [ -e "$lock" ] || die "cannot lock branch $branch, nothing was changed: $lock"
@@ -173,37 +239,40 @@ reused=0 at="" stale="" target="$(git rev-parse "$pub")"
 if git show-ref -q --verify "refs/heads/$branch"; then
   [ "$reuse" -eq 1 ] || die "branch $branch already exists; --reuse only if it belongs to this cycle"
   reused=1 target="$(git rev-parse "refs/heads/$branch")"
-  at="$(worktree_of "$branch")"
-  if [ -n "$at" ] && [ ! -e "$at" ] && [ -d "$(dirname "$wt")" ] \
-     && [ "$at" = "$(cd "$(dirname "$wt")" && pwd -P)/$(basename "$wt")" ]; then
-    stale="$at" at=""   # its folder was deleted by hand: only the registration is left
-  fi
+  worktree_of "$branch"
   if [ -n "$at" ]; then
-    [ -d "$at" ] && [ -d "$wt" ] && [ "$(cd "$at" && pwd -P)" = "$(cd "$wt" && pwd -P)" ] \
-      || die "branch $branch is checked out in another worktree"
+    physical "$at"; p="$real"; physical "$wt"
+    [ "$at" -ef "$wt" ] || [ "$p" = "$real" ] || die "branch $branch is checked out in another worktree"
+    if [ ! -d "$at" ]; then stale="$at" at=""; fi   # its folder was deleted by hand: only the registration is left
   fi
 fi
 
 # 1. What the root holds for the scope. Read before anything is created, in a temporary index.
+[ -z "$(git ls-files -u -- "$@")" ] || hitl "the scope has an unresolved merge conflict in the root"
+case "$(LC_ALL=C git ls-files -o --exclude-standard -- "$@" 2>&1 >/dev/null)" in
+  *"could not open directory"*) die "a folder in the scope cannot be read" ;;
+esac
 with now read-tree "$head"
 with now add -A -- "$@" 2>"$tmp/err" || { cat "$tmp/err" >&2; die "cannot read the scope"; }
 git ls-files -v -s -z | while IFS= read -r -d '' line; do   # skip-worktree (S) and assume-unchanged (lowercase)
-  case "$line" in S*|[a-z]*) printf '%s\0' "${line#* }" ;; esac
+  case "$line" in S*|[[:lower:]]*) printf '%s\0' "${line#* }" ;; esac
 done > "$tmp/hidden"
 with hid update-index -z --index-info < "$tmp/hidden"   # an index, so that any file name is looked up exactly
 # "out": what stays in the root. Never carried, and never read below as something the root dropped.
 # One quoted name per line, without the quotes; a final "/" stands for everything under that folder.
 with hid -c core.quotePath=false ls-files | LC_ALL=C sed 's/^"\(.*\)"$/\1/' > "$tmp/out"
 nested() { # is path $1, quoted as $2, inside another repository or worktree that sits in this checkout?
-  local d="$1" q="$2"
-  while [[ "$d" == */* ]]; do
-    d="${d%/*}" q="${q%/*}"
+  local d="" q="" rest="$1" name="$2"
+  while [[ "$rest" == */* ]]; do   # from the top folder down
+    d="$d${rest%%/*}" q="$q${name%%/*}" rest="${rest#*/}" name="${name#*/}"
+    [ ! -L "$d" ] || return 1      # what lies behind a link is not in this checkout
     if [ -f "$d/.git" ] || [ -e "$d/.git/HEAD" ]; then printf '%s/\n' "$q" >> "$tmp/out"; return 0; fi
+    d="$d/" q="$q/"
   done
   return 1
 }
-with now diff-index --cached -r -z --raw --no-abbrev --no-renames "$head" -- > "$tmp/changed"
-with now -c core.quotePath=false diff-index --cached -r --raw --no-abbrev --no-renames "$head" -- > "$tmp/changed-quoted"
+with now diff-index --cached -r -z --raw --no-abbrev --no-renames --ignore-submodules=none "$head" -- > "$tmp/changed"
+with now -c core.quotePath=false diff-index --cached -r --raw --no-abbrev --no-renames --ignore-submodules=none "$head" -- > "$tmp/changed-quoted"
 while IFS= read -r -d '' meta && IFS= read -r -d '' path && IFS= read -r name <&4; do # same order in both lists
   read -r oldmode newmode oldid _ <<< "${meta#:}"
   name="${name#*$'\t'}"; case "$name" in \"*) name="${name#?}"; name="${name%?}" ;; esac
@@ -219,6 +288,15 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path && IFS= read -r name <&
   printf '%s %s\t%s\0' "$oldmode" "$oldid" "$path"
 done < "$tmp/changed" 4< "$tmp/changed-quoted" > "$tmp/restore"
 with now update-index -z --index-info < "$tmp/restore"
+git diff-index --cached -r -z --name-only --no-renames --diff-filter=D "$head" -- "$@" | while IFS= read -r -d '' path; do
+  if [ -f "$path" ] || [ -L "$path" ]; then echo "left out (removed only from the index in the root): $path" >&2; fi
+done
+with now ls-files -s -z -- "$@" | while IFS= read -r -d '' line; do
+  path="${line#*$'\t'}"; case "$line" in "160000 "*) ;; *) continue ;; esac
+  if [ -e "$path/.git" ] && [ -n "$(git -C "./$path" status --porcelain 2>/dev/null)" ]; then
+    echo "left out (uncommitted changes inside a submodule): $path" >&2
+  fi
+done
 now="$(with now write-tree)"
 with now -c core.quotePath=false ls-files -- "$@" > "$tmp/inscope"
 quoted ls-files -c -i --exclude-standard -- "$@" > "$tmp/ignored"
@@ -271,7 +349,7 @@ undoes() {
   if [ "${4%% *}" = "${1%% *}" ] && [ "${2%% *}" != "${1%% *}" ] && [ "${3%% *}" = "${2%% *}" ]; then return 0; fi  # mode
   for e in "$@"; do
     case "$e" in 100*) ;; *) return 2 ;; esac
-    n=$((n+1)); git cat-file blob "${e#* }" > "$tmp/v$n"
+    n=$((n+1)); git cat-file blob "${e#* }" > "$tmp/v$n" || die "cannot read a version of a published file"
   done
   # "kept" = the published version plus what the root changed over HEAD, that is, the root without its drops.
   # If carrying "kept" gives the target the same result as carrying the root, no drop reaches it.
@@ -303,7 +381,7 @@ start="$(with start write-tree)"
 if [ "$reused" -eq 0 ]; then
   # Branch first, on its own, so that cleanup only ever removes a branch this run created.
   created="$branch"
-  git branch --no-track "$branch" "$target" >&2 || { created=""; die "cannot create branch $branch"; }
+  git update-ref "refs/heads/$branch" "$target" "${none#* }" >&2 || { created=""; die "cannot create branch $branch"; }
 fi
 if [ -n "$stale" ]; then git worktree remove "$stale" >&2 || die "cannot drop the registration of $stale"; fi
 if [ -z "$at" ]; then
@@ -325,10 +403,10 @@ record() { # add this move on top of the newest record, even if another move in 
 }
 
 # 4. Three-way merge by content: no patch text, so user diff/apply settings cannot redirect a path.
-if [ -n "$(git -C "$wt" status --porcelain)" ]; then
+if [ -n "$(git -C "$wt" status --porcelain --untracked-files=normal --ignore-submodules=none)" ]; then
   # Same root content, still staged exactly as an earlier move left it: nothing to repeat.
   s="$(git -C "$wt" rev-parse -q --verify "$STAGED" || true)"
-  [ -n "$s" ] && [ "$(git log -1 --format=%s "$s")" = "$now" ] && git -C "$wt" diff --no-ext-diff --no-textconv --quiet \
+  [ -n "$s" ] && [ "$(git log -1 --format=%s "$s")" = "$now" ] && git -C "$wt" diff --no-ext-diff --no-textconv --ignore-submodules=none --quiet \
     && [ -z "$(git -C "$wt" ls-files --others --exclude-standard)" ] \
     && [ "$(git -C "$wt" write-tree)" = "$(git rev-parse "$s^{tree}")" ] \
     || hitl "the cycle worktree has other uncommitted changes: $wt"
@@ -336,6 +414,18 @@ if [ -n "$(git -C "$wt" status --porcelain)" ]; then
 elif [ "$now" = "$start" ]; then
   echo "no uncommitted change left to carry" >&2
 else
+  # What "status" does not show would be overwritten by the merge, or by the reset when it fails.
+  case "$(git -C "$wt" ls-files -v | LC_ALL=C sed -n '/^[a-z]/{p;q;}')" in
+    ?*) hitl "the cycle worktree has files marked assume-unchanged: $wt" ;;
+  esac
+  raw "$start" "$now" > "$tmp/carry"
+  quoted -C "$wt" ls-files -o -i --exclude-standard > "$tmp/local"
+  clash="$(LC_ALL=C awk '
+    function core(p) { return p ~ /^"/ ? substr(p,2,length(p)-2) : p }
+    F=="local" {p=core($0); file[p]; while (sub(/\/[^\/]*$/,"",p)) folder[p]; next}
+    {p=core(substr($0,index($0,"\t")+1)); if (p in folder) {print p; exit}
+     do if (p in file) {print p; exit} while (sub(/\/[^\/]*$/,"",p))}' F=local "$tmp/local" F=carry "$tmp/carry")"
+  [ -z "$clash" ] || hitl "the cycle worktree has an ignored file in the way: $clash"
   base_commit="$(internal commit-tree "$start" -p "$head" -m start)"
   pick="$(internal commit-tree "$now" -p "$base_commit" -m scope)"
   if ! internal -C "$wt" -c rerere.enabled=false cherry-pick --no-commit -X no-renames "$pick" >&2; then

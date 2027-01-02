@@ -123,13 +123,15 @@ O transporte é feito por `scripts/scope-transport.sh`, com testes em `tests/run
 `$url` é o destino de push já verificado pela §A6 e `$base` é a branch alvo do PR.
 
 ```
-scope-transport.sh hooks                                   # primeiro comando do ciclo; 3 = programa do repo ativo
+scope-transport.sh hooks --worktree "$wt"                  # primeiro comando do ciclo; 3 = programa do repo ativo
 scope-transport.sh move --url "$url" --base "$base" --branch "$branch" --worktree "$wt" -- <escopo>
 scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebase ou retry
 ```
 
 - **Saídas**: 0 ok · 1 `STOP-ERROR` · 2 `STOP-HITL` · 3 programa do repo ativo. Com saída 3, `move` e `fetch`
-  recusam antes de gravar qualquer coisa; `--hooks-trusted` só depois da regra de confiança da Fase 2.
+  recusam antes de gravar qualquer coisa; `--hooks-trusted` só depois da regra de confiança da Fase 2. Sem essa
+  opção, os dois também rodam com os hooks e o `fsmonitor` do git desligados, mesmo os do operador.
+- **Requisitos**: git 2.36 ou mais novo (abaixo disso, `STOP-ERROR`) e bash 3.2 ou mais novo.
 - **Falha não deixa resto**: o escopo é lido antes de criar a worktree, e uma falha ou interrupção posterior
   remove a branch e a worktree que esta execução criou, então repetir o comando funciona. Com `--reuse`, a branch
   fica. A remoção nunca é forçada: worktree com algo inesperado fica, com a branch e um aviso.
@@ -141,12 +143,16 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   quem confere que ele não existe mais apaga o arquivo.
 - **Base de publicação**: `<base-de-publicação>` = `refs/git-cycle/pub/<base>`, nunca `origin/<base>`. É a ref
   usada na worktree, no `rebase`, em `git log <base-de-publicação>..HEAD` e nas sondas da §A7.
-- **Raiz intocada**: o escopo é lido com um índice temporário; arquivos e índice da raiz não mudam.
+- **Raiz intocada**: o escopo é lido com um índice temporário, dentro da pasta do git; arquivos, índice e
+  `FETCH_HEAD` da raiz não mudam. Só vale o que está no disco: o que existe apenas no stage da raiz não vai, e
+  arquivo removido só do stage sai com `left out`. Conflito de merge não resolvido no escopo → `STOP-HITL`; pasta
+  que não pode ser lida → `STOP-ERROR`.
 - **Escopo exato**: todos os pathspecs são lidos juntos, então exclusões (`':!src/x'`) valem. Ficam de fora, com
   uma linha `left out`: arquivo escondido do `status` (`skip-worktree`, `assume-unchanged`), outro repo ou
   worktree dentro da raiz, com tudo o que estiver na pasta dele, mesmo arquivo que a raiz rastreava ali, e arquivo
   ignorado posto no stage à mão ou já publicado. O que fica de fora não conta como perda da raiz. Repo interno
-  ainda sem commit → `STOP-ERROR` do próprio git: excluir a pasta do escopo.
+  ainda sem commit → `STOP-ERROR` do próprio git: excluir a pasta do escopo. De um submódulo vai só o commit
+  novo; edição não commitada dentro dele sai com `left out`.
 - **Merge por conteúdo**: a passagem é um merge de três vias do próprio git, não um patch em texto. Por isso
   `diff.noprefix`, `diff.external`, `color.ui` e semelhantes não desviam caminho nem conteúdo.
 - **Mesmo arquivo em ciclos seguidos**: a raiz continua no commit antigo, com o arquivo já publicado ainda não
@@ -166,12 +172,17 @@ scope-transport.sh fetch --url "$url" --base "$base"       # antes de cada rebas
   edição vizinha à publicada para em `STOP-HITL`. O git recusa o `--ff-only` enquanto o arquivo seguir não
   commitado na raiz, então quem resolve é o dono do arquivo.
 - **Branch que já existe**: recusada, salvo com `--reuse`, que só se usa com a prova de "próprio" da §A7.
-  Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`, mesmo sem nada novo a levar. A
+  Worktree reusada com qualquer outra mudança não commitada → `STOP-HITL`, mesmo sem nada novo a levar. O
+  mesmo vale para o que o `status` dela esconde e o `move` perderia: arquivo ignorado no caminho do escopo e
+  arquivo marcado `assume-unchanged`. A
   configuração própria dela passa pela mesma checagem de `hooks` antes de qualquer gravação.
 - **Limites do `hooks`**: cobre hooks instalados, `core.hooksPath`, `core.fsmonitor`, `filter.*`, `merge.*.driver`
-  e `hook.*.command`. Configuração global ou de sistema é tratada como do operador, salvo programa em caminho
-  relativo; hook em caminho absoluto fora do repo também, mesmo que chame arquivos do repo. Outros programas
-  da configuração (ssh, credencial, assinatura) não são examinados.
+  e `hook.*.command`, na raiz e em cada submódulo baixado. `includeIf` na configuração do repo também para, porque
+  pode valer só na branch ou pasta nova. Configuração global ou de sistema é tratada como do operador, salvo se a
+  primeira palavra do comando for um caminho relativo (`sh ./x` passa); hook em caminho absoluto fora do repo
+  também, mesmo que chame arquivos do repo. Com `--worktree`, vê também o caminho de hooks que cai na worktree
+  ainda não criada. Outros programas e desvios da configuração (ssh, credencial, assinatura, paginador,
+  transporte do remoto, `url.*.insteadOf`) não são examinados; remoto com o nome igual à URL → `STOP-ERROR`.
 - As refs `refs/git-cycle/*` e `refs/worktree/git-cycle/*` são locais e nunca são empurradas.
 
 > **Assinatura opcional (A4, decisão D2 do dono, 2026-11-21, #602)**: commit assinado **não** é

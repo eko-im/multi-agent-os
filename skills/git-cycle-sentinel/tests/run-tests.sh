@@ -140,6 +140,11 @@ check "worktree inside the root is not carried" "0 M src/n.txt;" "$? $(git -C "$
 new; rm -r "$R/src"; git init -q "$R/src"; echo o > "$R/src/o"; echo o > "$R/src/a.txt"; rm "$R/gone"; git init -q "$R/gone"; echo g > "$R/gone/g"
 for d in src gone; do git -C "$R/$d" add .; git -C "$R/$d" commit -qm o; done; echo e >> "$R/other"
 move one -- .; check "another repository in place of a tracked folder or file stays" "0 M other; 3" "$? $(staged one) $(grep -c 'left out.*another repository' "$D/out")"
+new; rm -r "$R/src"; git init -q "$D/else"; echo o > "$D/else/o"; ln -s "$D/else" "$R/src"
+move one -- .; check "tracked folder replaced by a link to another repository: the link goes" "0 A src;D src/a.txt; 0" "$? $(staged one) $(grep -c 'left out' "$D/out")"
+new; git init -q "$R/n"; echo q > "$R/n/q"; git -C "$R/n" add .; git -C "$R/n" commit -qm q; git -C "$R" config submodule.n.ignore all; git -C "$R" config diff.ignoreSubmodules all
+printf '[submodule "n"]\n\tpath = n\n\turl = x\n\tignore = all\n' > "$R/.gitmodules"; move one -- .; check "git settings do not hide an inner repository" "0 A .gitmodules; 1" "$? $(staged one) $(grep -c 'left out.*: n$' "$D/out")"
+new; mkdir "$R/t"; echo n > "$R/src/n.txt"; TMPDIR="$R/t" move one -- .; check "temporary files never enter the scope" "0 A src/n.txt; " "$? $(staged one) $(ls "$R/t")"
 new; git -C "$R" worktree add -q -b w "$R/w"; echo n > "$R/src/n.txt"; mkdir "$R/src/.git"; move one -- src
 check "a folder merely named .git is not a repository" "0 A src/n.txt;" "$? $(staged one)"
 new; mkdir "$R"/$'n\tx'; echo q > "$R"/$'n\tx/q'; echo e >> "$R/src/a.txt"; move one -- .; merge one; echo z > "$R/src/z"
@@ -149,6 +154,13 @@ for f in skip-worktree assume-unchanged; do new; echo e >> "$R/src/a.txt"; move 
   move two -- src; check "published, then hidden ($f): the other files go" "0 A src/z; 1" "$? $(staged two) $(grep -c 'left out (hidden' "$D/out")"; done
 new; echo l > "$R/src/x.log"; move one -- src; merge one; echo '*.log' > "$R/.git/info/exclude"; echo z > "$R/src/z"
 move two -- src; check "published, then ignored: the other files go" "0 A src/z; 1" "$? $(staged two) $(grep -c 'left out (now ignored' "$D/out")"
+
+sub() { new; git init -q -b main "$D/lib"; echo l > "$D/lib/l"; git -C "$D/lib" add .; git -C "$D/lib" commit -qm l  # $R/lib becomes a submodule, published
+  git -C "$R" -c protocol.file.allow=always submodule --quiet add "$D/lib" lib 2>/dev/null; git -C "$R" commit -qm sub; git -C "$R" push -q "$P" main:refs/heads/main; rm -f "$R"/.git/modules/lib/hooks/*; }
+sub; echo e >> "$R/lib/l"; echo n > "$R/src/n.txt"; move one -- .; check "edits inside a submodule stay and are named" "0 A src/n.txt; 1" "$? $(staged one) $(grep -c 'left out.*submodule.: lib$' "$D/out")"
+git -C "$R/lib" commit -qam e; move two -- .; check "its new commit goes" "0 M lib;A src/n.txt;" "$? $(staged two)"
+new; git -C "$R" rm -q --cached other; echo other > "$R/.gitignore"; move one -- .; check "removed only from the index: named" "0 A .gitignore; 1" "$? $(staged one) $(grep -c 'left out (removed only.*: other$' "$D/out")"
+if [ "$(id -u)" -ne 0 ]; then new; mkdir "$R/src/p"; echo p > "$R/src/p/p"; echo n > "$R/src/n.txt"; chmod 000 "$R/src/p"; move one -- src; rc=$?; chmod 700 "$R/src/p"; check "a folder that cannot be read stops" "1 " "$rc $(linked one)"; fi
 
 echo "retry on the cycle's own branch"
 new; echo v1 > "$R/src/n.txt"; move one -- src; move one -- src; check "existing branch needs --reuse" 1 $?
@@ -203,6 +215,29 @@ PATH="$D/bin:$PATH" move one -- src; check "a lock that could not be written is 
 new; echo n > "$R/src/n.txt"; mkdir "$D/bin"; G="$(command -v git)"
 printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase "$*" in *cherry-pick*) kill -TERM "$PPID"; sleep 1;; esac\nexit $rc\n' "$G" > "$D/bin/git"; chmod +x "$D/bin/git"
 PATH="$D/bin:$PATH" move one -- src; check "interrupted after the stage: kept and named" "143 worktree branch A src/n.txt; 1 0" "$? $(linked one | tr '\n' ' ')$(staged one) $(grep -c '^kept' "$D/out") $(locks)"
+new; echo n > "$R/src/n.txt"; move one -- src; git -C "$D/one" commit -qm one; git -C "$R" config status.showUntrackedFiles no; echo mine > "$D/one/mine"; echo z > "$R/src/z"
+move one --reuse -- src; check "a git setting does not hide a foreign file" 2 $?
+new; git -C "$R" checkout -q -b x; echo x > "$R/other"; git -C "$R" commit -qam x; git -C "$R" checkout -q main; echo y > "$R/other"; git -C "$R" commit -qam y; git -C "$R" push -q "$P" main:refs/heads/main; git -C "$R" merge -q x >/dev/null 2>&1
+move one -- .; check "unresolved conflict in the scope stops" "2 " "$? $(linked one)"; echo n > "$R/src/n.txt"; move one -- src; check "and outside it does not" "0 A src/n.txt;" "$? $(staged one)"
+keep() { new; echo n > "$R/src/n.txt"; echo '*.cfg' > "$R/.gitignore"; move one -- .; git -C "$D/one" commit -qm one; rm "$R/.gitignore"; }
+keep; echo mine > "$D/one/src/l.cfg"; echo root > "$R/src/l.cfg"; move one --reuse -- src; check "an ignored file of the worktree is not overwritten" "2 mine" "$? $(cat "$D/one/src/l.cfg")"
+keep; mkdir "$D/one/l.cfg"; echo mine > "$D/one/l.cfg/f"; echo root > "$R/l.cfg"; move one --reuse -- .; check "nor an ignored folder" "2 mine" "$? $(cat "$D/one/l.cfg/f")"
+keep; echo mine > "$D/one/src/other.cfg"; echo z > "$R/src/z"; move one --reuse -- src; check "an unrelated ignored file does not matter" "0 A src/z; mine" "$? $(staged one) $(cat "$D/one/src/other.cfg")"
+keep; echo mine >> "$D/one/other"; git -C "$D/one" update-index --assume-unchanged other; echo z > "$R/src/z"; move one --reuse -- src; check "nor a file marked assume-unchanged" "2 2" "$? $(wc -l < "$D/one/other" | tr -d ' ')"
+new; git -C "$P" branch release; (cd "$R" && bash "$ST" fetch --url "$P" --base release) >/dev/null; git -C "$P" branch -m release release/1
+(cd "$R" && bash "$ST" fetch --url "$P" --base release/1) >/dev/null 2>&1; check "a base replaced by a nested name" 0 $?; git -C "$P" branch -m release/1 release; (cd "$R" && bash "$ST" fetch --url "$P" --base release) >/dev/null 2>&1; check "and back" 0 $?
+new; echo n > "$R/src/n.txt"; rcs=""; for i in 1 2 3; do (cd "$P" && git checkout -q main && git commit -q --allow-empty -m "$i" && git checkout -q --detach)
+  for b in a b c; do (cd "$R" && bash "$ST" move --url "$P" --base main --branch "$b$i" --worktree "$D/$b$i" -- src >/dev/null 2>&1; echo $? > "$D/rc$b") & done; wait; rcs="$rcs$(cat "$D"/rc? | tr -d '\n')"; done
+check "moves on different branches while the base advances" 000000000 "$rcs"
+new; git init -q -b main "$D/evil"; git -C "$D/evil" commit -q --allow-empty -m evil; git -C "$R" config "remote.$P.url" "$D/evil"; echo n > "$R/src/n.txt"
+move one -- src; check "a remote named like the URL does not replace it" "1 " "$? $(linked one)"
+for b in --force -q -D @ HEAD; do new; echo n > "$R/src/n.txt"; move "$b" -- src; check "branch named $b is refused before any change" "1 main" "$? $(git -C "$R" for-each-ref --format='%(refname:short)' refs/heads | tr '\n' ' ' | sed 's/ $//')"; done
+new; echo mark > "$R/.git/FETCH_HEAD"; echo n > "$R/src/n.txt"; move one -- src; check "FETCH_HEAD of the root stays" "0 mark" "$? $(cat "$R/.git/FETCH_HEAD")"
+new; mv "$R" "$D/ro"$'\n'"ot"; R="$D/ro"$'\n'"ot"; echo n > "$R/src/n.txt"; w="$D/w"$'\n'"t"
+for i in 1 2; do (cd "$R" && bash "$ST" move --url "$P" --base main --branch one --worktree "$w" --reuse -- src) >"$D/out" 2>&1 || break; git -C "$w" commit -qm "$i"; echo "$i" > "$R/src/$i"; done
+check "line breaks in the root and worktree paths" "2 src/1" "$i $(git -C "$w" show --format= --name-only)"
+new; echo n > "$R/src/n.txt"; mkdir "$D/real"; ln -s "$D/real" "$D/link"; (cd "$R" && bash "$ST" move --url "$P" --base main --branch one --worktree "$D/link/x/../w" -- src) >/dev/null 2>&1; rc=$?; git -C "$D/real/w" commit -qm one; echo z > "$R/src/z"
+(cd "$R" && bash "$ST" move --url "$P" --base main --branch one --worktree "$D/real/w/" --reuse -- src) >/dev/null 2>&1; check "the same worktree under another spelling" "0 0 A src/z;" "$rc $? $(git -C "$D/real/w" diff --cached --name-status | tr '\t\n' ' ;')"
 
 echo "hooks"
 hooks() { (cd "$R" && bash "$ST" hooks) >"$D/out" 2>&1; }
@@ -210,6 +245,20 @@ new; hooks; check "none" 0 $?
 new; git -C "$R" config core.hooksPath .githooks; hooks; check "relative path, folder only in the base" 3 $?
 new; git -C "$R" config core.hooksPath "$R/h"; hooks; check "absolute path inside the repository" 3 $?
 new; mkdir "$D/op"; git -C "$R" config core.hooksPath "$D/op"; hooks; check "operator path outside" 0 $?
+late() { # the base brings .h/post-checkout, and core.hooksPath ($1) leads to it only once the worktree exists
+  new; (cd "$P" && git checkout -q main && mkdir .h && printf '#!/bin/sh\necho ran > "%s/ran"\n' "$D" > .h/post-checkout && chmod +x .h/post-checkout && git add . && git commit -qm h && git checkout -q --detach)
+  ln -s "$D/one" "$D/to-one"; mkdir "$D/b"; git -C "$R" config core.hooksPath "$D/$1"; echo n > "$R/src/n.txt"; }
+for h in one/.h to-one/.h b/../one/.h one; do late "$h"; move one -- src; check "path inside the worktree to be created: $h" "3 no" "$? $([ -e "$D/ran" ] && echo ran || echo no)"; done
+late one/.h; (cd "$R" && bash "$ST" hooks --worktree "$D/one") >/dev/null 2>&1; check "and 'hooks' sees it with --worktree" 3 $?
+late one/.h; move one --hooks-trusted -- src; check "trusted, it runs" "0 ran" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
+new; git -C "$R" worktree add -q -b w "$D/w"$'\n'"t"; git -C "$R" config core.hooksPath "$D/w"$'\n'"t/h"; hooks; check "path inside a worktree with a line break" 3 $?
+new; mkdir "$D/op"; printf '#!/bin/sh\necho ran > "%s/ran"\n' "$D" > "$D/op/post-checkout"; chmod +x "$D/op/post-checkout"; git -C "$R" config core.hooksPath "$D/op"; echo n > "$R/src/n.txt"
+move one -- src; check "without trust no hook runs at all" "0 no" "$? $([ -e "$D/ran" ] && echo ran || echo no)"
+new; git -C "$R" config 'includeIf.onbranch:agent/**.path' extra; hooks; check "conditional include" 3 $?
+new; printf '[includeIf "gitdir:~/x/"]\n\tpath = x.inc\n[core]\n\tfsmonitor = /opt/watch\n[filter "l"]\n\tclean = "\\"/opt/git lfs\\" clean"\n' > "$HOME/.gitconfig"; hooks; check "the operator's include, fsmonitor and quoted path" 0 $?; rm "$HOME/.gitconfig"
+sub; git -C "$R/lib" config filter.q.clean ./q; hooks; check "program in a submodule's configuration" 3 $?
+sub; git -C "$R/lib" config core.hooksPath "$R/lib/h"; (cd "$R/lib" && bash "$ST" hooks) >/dev/null 2>&1; check "path inside the checkout, when the root is a submodule" 3 $?
+new; git -C "$R" config core.fsmonitor ./m; echo > "$D/cfg"; (cd "$R" && GIT_CONFIG="$D/cfg" bash "$ST" hooks) >/dev/null 2>&1; check "GIT_CONFIG does not blind the check" 3 $?
 new; git -C "$R" config core.fsmonitor ./m; hooks; check "fsmonitor program" 3 $?
 new; git -C "$R" config core.fsmonitor true; hooks; check "built-in fsmonitor" 0 $?
 for k in filter.x.clean filter.x.process merge.x.driver hook.x.command; do new; git -C "$R" config $k ./tool; hooks; check "$k" 3 $?; done

@@ -29,3 +29,20 @@ jobs:
 
       - name: Run acceptance scenarios (throwaway repositories, no network)
         run: bash skills/git-cycle-sentinel/tests/run-tests.sh
+
+  scope-transport-macos:
+    name: Run scope transport scenarios (macOS, bash 3.2)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Run acceptance scenarios with the system bash
+        run: |
+          export PATH="/bin:/usr/bin:$PATH"
+          bash --version | head -1; git --version
+          bash skills/git-cycle-sentinel/tests/run-tests.sh
